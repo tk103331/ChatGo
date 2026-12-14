@@ -84,7 +84,7 @@ func TestRenameSessionUpdatesLiveRun(t *testing.T) {
 	s, cm := testServer(t)
 	conv := newConversation(t, cm, "旧标题")
 	live := &runState{conv: conv}
-	s.runs[conv.ID] = live
+	s.state.runs[conv.ID] = live
 
 	w := serve(t, s, http.MethodPatch, "/api/sessions/"+conv.ID, `{"title":"运行中改名"}`)
 	if w.Code != http.StatusOK {
@@ -259,7 +259,7 @@ func TestEditConflictWhileRunning(t *testing.T) {
 	if err := cm.SaveConversation(conv); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	s.runs[conv.ID] = &runState{conv: conv}
+	s.state.runs[conv.ID] = &runState{conv: conv}
 
 	w := serve(t, s, http.MethodPost, "/api/sessions/"+conv.ID+"/messages/u1/edit", `{"text":"x"}`)
 	if w.Code != http.StatusConflict {

@@ -184,14 +184,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"path": path})
 }
 
-// terminalManager returns the desktop shells, creating the manager on first
-// use. It is nil when this server has no desktop runtime.
+// terminalManager returns the desktop shells, shared through the runtime
+// state so a session started from the phone is visible in the browser too.
 func (s *Server) terminalManager() (*TerminalManager, error) {
-	s.termMu.Lock()
-	defer s.termMu.Unlock()
-	if s.terminals != nil {
-		return s.terminals, nil
-	}
 	if s.runner == nil {
 		return nil, errors.New("此功能需要桌面版运行时")
 	}
@@ -199,8 +194,7 @@ func (s *Server) terminalManager() (*TerminalManager, error) {
 	if !ok {
 		return nil, errors.New("当前桌面版本不支持终端")
 	}
-	s.terminals = NewTerminalManager(tr.WorkspaceDir)
-	return s.terminals, nil
+	return s.state.terminalManager(tr.WorkspaceDir), nil
 }
 
 func (s *Server) handleStartTerminal(w http.ResponseWriter, r *http.Request) {

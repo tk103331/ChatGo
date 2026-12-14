@@ -84,12 +84,9 @@ func (cw *ChatWindow) startRelayService() {
 	}
 	cw.ensureRelayIdentity()
 
-	webDir, err := findWebAssets()
-	if err != nil {
-		cw.setRelayError(err)
-		return
-	}
-	srv, err := webui.NewServerWithRunner(cw.cfg, cw.convManager, webDir, cw.WebRuntime())
+	// The relay only proxies the API for the native app; it needs no browser
+	// assets and shares live run state with the optional Web listener.
+	srv, err := webui.NewServerWithState(cw.cfg, cw.convManager, "", cw.WebRuntime(), cw.runtimeState())
 	if err != nil {
 		cw.setRelayError(err)
 		return

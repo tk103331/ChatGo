@@ -1,0 +1,135 @@
+package webui
+
+import "sync"
+
+// RuntimeState is the live state of one desktop runtime rather than of a
+// single HTTP listener: running turns, the event stream, external protocol
+// thread mappings and terminal sessions. The browser server and the relay's
+// loopback server share one state, so a conversation has one authoritative
+// run no matter which endpoint (or phone) started it, while each server keeps
+// its own listener, token and access checks.
+type RuntimeState struct {
+	mu      sync.Mutex
+	runs    map[string]*runState
+	clients int
+
+	events *EventHub
+
+	externalMu      sync.Mutex
+	externalThreads map[string]string
+
+	termMu    sync.Mutex
+	terminals *TerminalManager
+}
+
+// NewRuntimeState creates one isolated set of live runtime state.
+func NewRuntimeState() *RuntimeState {
+	return &RuntimeState{
+		runs:            map[string]*runState{},
+		events:          newEventHub(),
+		externalThreads: map[string]string{},
+	}
+}
+
+func (st *RuntimeState) acquire() {
+	st.mu.Lock()
+	st.clients++
+	st.mu.Unlock()
+}
+
+// release detaches one server and returns the terminal manager to close when
+// the last server using this state has gone away.
+func (st *RuntimeState) release() *TerminalManager {
+	st.mu.Lock()
+	if st.clients > 0 {
+		st.clients--
+	}
+	last := st.clients == 0
+	st.mu.Unlock()
+	if !last {
+		return nil
+	}
+	st.termMu.Lock()
+	terminals := st.terminals
+	st.terminals = nil
+	st.termMu.Unlock()
+	return terminals
+}
+
+func (st *RuntimeState) getRun(id string) *runState {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.runs[id]
+}
+
+// addRun registers rs unless the conversation already has a live run.
+func (st *RuntimeState) addRun(rs *runState) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.runs[rs.conv.ID] != nil {
+		return false
+	}
+	st.runs[rs.conv.ID] = rs
+	return true
+}
+
+// removeRun removes rs only when it is still the registered run.
+func (st *RuntimeState) removeRun(rs *runState) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.runs[rs.conv.ID] == rs {
+		delete(st.runs, rs.conv.ID)
+	}
+}
+
+func (st *RuntimeState) runList() []*runState {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make([]*runState, 0, len(st.runs))
+	for _, rs := range st.runs {
+		out = append(out, rs)
+	}
+	return out
+}
+
+func (st *RuntimeState) anyRun(match func(*runState) bool) bool {
+	for _, rs := range st.runList() {
+		if match(rs) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *RuntimeState) publish(typ, sessionID, turnID string, data any) {
+	if st.events != nil {
+		st.events.Publish(typ, sessionID, turnID, data)
+	}
+}
+
+func (st *RuntimeState) threadConversation(key string) string {
+	if key == "" {
+		return ""
+	}
+	st.externalMu.Lock()
+	defer st.externalMu.Unlock()
+	return st.externalThreads[key]
+}
+
+func (st *RuntimeState) bindThread(key, convID string) {
+	if key == "" || convID == "" {
+		return
+	}
+	st.externalMu.Lock()
+	st.externalThreads[key] = convID
+	st.externalMu.Unlock()
+}
+
+func (st *RuntimeState) terminalManager(resolve func(string) (string, error)) *TerminalManager {
+	st.termMu.Lock()
+	defer st.termMu.Unlock()
+	if st.terminals == nil {
+		st.terminals = NewTerminalManager(resolve)
+	}
+	return st.terminals
+}

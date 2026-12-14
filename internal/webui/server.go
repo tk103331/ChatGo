@@ -36,8 +36,9 @@ type Server struct {
 	targetErr error
 	// runner is the desktop agent runtime, nil in the standalone webd server.
 	runner Runner
-	// events fans out change notifications to /api/events subscribers.
-	events *EventHub
+	// state is the live session state shared with other listeners for the
+	// same desktop runtime; events fan out to every listener's subscribers.
+	state *RuntimeState
 	// token is the configured long-lived token, or a random token generated
 	// for this server when the config leaves it empty.
 	token          string
@@ -46,21 +47,12 @@ type Server struct {
 	httpServer *http.Server
 	listener   net.Listener
 
-	mu   sync.Mutex
-	runs map[string]*runState
-
-	// external runs conversations started by the MCP, AG-UI and A2A
-	// endpoints, and maps their protocol thread or context IDs back to a
-	// ChatGo conversation.
-	externalMu      sync.Mutex
-	externalThreads map[string]string
+	closeOnce sync.Once
+	closeErr  error
 
 	mcpHandler http.Handler
 	a2aHandler http.Handler
 	a2aREST    http.Handler
-
-	termMu    sync.Mutex
-	terminals *TerminalManager
 }
 
 // runState is the live copy of a conversation while a reply streams. GET
@@ -96,6 +88,16 @@ func NewServerWithRunner(cfg *config.Config, cm *models.ConversationManager, web
 	if webDir == "" {
 		return nil, errors.New("web directory is empty")
 	}
+	return NewServerWithState(cfg, cm, webDir, runner, NewRuntimeState())
+}
+
+// NewServerWithState serves the API and optional static UI on top of an
+// existing RuntimeState. An empty webDir runs API-only, as the relay's
+// loopback listener does: it needs no browser assets of its own.
+func NewServerWithState(cfg *config.Config, cm *models.ConversationManager, webDir string, runner Runner, state *RuntimeState) (*Server, error) {
+	if state == nil {
+		state = NewRuntimeState()
+	}
 	target, err := pickTarget(cfg)
 	s := &Server{
 		cfg:       cfg,
@@ -104,8 +106,7 @@ func NewServerWithRunner(cfg *config.Config, cm *models.ConversationManager, web
 		target:    target,
 		targetErr: err,
 		runner:    runner,
-		runs:      map[string]*runState{},
-		events:    newEventHub(),
+		state:     state,
 	}
 	if cfg != nil {
 		s.token = strings.TrimSpace(cfg.WebToken)
@@ -114,7 +115,7 @@ func NewServerWithRunner(cfg *config.Config, cm *models.ConversationManager, web
 		s.token = NewToken()
 		s.tokenEphemeral = true
 	}
-	s.externalThreads = map[string]string{}
+	state.acquire()
 	s.mcpHandler = s.newMCPHandler()
 	s.a2aHandler, s.a2aREST = s.newA2AHandlers()
 	s.httpServer = &http.Server{Handler: s.Handler()}
@@ -165,21 +166,21 @@ func (s *Server) ListenAndServe(addr string) error {
 	return s.httpServer.Serve(ln)
 }
 
-// Close stops accepting requests and waits briefly for active handlers.
+// Close stops accepting requests and waits briefly for active handlers. A
+// shared runtime state keeps its terminals until its last server closes.
 func (s *Server) Close() error {
-	s.termMu.Lock()
-	terminals := s.terminals
-	s.terminals = nil
-	s.termMu.Unlock()
-	if terminals != nil {
-		terminals.Close()
-	}
-	if s.httpServer == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return s.httpServer.Shutdown(ctx)
+	s.closeOnce.Do(func() {
+		if terminals := s.state.release(); terminals != nil {
+			terminals.Close()
+		}
+		if s.httpServer == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		s.closeErr = s.httpServer.Shutdown(ctx)
+	})
+	return s.closeErr
 }
 
 // pickTarget chooses the model the web UI chats with: the active desktop
@@ -309,6 +310,9 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) static() http.Handler {
+	if s.webDir == "" {
+		return http.NotFoundHandler()
+	}
 	files := http.FileServer(http.Dir(s.webDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".wasm") {
@@ -322,9 +326,7 @@ func (s *Server) static() http.Handler {
 }
 
 func (s *Server) getRun(id string) *runState {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.runs[id]
+	return s.state.getRun(id)
 }
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	caps := s.capabilities()
@@ -442,20 +444,10 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	out := make([]sessionSummary, 0, len(all))
 	seen := map[string]bool{}
 
-	s.mu.Lock()
-	ids := make([]string, 0, len(s.runs))
-	for id := range s.runs {
-		ids = append(ids, id)
-	}
-	s.mu.Unlock()
-	for _, id := range ids {
-		rs := s.getRun(id)
-		if rs == nil {
-			continue
-		}
+	for _, rs := range s.state.runList() {
 		if sum, ok := rs.summary(); ok {
 			out = append(out, sum)
-			seen[id] = true
+			seen[sum.ID] = true
 		}
 	}
 	for i := range all {
@@ -769,20 +761,14 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) beginRun(w http.ResponseWriter, conv *models.Conversation, replyIdx, turnIdx int, target config.Provider, req RunRequest) {
 	ctx, cancel := context.WithCancel(context.Background())
 	rs := &runState{conv: conv, target: target, req: req, cancel: cancel, done: make(chan struct{}), server: s}
-	s.mu.Lock()
-	if s.runs[conv.ID] != nil {
-		s.mu.Unlock()
+	if !s.state.addRun(rs) {
 		cancel()
 		writeError(w, http.StatusConflict, errors.New("a reply is already running"))
 		return
 	}
-	s.runs[conv.ID] = rs
-	s.mu.Unlock()
 
 	if err := s.cm.SaveConversation(conv); err != nil {
-		s.mu.Lock()
-		delete(s.runs, conv.ID)
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 		cancel()
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -1172,11 +1158,7 @@ func (s *Server) run(ctx context.Context, rs *runState, replyIdx, turnIdx int) {
 	defer func() {
 		s.Publish("turn.finished", convID, "", map[string]any{"running": false})
 		close(rs.done)
-		s.mu.Lock()
-		if s.runs[convID] == rs {
-			delete(s.runs, convID)
-		}
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 	}()
 
 	var err error

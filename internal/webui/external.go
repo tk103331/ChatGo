@@ -70,10 +70,7 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 		}
 	}
 
-	s.mu.Lock()
-	busy := s.runs[conv.ID] != nil
-	s.mu.Unlock()
-	if busy {
+	if s.getRun(conv.ID) != nil {
 		return nil, errors.New("该会话已有回复正在运行")
 	}
 
@@ -131,21 +128,13 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 		conv: conv, target: target, req: runReq,
 		cancel: cancel, done: make(chan struct{}),
 	}
-	s.mu.Lock()
-	if s.runs[conv.ID] != nil {
-		s.mu.Unlock()
+	if !s.state.addRun(rs) {
 		cancel()
 		return nil, errors.New("该会话已有回复正在运行")
 	}
-	s.runs[conv.ID] = rs
-	s.mu.Unlock()
 	defer func() {
 		close(rs.done)
-		s.mu.Lock()
-		if s.runs[conv.ID] == rs {
-			delete(s.runs, conv.ID)
-		}
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 		cancel()
 	}()
 
@@ -307,21 +296,11 @@ func (l *headlessLive) snapshotLocked() (turnUpdate, bool) {
 }
 
 func (s *Server) threadConversation(key string) string {
-	if key == "" {
-		return ""
-	}
-	s.externalMu.Lock()
-	defer s.externalMu.Unlock()
-	return s.externalThreads[key]
+	return s.state.threadConversation(key)
 }
 
 func (s *Server) bindThread(key, convID string) {
-	if key == "" || convID == "" {
-		return
-	}
-	s.externalMu.Lock()
-	s.externalThreads[key] = convID
-	s.externalMu.Unlock()
+	s.state.bindThread(key, convID)
 }
 
 // externalOptions is the shared metadata block the AG-UI and A2A endpoints

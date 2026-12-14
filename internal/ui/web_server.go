@@ -38,6 +38,17 @@ type webStatusInfo struct {
 	Disabled       bool
 }
 
+// runtimeState returns the live session state both embedded listeners share.
+// Each listener still keeps its own port, token and access boundary.
+func (cw *ChatWindow) runtimeState() *webui.RuntimeState {
+	cw.web.mu.Lock()
+	defer cw.web.mu.Unlock()
+	if cw.webState == nil {
+		cw.webState = webui.NewRuntimeState()
+	}
+	return cw.webState
+}
+
 // startWebService serves the browser UI from the same process as the desktop
 // app, so the agent and conversations stay local. Its status is drawn in the
 // app title bar and can be restarted from Settings → Web.
@@ -60,7 +71,7 @@ func (cw *ChatWindow) startWebService() {
 		cw.setWebServiceError(err)
 		return
 	}
-	srv, err := webui.NewServerWithRunner(cw.cfg, cw.convManager, webDir, cw.WebRuntime())
+	srv, err := webui.NewServerWithState(cw.cfg, cw.convManager, webDir, cw.WebRuntime(), cw.runtimeState())
 	if err != nil {
 		cw.setWebServiceError(err)
 		return

@@ -232,19 +232,13 @@ func (s *Server) beginTaskRun(w http.ResponseWriter, conv *models.Conversation, 
 		conv: conv, target: target, req: req, cancel: cancel,
 		done: make(chan struct{}), kind: "task", taskID: taskID, server: s,
 	}
-	s.mu.Lock()
-	if s.runs[conv.ID] != nil {
-		s.mu.Unlock()
+	if !s.state.addRun(rs) {
 		cancel()
 		writeError(w, http.StatusConflict, errors.New("a reply is already running"))
 		return
 	}
-	s.runs[conv.ID] = rs
-	s.mu.Unlock()
 	if err := s.cm.SaveConversation(conv); err != nil {
-		s.mu.Lock()
-		delete(s.runs, conv.ID)
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 		cancel()
 		if tr, ok := s.runner.(TaskRunner); ok {
 			tr.MarkTask(taskID, false, "启动失败: "+err.Error())

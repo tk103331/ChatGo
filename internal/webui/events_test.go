@@ -22,8 +22,8 @@ func readEvent(t *testing.T, conn *websocket.Conn) Event {
 
 func TestEventsReplayAndLive(t *testing.T) {
 	srv := protocolServerWithToken(t, nil, testWebToken)
-	first := srv.events.Publish("session.updated", "c1", "", map[string]any{"n": 1})
-	second := srv.events.Publish("session.created", "c2", "", nil)
+	first := srv.state.events.Publish("session.updated", "c1", "", map[string]any{"n": 1})
+	second := srv.state.events.Publish("session.created", "c2", "", nil)
 	if second.Seq != first.Seq+1 {
 		t.Fatalf("seq = %d, want %d", second.Seq, first.Seq+1)
 	}

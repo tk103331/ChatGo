@@ -21,6 +21,7 @@ import (
 	"chatgo/internal/mcp"
 	"chatgo/internal/plugin"
 	"chatgo/internal/ui/assets"
+	"chatgo/internal/webui"
 	"chatgo/pkg/a2ui"
 	"chatgo/pkg/a2ui/hybrid"
 	"chatgo/pkg/a2ui/native"
@@ -321,6 +322,9 @@ type ChatWindow struct {
 	quitting          bool
 	web               webServiceState
 	relay             relayServiceState
+	// webState is the live session state shared by the browser Web server
+	// and the relay's loopback server, so one conversation has one run.
+	webState *webui.RuntimeState
 
 	// channels owns every IM connection; each configured channel gets its
 	// own driver instance, so several of one platform can run at once.

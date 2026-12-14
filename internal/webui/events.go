@@ -119,7 +119,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 	session := r.URL.Query().Get("session")
-	hello, replay, resync, ch, cancel := s.events.Subscribe(since, session)
+	hello, replay, resync, ch, cancel := s.state.events.Subscribe(since, session)
 	defer cancel()
 
 	if err := conn.WriteJSON(hello); err != nil {
@@ -169,7 +169,5 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 // Publish records an event for this server.
 func (s *Server) Publish(typ, sessionID, turnID string, data any) {
-	if s.events != nil {
-		s.events.Publish(typ, sessionID, turnID, data)
-	}
+	s.state.publish(typ, sessionID, turnID, data)
 }

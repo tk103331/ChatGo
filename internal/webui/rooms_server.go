@@ -19,18 +19,7 @@ func (s *Server) roomRunner() (RoomRunner, bool) {
 // anyRun reports whether any live run matches, used to mark rooms and tasks
 // as running without a second registry.
 func (s *Server) anyRun(match func(*runState) bool) bool {
-	s.mu.Lock()
-	runs := make([]*runState, 0, len(s.runs))
-	for _, rs := range s.runs {
-		runs = append(runs, rs)
-	}
-	s.mu.Unlock()
-	for _, rs := range runs {
-		if match(rs) {
-			return true
-		}
-	}
-	return false
+	return s.state.anyRun(match)
 }
 
 func (s *Server) handleRooms(w http.ResponseWriter, r *http.Request) {
@@ -213,19 +202,13 @@ func (s *Server) beginRoomRun(w http.ResponseWriter, rr RoomRunner, conv *models
 		conv: conv, cancel: cancel, done: make(chan struct{}),
 		kind: "room", roomID: roomID, server: s,
 	}
-	s.mu.Lock()
-	if s.runs[conv.ID] != nil {
-		s.mu.Unlock()
+	if !s.state.addRun(rs) {
 		cancel()
 		writeError(w, http.StatusConflict, errors.New("a reply is already running"))
 		return
 	}
-	s.runs[conv.ID] = rs
-	s.mu.Unlock()
 	if err := s.cm.SaveConversation(conv); err != nil {
-		s.mu.Lock()
-		delete(s.runs, conv.ID)
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 		cancel()
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -239,11 +222,7 @@ func (s *Server) runRoom(ctx context.Context, rs *runState, rr RoomRunner, roomI
 	defer func() {
 		s.Publish("turn.finished", rs.conv.ID, "", map[string]any{"kind": "room", "running": false})
 		close(rs.done)
-		s.mu.Lock()
-		if s.runs[rs.conv.ID] == rs {
-			delete(s.runs, rs.conv.ID)
-		}
-		s.mu.Unlock()
+		s.state.removeRun(rs)
 	}()
 	err := rr.RunRoom(ctx, roomID, rs.conv, text, &liveTurn{rs: rs})
 	rs.mu.Lock()
