@@ -174,34 +174,39 @@ func (m *Manager) recordBroken(dir string, cause error) {
 	}
 }
 
-// load compiles and activates one instance.
+// load activates one instance, compiling its JavaScript only when it
+// declares executable behavior.
 func (m *Manager) load(inst *InstanceState) error {
-	source, err := os.ReadFile(filepath.Join(inst.Dir, filepath.FromSlash(inst.Manifest.Main)))
-	if err != nil {
-		return m.setError(inst, err)
+	inst.mod = nil
+	inst.pool = nil
+	if inst.Manifest.RequiresRuntime() {
+		source, err := os.ReadFile(filepath.Join(inst.Dir, filepath.FromSlash(inst.Manifest.Main)))
+		if err != nil {
+			return m.setError(inst, err)
+		}
+		var mod *moejs.Module
+		if strings.HasSuffix(strings.ToLower(inst.Manifest.Main), ".ts") {
+			mod, err = moejs.CompileTS(inst.Manifest.Main, string(source))
+		} else {
+			mod, err = moejs.Compile(inst.Manifest.Main, string(source))
+		}
+		if err != nil {
+			return m.setError(inst, err)
+		}
+		memory := 0
+		if inst.Manifest.Limits != nil {
+			memory = inst.Manifest.Limits.MemoryMB
+		}
+		inst.mod = mod
+		inst.pool = newRuntimePool(mod, memory, 2)
+		// Compile alone does not run the module; one throwaway runtime proves the
+		// top level and every hook load.
+		probe, err := inst.pool.acquire(context.Background())
+		if err != nil {
+			return m.setError(inst, err)
+		}
+		inst.pool.release(probe)
 	}
-	var mod *moejs.Module
-	if strings.HasSuffix(strings.ToLower(inst.Manifest.Main), ".ts") {
-		mod, err = moejs.CompileTS(inst.Manifest.Main, string(source))
-	} else {
-		mod, err = moejs.Compile(inst.Manifest.Main, string(source))
-	}
-	if err != nil {
-		return m.setError(inst, err)
-	}
-	memory := 0
-	if inst.Manifest.Limits != nil {
-		memory = inst.Manifest.Limits.MemoryMB
-	}
-	inst.mod = mod
-	inst.pool = newRuntimePool(mod, memory, 2)
-	// Compile alone does not run the module; one throwaway runtime proves the
-	// top level and every hook load.
-	probe, err := inst.pool.acquire(context.Background())
-	if err != nil {
-		return m.setError(inst, err)
-	}
-	inst.pool.release(probe)
 	inst.loadStore()
 
 	m.mu.Lock()

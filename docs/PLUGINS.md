@@ -1,6 +1,6 @@
 # ChatGo 插件开发指南（P0 + P1）
 
-插件是放在 `~/.chatgo/plugins/<id>/` 下的 JavaScript 包，由 moejs 在进程内沙箱执行。清单声明贡献，`main.js` 只实现行为。
+插件是放在 `~/.chatgo/plugins/<id>/` 下的包，由 moejs 在进程内沙箱执行。清单声明贡献，`main.js` 只实现行为；只有声明了可执行行为的插件才需要入口模块。
 
 ## 快速开始
 
@@ -19,7 +19,7 @@
 └── icon.svg            # 可选
 ```
 
-`plugin.json` 必需的字段：`id`（小写字母/数字/连字符）、`name`、`version`、`main`（可省略，默认 `main.js`）。
+`plugin.json` 必需的字段：`id`（小写字母/数字/连字符）、`name`、`version`。`main` 可省略，默认 `main.js`；仅当清单声明工具、中间件、事件钩子、action 命令、上下文提供者、触发器求值器、渠道或工具结果钩子时才加载入口模块，纯声明插件可以完全不带 `main.js`。
 
 ## 已实现的贡献类型
 

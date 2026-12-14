@@ -266,6 +266,27 @@ type ChannelSpec struct {
 	PollSeconds int `json:"pollSeconds,omitempty"`
 }
 
+// RequiresRuntime reports whether the manifest declares any behavior that
+// executes JavaScript. Catalog entries, importers, skills, themes, static
+// providers/MCP/ACP/agents and prompt-only commands are pure declarations.
+func (m *Manifest) RequiresRuntime() bool {
+	if len(m.Tools) > 0 || len(m.Middleware) > 0 || len(m.Events) > 0 ||
+		len(m.Contexts) > 0 || len(m.Channels) > 0 || m.ToolResult {
+		return true
+	}
+	for _, c := range m.Commands {
+		if c.Kind == "action" || c.Handler != "" {
+			return true
+		}
+	}
+	for _, t := range m.Triggers {
+		if t.Evaluate != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // LoadManifest reads and validates plugin.json from dir.
 func LoadManifest(dir string) (*Manifest, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
@@ -277,14 +298,23 @@ func LoadManifest(dir string) (*Manifest, error) {
 		return nil, fmt.Errorf("解析 plugin.json 失败: %w", err)
 	}
 	if m.Main == "" {
-		m.Main = "main.js"
+		// Only plugins that declare executable behavior need an entry module.
+		// Pure declarative plugins may omit main.js entirely; old ones that
+		// still ship it keep the default name without loading it.
+		if m.RequiresRuntime() {
+			m.Main = "main.js"
+		} else if info, err := os.Stat(filepath.Join(dir, "main.js")); err == nil && !info.IsDir() {
+			m.Main = "main.js"
+		}
 	}
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
-	main := filepath.Join(dir, filepath.FromSlash(m.Main))
-	if info, err := os.Stat(main); err != nil || info.IsDir() {
-		return nil, fmt.Errorf("入口文件不存在: %s", m.Main)
+	if m.Main != "" {
+		main := filepath.Join(dir, filepath.FromSlash(m.Main))
+		if info, err := os.Stat(main); err != nil || info.IsDir() {
+			return nil, fmt.Errorf("入口文件不存在: %s", m.Main)
+		}
 	}
 	for _, s := range m.Skills {
 		if s.Path == "" {

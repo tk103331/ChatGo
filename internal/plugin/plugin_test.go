@@ -192,3 +192,68 @@ func TestDiscoverSkillImports(t *testing.T) {
 		t.Fatalf("candidates = %+v", got)
 	}
 }
+
+func TestDeclarativePluginSkipsRuntime(t *testing.T) {
+	dir := t.TempDir()
+	body := `{"id":"provider-local","name":"本地模型","version":"1.0.0","catalog":[{"kind":"providers","name":"Local","type":"custom","apiType":"openai","baseURL":"http://localhost:1234/v1"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	man, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("a declarative plugin without main.js must load: %v", err)
+	}
+	if man.Main != "" || man.RequiresRuntime() {
+		t.Fatalf("declarative manifest main=%q requires=%v", man.Main, man.RequiresRuntime())
+	}
+	cfg := &config.Config{}
+	m := &Manager{cfg: cfg, root: t.TempDir(), dataRoot: t.TempDir(), instances: map[string]*InstanceState{}}
+	inst := &InstanceState{
+		Manifest: man, Dir: dir, DataDir: filepath.Join(m.dataRoot, man.ID),
+		Ref: config.PluginRef{ID: man.ID, Enabled: true},
+	}
+	m.instances[man.ID] = inst
+	if err := m.load(inst); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if inst.status != StatusLoaded || inst.mod != nil || inst.pool != nil {
+		t.Fatalf("status=%q mod=%v pool=%v", inst.status, inst.mod, inst.pool)
+	}
+	if got := m.ProviderCatalog(); len(got) != 1 || got[0].Name != "Local" {
+		t.Fatalf("catalog = %+v", got)
+	}
+
+	// A plugin with executable declarations still requires its entry module.
+	runtimeBody := `{"id":"runtime-plugin","name":"运行时","version":"1.0.0","tools":[{"name":"t","handler":"t"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(runtimeBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(dir); err == nil || !strings.Contains(err.Error(), "入口文件不存在") {
+		t.Fatalf("executable plugin without entry should fail, got %v", err)
+	}
+}
+
+func TestLegacyCatalogPluginsSkipRuntime(t *testing.T) {
+	dir := filepath.Join("..", "..", "plugins", "catalog")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Skip("the catalog sources are not present")
+	}
+	checked := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		man, err := LoadManifest(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("%s: %v", e.Name(), err)
+		}
+		if man.RequiresRuntime() {
+			t.Errorf("%s still requires the JavaScript runtime", e.Name())
+		}
+		checked++
+	}
+	if checked < 48 {
+		t.Fatalf("checked %d catalog plugins, want at least 48", checked)
+	}
+}
