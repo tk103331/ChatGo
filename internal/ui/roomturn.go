@@ -110,6 +110,20 @@ func (cw *ChatWindow) roomSpeakers(r config.Room, conv *models.Conversation, tex
 	}
 }
 
+// roomSpeakersAfterPrompt picks speakers for a turn whose human prompt has
+// already been appended to conv, as Web and phone turns receive it. Desktop
+// selects before appending, so both paths must strip the new prompt and run
+// the rotation and last-speaker rules against the same previous history.
+func (cw *ChatWindow) roomSpeakersAfterPrompt(r config.Room, conv *models.Conversation, text string) []config.RoomMember {
+	history := conv
+	if n := len(conv.Messages); n > 0 && conv.Messages[n-1].IsHuman() {
+		prior := *conv
+		prior.Messages = conv.Messages[:n-1]
+		history = &prior
+	}
+	return cw.roomSpeakers(r, history, text)
+}
+
 func roomMentionedSpeakers(members []config.RoomMember, text string) []config.RoomMember {
 	out := make([]config.RoomMember, 0, len(members))
 	for _, m := range members {

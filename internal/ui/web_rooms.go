@@ -270,7 +270,7 @@ func (r webRuntime) RunRoom(ctx context.Context, roomID string, conv *models.Con
 		}
 	}
 
-	members := cw.roomSpeakers(room, conv, text)
+	members := cw.roomSpeakersAfterPrompt(room, conv, text)
 	if len(members) == 0 {
 		return nil
 	}

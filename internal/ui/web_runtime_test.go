@@ -300,3 +300,29 @@ func TestRemoteNeverUsesLocalClient(t *testing.T) {
 		}
 	}
 }
+
+func TestWebRuntimeRoomKeepsLastSpeakerBan(t *testing.T) {
+	cw := webTestWindow(t)
+	cw.cfg.Rooms = []config.Room{{
+		ID: "r1", Name: "评审群", Activation: "all", KBID: "test-kb",
+		Members: []config.RoomMember{{Agent: "agent:A"}, {Agent: "agent:B"}},
+	}}
+	cw.cfg.Agents = []config.AgentDef{{Name: "A"}, {Name: "B"}}
+	now := time.Now()
+	conv := &models.Conversation{ID: "c1", RoomID: "r1"}
+	conv.Messages = append(conv.Messages, conv.NewHumanMessage("u1", "第一轮", now))
+	last := conv.NewAgentMessage("a1", "agent:A", "A", now)
+	last.Content = "我先说"
+	conv.Messages = append(conv.Messages, last)
+	conv.Messages = append(conv.Messages, conv.NewHumanMessage("u2", "第二轮", now))
+	live := &fakeLive{conv: conv}
+	if err := cw.WebRuntime().(webui.RoomRunner).RunRoom(context.Background(), "r1", conv, "第二轮", live); err != nil {
+		t.Fatalf("run room: %v", err)
+	}
+	if len(conv.Messages) != 4 {
+		t.Fatalf("only the non-banned member should answer, messages=%#v", conv.Messages)
+	}
+	if conv.Messages[3].AuthorID != "agent:B" || !strings.HasPrefix(conv.Messages[3].Content, "⚠️") {
+		t.Fatalf("reply = %#v", conv.Messages[3])
+	}
+}

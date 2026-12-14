@@ -1094,3 +1094,25 @@ func TestRoomIsError(t *testing.T) {
 		t.Fatal("a normal reply is not an error")
 	}
 }
+
+func TestRoomSpeakersAfterPromptUsesPreviousTurnHistory(t *testing.T) {
+	cw := testWindow()
+	members := []config.RoomMember{{Agent: "agent:A"}, {Agent: "agent:B"}}
+
+	pooled := config.Room{ID: "r1", Activation: config.ActivationPooled, Members: members}
+	before := roomConvWith(humanMsg(&models.Conversation{}, "u1"))
+	before.Messages = append(before.Messages, agentMsg(before, "agent:A", "A", "first"))
+	after := *before
+	after.Messages = append(append([]models.Message(nil), before.Messages...), humanMsg(before, "u2"))
+	want := cw.roomSpeakers(pooled, before, "u2")
+	got := cw.roomSpeakersAfterPrompt(pooled, &after, "u2")
+	if len(got) != 1 || len(want) != 1 || got[0].Agent != "agent:B" || want[0].Agent != "agent:B" {
+		t.Fatalf("rotation diverged: desktop=%v web=%v", roomNames(want), roomNames(got))
+	}
+
+	all := config.Room{ID: "r1", Activation: config.ActivationAll, Members: members}
+	got = cw.roomSpeakersAfterPrompt(all, &after, "u2")
+	if len(got) != 1 || got[0].Agent != "agent:B" {
+		t.Fatalf("last speaker must stay banned on web, got %v", roomNames(got))
+	}
+}
