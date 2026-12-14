@@ -284,6 +284,9 @@ func (cw *ChatWindow) installCatalogEntry(e plugin.CatalogEntry) {
 				if e.Kind == "catalog-acp" {
 					cw.addACPCatalogForPlugin(manifest.Name)
 				}
+				if e.Kind == "catalog-providers" {
+					cw.addProviderCatalogForPlugin(manifest.Name)
+				}
 				cw.toast("已安装并启用 "+e.Name, mcore.SeveritySuccess)
 			}
 			cw.invalidate()

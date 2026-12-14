@@ -59,6 +59,7 @@ func (cw *ChatWindow) providersTab(c *mgo.Context) {
 					cw.providerCard(c, i)
 				}
 			}
+			cw.providerPluginSuggestions(c)
 			if len(cw.cfg.ProviderGroups) > 0 {
 				mgo.Box(c).FillWidth().Height(1).Background(mcore.Tokens(c).Border)
 				mgo.Text(c, "模型组").
