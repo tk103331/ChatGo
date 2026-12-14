@@ -87,31 +87,10 @@ func (cw *ChatWindow) runChannelLLMAgent(conv *models.Conversation, agent, works
 		ctx := context.Background()
 		reply := ""
 		var runErr error
-		switch {
-		case groupReact != nil:
-			resp, e := groupReact.Chat(ctx, msgs, nil, nil)
-			runErr = e
-			if resp != nil {
-				reply = resp.Content
-			}
-		case react != nil:
-			resp, e := react.Chat(ctx, msgs, nil, nil)
-			runErr = e
-			if resp != nil {
-				reply = resp.Content
-			}
-		case groupClient != nil:
-			resp, e := groupClient.Chat(ctx, msgs, nil)
-			runErr = e
-			if resp != nil {
-				reply = resp.Content
-			}
-		default:
-			resp, e := client.Chat(ctx, msgs, nil)
-			runErr = e
-			if resp != nil {
-				reply = resp.Content
-			}
+		resp, e := chatLocal(ctx, client, react, groupClient, groupReact, msgs, nil, nil)
+		runErr = e
+		if resp != nil {
+			reply = resp.Content
 		}
 		if runErr != nil {
 			reply = "⚠️ " + runErr.Error()

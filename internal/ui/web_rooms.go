@@ -421,16 +421,7 @@ func (cw *ChatWindow) webRunRoomMember(ctx context.Context, room config.Room, co
 		resp *llm.ChatResponse
 		err  error
 	)
-	switch {
-	case b.groupReact != nil:
-		resp, err = b.groupReact.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case b.react != nil:
-		resp, err = b.react.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case b.group != nil:
-		resp, err = b.group.Chat(ctx, msgs, onChunk, onReasoning)
-	default:
-		resp, err = b.client.Chat(ctx, msgs, onChunk, onReasoning)
-	}
+	resp, err = chatLocal(ctx, b.client, b.react, b.group, b.groupReact, msgs, onChunk, onTool, onReasoning)
 	handoffMu.Lock()
 	handoff = append(handoff, toolHandoff...)
 	handoffMu.Unlock()

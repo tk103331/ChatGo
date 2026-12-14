@@ -94,3 +94,49 @@ func TestGroupWithoutUsableMembers(t *testing.T) {
 		t.Fatal("expected error for group without usable members")
 	}
 }
+
+func TestGroupRoundRobinFairAcrossUnevenMembers(t *testing.T) {
+	providers := []config.Provider{
+		{Name: "a", Type: config.ProviderTypeCustom, APIType: "openai"},
+		{Name: "b", Type: config.ProviderTypeCustom, APIType: "openai"},
+	}
+	group := config.ProviderGroup{
+		Name:     "g",
+		Strategy: config.StrategyRoundRobin,
+		Members: []config.GroupMember{
+			{Provider: "a", Models: []string{"a1", "a2"}},
+			{Provider: "b", Models: []string{"b1"}},
+		},
+	}
+	gc, err := NewGroupClient(group, providers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a", "b", "a", "b"}
+	for i, provider := range want {
+		routes := gc.routes("")
+		if routes[0].provider != provider {
+			t.Fatalf("request %d started at %q, want %q (all routes: %+v)", i, routes[0].provider, provider, routes)
+		}
+	}
+}
+
+func TestGroupRoutesSkipEmptyMembers(t *testing.T) {
+	group := config.ProviderGroup{
+		Name: "g",
+		Members: []config.GroupMember{
+			{Provider: "empty"},
+			{Provider: "a", Models: []string{"m"}},
+			{Provider: "b", Models: []string{"m"}},
+		},
+	}
+	got := group.Routes("", func(n int) int {
+		if n != 2 {
+			t.Fatalf("pick range = %d, want 2 usable members", n)
+		}
+		return 1
+	})
+	if len(got) != 2 || got[0].Provider != "b" || got[1].Provider != "a" {
+		t.Fatalf("routes = %+v", got)
+	}
+}

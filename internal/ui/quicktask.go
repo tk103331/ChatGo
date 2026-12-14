@@ -341,16 +341,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 			resp   *llm.ChatResponse
 			runErr error
 		)
-		switch {
-		case groupReact != nil:
-			resp, runErr = groupReact.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-		case react != nil:
-			resp, runErr = react.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-		case groupClient != nil:
-			resp, runErr = groupClient.Chat(ctx, msgs, onChunk, onReasoning)
-		default:
-			resp, runErr = client.Chat(ctx, msgs, onChunk, onReasoning)
-		}
+		resp, runErr = chatLocal(ctx, client, react, groupClient, groupReact, msgs, onChunk, onTool, onReasoning)
 
 		cw.postMain(func() {
 			m := task.reply()

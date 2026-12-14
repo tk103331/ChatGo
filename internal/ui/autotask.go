@@ -683,36 +683,12 @@ func (cw *ChatWindow) startAutoTask(i int) {
 		reasoning := ""
 		var runErr error
 		ctx := llm.WithToolResultHook(context.Background(), cw.toolResultHook())
-		switch {
-		case groupReact != nil:
-			resp, err := groupReact.Chat(ctx, msgs, nil, nil)
-			if resp != nil {
-				reply = resp.Content
-				reasoning = resp.Reasoning
-			}
-			runErr = err
-		case react != nil:
-			resp, err := react.Chat(ctx, msgs, nil, nil)
-			if resp != nil {
-				reply = resp.Content
-				reasoning = resp.Reasoning
-			}
-			runErr = err
-		case groupClient != nil:
-			resp, err := groupClient.Chat(ctx, msgs, nil)
-			if resp != nil {
-				reply = resp.Content
-				reasoning = resp.Reasoning
-			}
-			runErr = err
-		default:
-			resp, err := client.Chat(ctx, msgs, nil)
-			if resp != nil {
-				reply = resp.Content
-				reasoning = resp.Reasoning
-			}
-			runErr = err
+		resp, err := chatLocal(ctx, client, react, groupClient, groupReact, msgs, nil, nil)
+		if resp != nil {
+			reply = resp.Content
+			reasoning = resp.Reasoning
 		}
+		runErr = err
 		cw.postMain(func() {
 			if runErr != nil {
 				reply = "⚠️ " + runErr.Error()

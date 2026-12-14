@@ -19,13 +19,70 @@ type groupEndpoint struct {
 	react    *ReactClient
 }
 
-// GroupClient routes every request over the endpoints of a provider group,
-// following the group's routing strategy.
-type GroupClient struct {
+// groupRouter owns the routing order and round-robin cursor shared by the
+// plain and React group clients, so both strategies pick from the same pool.
+type groupRouter struct {
 	group     config.ProviderGroup
 	endpoints []groupEndpoint
 	mu        sync.Mutex
 	cursor    int
+}
+
+// routes returns the endpoints in the order this request should try them.
+func (r *groupRouter) routes(model string) []groupEndpoint {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.endpoints) == 0 {
+		return nil
+	}
+	// Routes expands the group's members; only members that produced a usable
+	// endpoint take part in strategy selection and rotation.
+	usable := make(map[string]bool, len(r.endpoints))
+	for _, endpoint := range r.endpoints {
+		usable[endpoint.provider] = true
+	}
+	group := r.group
+	group.Members = make([]config.GroupMember, 0, len(r.group.Members))
+	for _, member := range r.group.Members {
+		if usable[member.Provider] && len(member.Models) > 0 {
+			group.Members = append(group.Members, member)
+		}
+	}
+	order := group.Routes(model, func(n int) int {
+		switch group.EffectiveStrategy() {
+		case config.StrategyRoundRobin:
+			start := r.cursor % n
+			r.cursor = (start + 1) % n
+			return start
+		case config.StrategyRandom:
+			return rand.IntN(n)
+		default:
+			return 0
+		}
+	})
+	byKey := make(map[string]groupEndpoint, len(r.endpoints))
+	for _, endpoint := range r.endpoints {
+		byKey[endpoint.provider+"\x00"+endpoint.model] = endpoint
+	}
+	out := make([]groupEndpoint, 0, len(r.endpoints))
+	for _, member := range order {
+		for _, selected := range member.Models {
+			if endpoint, ok := byKey[member.Provider+"\x00"+selected]; ok {
+				out = append(out, endpoint)
+			}
+		}
+	}
+	return out
+}
+
+func (r *groupRouter) wrap(endpoint groupEndpoint, err error) error {
+	return fmt.Errorf("provider group %q member %q (%s): %w", r.group.Name, endpoint.provider, endpoint.model, err)
+}
+
+// GroupClient routes every request over the endpoints of a provider group,
+// following the group's routing strategy.
+type GroupClient struct {
+	groupRouter
 }
 
 // NewGroupClient builds a client for every selected provider model.
@@ -34,7 +91,7 @@ func NewGroupClient(group config.ProviderGroup, providers []config.Provider, mws
 	if err != nil {
 		return nil, err
 	}
-	return &GroupClient{group: group, endpoints: endpoints}, nil
+	return &GroupClient{groupRouter: groupRouter{group: group, endpoints: endpoints}}, nil
 }
 
 // buildEndpoints resolves the group's members to concrete clients. When tools
@@ -117,56 +174,10 @@ func (g *GroupClient) ChatNonBlocking(ctx context.Context, messages []ChatMessag
 	return g.Chat(ctx, messages, nil)
 }
 
-func (g *GroupClient) wrap(endpoint groupEndpoint, err error) error {
-	return fmt.Errorf("provider group %q member %q (%s): %w", g.group.Name, endpoint.provider, endpoint.model, err)
-}
-
-// routes returns the endpoints in the order this request should try them.
-func (g *GroupClient) routes(model string) []groupEndpoint {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.routesLocked(model)
-}
-
-func (g *GroupClient) routesLocked(model string) []groupEndpoint {
-	n := len(g.endpoints)
-	if n == 0 {
-		return nil
-	}
-	order := g.group.Routes(model, func(int) int {
-		switch g.group.EffectiveStrategy() {
-		case config.StrategyRoundRobin:
-			start := g.cursor
-			g.cursor = (g.cursor + 1) % n
-			return start
-		case config.StrategyRandom:
-			return rand.IntN(n)
-		default:
-			return 0
-		}
-	})
-	byKey := make(map[string]groupEndpoint, len(g.endpoints))
-	for _, endpoint := range g.endpoints {
-		byKey[endpoint.provider+"\x00"+endpoint.model] = endpoint
-	}
-	out := make([]groupEndpoint, 0, n)
-	for _, member := range order {
-		for _, selected := range member.Models {
-			if endpoint, ok := byKey[member.Provider+"\x00"+selected]; ok {
-				out = append(out, endpoint)
-			}
-		}
-	}
-	return out
-}
-
 // GroupReactClient routes React agent runs over the endpoints of a group,
 // trying the next endpoint when one fails before delivering any output.
 type GroupReactClient struct {
-	group     config.ProviderGroup
-	endpoints []groupEndpoint
-	mu        sync.Mutex
-	cursor    int
+	groupRouter
 }
 
 // NewGroupReactClient builds a React client for every selected provider model.
@@ -175,14 +186,14 @@ func NewGroupReactClient(group config.ProviderGroup, providers []config.Provider
 	if err != nil {
 		return nil, err
 	}
-	return &GroupReactClient{group: group, endpoints: endpoints}, nil
+	return &GroupReactClient{groupRouter: groupRouter{group: group, endpoints: endpoints}}, nil
 }
 
 // Chat runs the agent on the endpoints in routing order until one answers.
 // Tool calls and streamed text already reported make a run non-retryable.
 func (g *GroupReactClient) Chat(ctx context.Context, messages []ChatMessage, onChunk func(string), onToolCall ToolCallCallback, onReasoning ...func(string)) (*ChatResponse, error) {
 	var lastErr error
-	for _, endpoint := range g.routes() {
+	for _, endpoint := range g.routes("") {
 		var mu sync.Mutex
 		delivered := false
 		chunk := func(s string) {
@@ -209,7 +220,7 @@ func (g *GroupReactClient) Chat(ctx context.Context, messages []ChatMessage, onC
 		streamed := delivered
 		mu.Unlock()
 		if streamed || ctx.Err() != nil {
-			return nil, fmt.Errorf("provider group %q member %q (%s): %w", g.group.Name, endpoint.provider, endpoint.model, err)
+			return nil, g.wrap(endpoint, err)
 		}
 		lastErr = err
 	}
@@ -217,38 +228,4 @@ func (g *GroupReactClient) Chat(ctx context.Context, messages []ChatMessage, onC
 		lastErr = fmt.Errorf("no usable members")
 	}
 	return nil, fmt.Errorf("provider group %q: %w", g.group.Name, lastErr)
-}
-
-func (g *GroupReactClient) routes() []groupEndpoint {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	n := len(g.endpoints)
-	if n == 0 {
-		return nil
-	}
-	order := g.group.Routes("", func(int) int {
-		switch g.group.EffectiveStrategy() {
-		case config.StrategyRoundRobin:
-			start := g.cursor
-			g.cursor = (g.cursor + 1) % n
-			return start
-		case config.StrategyRandom:
-			return rand.IntN(n)
-		default:
-			return 0
-		}
-	})
-	byKey := make(map[string]groupEndpoint, len(g.endpoints))
-	for _, endpoint := range g.endpoints {
-		byKey[endpoint.provider+"\x00"+endpoint.model] = endpoint
-	}
-	out := make([]groupEndpoint, 0, n)
-	for _, member := range order {
-		for _, selected := range member.Models {
-			if endpoint, ok := byKey[member.Provider+"\x00"+selected]; ok {
-				out = append(out, endpoint)
-			}
-		}
-	}
-	return out
 }

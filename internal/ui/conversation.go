@@ -6,7 +6,6 @@ import (
 	"chatgo/pkg/models"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -372,18 +371,7 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 		}
 		cw.emit("tool.afterCall", payload)
 	}
-	switch {
-	case cw.groupReact != nil:
-		resp, err = cw.groupReact.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case cw.reactClient != nil:
-		resp, err = cw.reactClient.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case cw.groupClient != nil:
-		resp, err = cw.groupClient.Chat(ctx, msgs, onChunk, onReasoning)
-	case cw.llmClient != nil:
-		resp, err = cw.llmClient.Chat(ctx, msgs, onChunk, onReasoning)
-	default:
-		err = fmt.Errorf("尚未配置模型")
-	}
+	resp, err = chatLocal(ctx, cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact, msgs, onChunk, onTool, onReasoning)
 	cw.postMain(func() {
 		switch {
 		case err != nil && conv.Messages[idx].Content == "":

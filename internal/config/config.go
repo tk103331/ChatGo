@@ -711,7 +711,13 @@ func (g ProviderGroup) MatchModels(model string) bool {
 // member the strategy chose. A member without the requested model falls back
 // to its other selected models.
 func (g ProviderGroup) Routes(model string, pick func(n int) int) []GroupMember {
-	n := len(g.Members)
+	usable := make([]GroupMember, 0, len(g.Members))
+	for _, m := range g.Members {
+		if len(m.Models) > 0 {
+			usable = append(usable, m)
+		}
+	}
+	n := len(usable)
 	if n == 0 {
 		return nil
 	}
@@ -721,10 +727,7 @@ func (g ProviderGroup) Routes(model string, pick func(n int) int) []GroupMember 
 	}
 	out := make([]GroupMember, 0, n)
 	for i := 0; i < n; i++ {
-		member := g.Members[(start+i)%n]
-		if len(member.Models) == 0 {
-			continue
-		}
+		member := usable[(start+i)%n]
 		ordered := append([]string(nil), member.Models...)
 		if model != "" {
 			ordered = append([]string{model}, removeString(ordered, model)...)

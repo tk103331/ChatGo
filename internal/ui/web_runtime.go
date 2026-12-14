@@ -762,16 +762,7 @@ func (cw *ChatWindow) webRunLLM(ctx context.Context, conv *models.Conversation, 
 		resp *llm.ChatResponse
 		err  error
 	)
-	switch {
-	case st.groupReact != nil:
-		resp, err = st.groupReact.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case st.react != nil:
-		resp, err = st.react.Chat(ctx, msgs, onChunk, onTool, onReasoning)
-	case st.group != nil:
-		resp, err = st.group.Chat(ctx, msgs, onChunk, onReasoning)
-	default:
-		resp, err = st.client.Chat(ctx, msgs, onChunk, onReasoning)
-	}
+	resp, err = chatLocal(ctx, st.client, st.react, st.group, st.groupReact, msgs, onChunk, onTool, onReasoning)
 
 	live.Update(func(c *models.Conversation) {
 		m := &c.Messages[replyIdx]
