@@ -353,3 +353,93 @@ func TestChatSendsWithTheChosenModel(t *testing.T) {
 		t.Fatal("send did not reach the desktop")
 	}
 }
+
+func TestStreamRefreshesCurrentAndSkipsList(t *testing.T) {
+	var lists, current atomic.Int32
+	release := make(chan struct{})
+	requested := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- r.URL.Path
+		switch r.URL.Path {
+		case "/api/sessions":
+			lists.Add(1)
+			_, _ = w.Write([]byte(`{"sessions":[]}`))
+		case "/api/sessions/c":
+			n := current.Add(1)
+			if n == 1 {
+				<-release
+			}
+			_ = json.NewEncoder(w).Encode(mobileapi.SessionResponse{
+				Session: models.Conversation{ID: "c", Title: "updated"},
+				Running: true,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a := testApp()
+	a.client = &mobileapi.Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	a.screen = screenChat
+	a.openConv = "c"
+	updates := make(chan func(), 32)
+	a.dispatch = func(f func()) { updates <- f }
+	run := func() {
+		t.Helper()
+		select {
+		case f := <-updates:
+			f()
+		case <-time.After(time.Second):
+			t.Fatal("missing update")
+		}
+	}
+
+	for range 20 {
+		a.handleEvent(mobileapi.Event{Type: "session.updated", SessionID: "c"})
+	}
+	a.handleEvent(mobileapi.Event{Type: "turn.finished", SessionID: "c"})
+	select {
+	case path := <-requested:
+		if path != "/api/sessions/c" {
+			t.Fatalf("first request = %s, want session", path)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing session request")
+	}
+	if got := current.Load(); got != 1 {
+		t.Fatalf("in-flight session requests = %d, want 1", got)
+	}
+	close(release)
+	run()
+	select {
+	case path := <-requested:
+		if path != "/api/sessions/c" {
+			t.Fatalf("coalesced request = %s, want session", path)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing coalesced session request")
+	}
+	run()
+	if got := current.Load(); got != 2 {
+		t.Fatalf("coalesced session requests = %d, want 2", got)
+	}
+	if got := lists.Load(); got != 0 {
+		t.Fatalf("list requests while streaming = %d, want 0", got)
+	}
+	if a.conv == nil || a.conv.Title != "updated" {
+		t.Fatalf("session not refreshed: %#v", a.conv)
+	}
+	a.backToList()
+	select {
+	case path := <-requested:
+		if path != "/api/sessions" {
+			t.Fatalf("back request = %s, want list", path)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing list refresh on back")
+	}
+	run()
+	if got := lists.Load(); got != 1 {
+		t.Fatalf("list requests after back = %d, want 1", got)
+	}
+}

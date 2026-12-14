@@ -266,6 +266,12 @@ type app struct {
 	watchCancel context.CancelFunc
 	eventCancel context.CancelFunc
 	eventSeq    atomic.Int64
+
+	currentMu      sync.Mutex
+	currentClient  *mobileapi.Client
+	currentID      string
+	currentLoading bool
+	currentPending bool
 }
 
 var current *app
@@ -663,6 +669,10 @@ func (a *app) handleEvent(e mobileapi.Event) {
 	case "session.updated", "turn.started", "turn.finished":
 		if e.SessionID != "" && e.SessionID == a.openConv {
 			a.refreshCurrent(e.SessionID)
+		}
+		// Returning to the list already fetches a fresh snapshot.
+		if a.screen == screenChat {
+			return
 		}
 		a.refreshSessions()
 	case "session.created":

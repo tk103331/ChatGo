@@ -1348,26 +1348,47 @@ func (a *app) loadChat(id string) {
 }
 
 func (a *app) refreshCurrent(id string) {
-	if a.client == nil {
+	client := a.client
+	if client == nil {
 		return
 	}
-	client := a.client
+	a.currentMu.Lock()
+	if a.currentClient != client || a.currentID != id {
+		a.currentClient, a.currentID = client, id
+		a.currentLoading, a.currentPending = false, false
+	}
+	if a.currentLoading {
+		a.currentPending = true
+		a.currentMu.Unlock()
+		return
+	}
+	a.currentLoading = true
+	a.currentMu.Unlock()
+
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		resp, err := client.Session(ctx, id)
-		if err != nil {
-			return
-		}
 		a.update(func() {
-			if a.openConv != id || a.client != client {
-				return
+			if err == nil && a.openConv == id && a.client == client {
+				a.conv = &resp.Session
+				a.running = resp.Running
+				a.interaction = resp.Interaction
+				if resp.Interaction != nil {
+					a.askOpen = true
+				}
+				if !resp.Running {
+					a.stopWatch()
+				}
 			}
-			a.conv = &resp.Session
-			a.running = resp.Running
-			a.interaction = resp.Interaction
-			if resp.Interaction != nil {
-				a.askOpen = true
+			a.currentMu.Lock()
+			pending := a.currentClient == client && a.currentID == id && a.currentPending
+			if a.currentClient == client && a.currentID == id {
+				a.currentLoading, a.currentPending = false, false
+			}
+			a.currentMu.Unlock()
+			if pending && a.openConv == id && a.client == client {
+				a.refreshCurrent(id)
 			}
 		})
 	}()
@@ -1389,27 +1410,10 @@ func (a *app) startWatch(id string) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-			}
-			resp, err := client.Session(ctx, id)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				continue
-			}
-			a.update(func() {
 				if a.openConv != id || a.client != client {
 					return
 				}
-				a.conv = &resp.Session
-				a.running = resp.Running
-				a.interaction = resp.Interaction
-				if resp.Interaction != nil {
-					a.askOpen = true
-				}
-			})
-			if !resp.Running {
-				return
+				a.refreshCurrent(id)
 			}
 		}
 	}()
