@@ -227,9 +227,11 @@ func (m *Manager) load(inst *InstanceState) error {
 		inst.eventCh = nil
 	}
 	if len(inst.Manifest.Events) > 0 {
-		inst.eventCh = make(chan eventMsg, 1024)
-		inst.stopCh = make(chan struct{})
-		go inst.eventLoop()
+		eventCh := make(chan eventMsg, 1024)
+		stopCh := make(chan struct{})
+		inst.eventCh = eventCh
+		inst.stopCh = stopCh
+		go inst.eventLoop(eventCh, stopCh)
 	}
 	m.mu.Unlock()
 	return nil

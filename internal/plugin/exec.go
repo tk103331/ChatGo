@@ -354,12 +354,12 @@ func subscribes(m *Manifest, name string) bool {
 	return false
 }
 
-func (in *InstanceState) eventLoop() {
+func (in *InstanceState) eventLoop(eventCh <-chan eventMsg, stopCh <-chan struct{}) {
 	for {
 		select {
-		case ev := <-in.eventCh:
+		case ev := <-eventCh:
 			in.dispatchEvent(ev)
-		case <-in.stopCh:
+		case <-stopCh:
 			return
 		}
 	}
