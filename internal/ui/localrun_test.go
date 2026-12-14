@@ -181,3 +181,65 @@ func TestDesktopStreamPublishesThrottledSnapshot(t *testing.T) {
 		t.Fatalf("throttled snapshot did not update: %s", body)
 	}
 }
+
+func TestAutoTaskUsesSharedLeaseAndStops(t *testing.T) {
+	cw := webTestWindow(t)
+	cw.autoRunning = map[string]bool{}
+	requested := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case requested <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+	cw.cfg.Providers = []config.Provider{{
+		Name: "Local", Type: config.ProviderTypeCustom, APIType: "openai",
+		BaseURL: srv.URL, Model: "m", Models: []string{"m"}, Enabled: true,
+	}}
+	cw.cfg.Chat.Provider, cw.cfg.Chat.Model = "Local", "m"
+	cw.cfg.UseReactAgent = false
+	cw.cfg.AutoTasks = []config.AutoTask{{ID: "t1", Name: "任务", Prompt: "hi", Enabled: true}}
+	callbacks := make(chan func(), 8)
+	cw.dispatch = func(f func()) { callbacks <- f }
+	run := func() {
+		t.Helper()
+		select {
+		case f := <-callbacks:
+			f()
+		case <-time.After(2 * time.Second):
+			t.Fatal("missing main-thread callback")
+		}
+	}
+	cw.startAutoTask(0)
+	select {
+	case <-requested:
+	case <-time.After(2 * time.Second):
+		t.Fatal("auto task never reached the provider")
+	}
+	convs, err := cw.convManager.ListConversations()
+	if err != nil || len(convs) == 0 {
+		t.Fatalf("task conversation missing: %v %+v", err, convs)
+	}
+	convID := convs[0].ID
+	cw.cur = &models.Conversation{ID: convID}
+	if !cw.runtimeState().Running(convID) {
+		t.Fatal("auto task did not reserve the shared session lease")
+	}
+	if !cw.runtimeState().Cancel(convID) {
+		t.Fatal("shared cancel found no auto task")
+	}
+	run() // cancelLocalRun -> stopLocalRun cancels the provider request
+	run() // completion callback releases the lease
+	if cw.runtimeState().Running(convID) || cw.autoRunning["t1"] {
+		t.Fatal("stopped auto task still holds running state")
+	}
+}

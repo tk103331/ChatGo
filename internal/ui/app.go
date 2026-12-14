@@ -216,6 +216,9 @@ type ChatWindow struct {
 	// localRuns is the desktop's ref-counted reservation of the shared
 	// RuntimeState per conversation, so Web and phone see local runs too.
 	localRuns map[string]*localRunLease
+	// localStops cancels desktop work that has no stream to cancel (scheduled
+	// tasks); stopLocalRun invokes it when a listener cancels the session.
+	localStops map[string]func()
 
 	toolOn  map[string]bool
 	skillOn map[string]bool
@@ -406,6 +409,7 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		autoRunning:     map[string]bool{},
 		streams:         map[string]*streamState{},
 		localRuns:       map[string]*localRunLease{},
+		localStops:      map[string]func(){},
 		convGit:         newConvGitState(),
 		channels:        newChannelManager(),
 		grabber:         capture.New(),

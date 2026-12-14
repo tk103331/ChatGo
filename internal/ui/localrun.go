@@ -93,8 +93,22 @@ func (cw *ChatWindow) cancelLocalRun(convID string) {
 	cw.postMain(func() { cw.stopLocalRun(convID) })
 }
 
+func (cw *ChatWindow) setLocalRunStop(convID string, stop func()) {
+	if cw.localStops == nil {
+		cw.localStops = map[string]func(){}
+	}
+	cw.localStops[convID] = stop
+}
+
+func (cw *ChatWindow) clearLocalRunStop(convID string) {
+	delete(cw.localStops, convID)
+}
+
 // stopLocalRun cancels whichever desktop executor owns convID.
 func (cw *ChatWindow) stopLocalRun(convID string) {
+	if stop := cw.localStops[convID]; stop != nil {
+		stop()
+	}
 	if cw.room.turnConv != nil && cw.room.turnConv.ID == convID {
 		cw.stopRoomTurn()
 	}

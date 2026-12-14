@@ -671,18 +671,27 @@ func (cw *ChatWindow) startAutoTask(i int) {
 		_ = config.SaveConfig(cw.cfg)
 		return
 	}
+	if !cw.retainLocalRun(conv.ID) {
+		cw.cfg.AutoTasks[i].LastRun = time.Now()
+		cw.cfg.AutoTasks[i].LastNote = "失败: 会话正在运行"
+		_ = config.SaveConfig(cw.cfg)
+		return
+	}
 	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
+	cw.syncLocalRun(conv)
 	msgs := buildMessages(conv, len(conv.Messages))
 	if sys := cw.taskSystemPrompt(t.Agent); sys != "" {
 		msgs = append([]llm.ChatMessage{{Role: "system", Content: sys}}, msgs...)
 	}
 	cw.autoRunning[t.ID] = true
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	cw.setLocalRunStop(conv.ID, cancelRun)
 	cw.emit("task.started", map[string]any{"taskId": t.ID, "name": t.Name, "agent": t.Agent})
 	go func() {
 		reply := ""
 		reasoning := ""
 		var runErr error
-		ctx := llm.WithToolResultHook(context.Background(), cw.toolResultHook())
+		ctx := llm.WithToolResultHook(runCtx, cw.toolResultHook())
 		resp, err := chatLocal(ctx, client, react, groupClient, groupReact, msgs, nil, nil)
 		if resp != nil {
 			reply = resp.Content
@@ -702,9 +711,12 @@ func (cw *ChatWindow) startAutoTask(i int) {
 			m.Content, m.Reasoning = reply, reasoning
 			conv.Messages = append(conv.Messages, m)
 			_ = cw.convManager.SaveConversation(conv)
+			cw.syncLocalRun(conv)
 			cw.cfg.AutoTasks[i].LastRun = time.Now()
 			cw.autoRunning[t.ID] = false
 			_ = config.SaveConfig(cw.cfg)
+			cw.clearLocalRunStop(conv.ID)
+			cw.releaseLocalRun(conv.ID)
 			cw.reloadConvs()
 			cw.invalidate()
 			cw.notifySessionComplete(conv, reply)
@@ -736,20 +748,29 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 		_ = config.SaveConfig(cw.cfg)
 		return
 	}
+	if !cw.retainLocalRun(conv.ID) {
+		cw.cfg.AutoTasks[i].LastRun = time.Now()
+		cw.cfg.AutoTasks[i].LastNote = "失败: 会话正在运行"
+		_ = config.SaveConfig(cw.cfg)
+		return
+	}
 	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
 	setA2AConversationAgent(conv, t.Agent)
+	cw.syncLocalRun(conv)
 	cw.autoRunning[t.ID] = true
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	cw.setLocalRunStop(conv.ID, cancelRun)
 	cw.emit("task.started", map[string]any{"taskId": t.ID, "name": t.Name, "agent": t.Agent})
 	go func() {
 		var (
 			res    *a2a.Result
 			runErr error
 		)
-		cli, err := a2a.New(context.Background(), conn)
+		cli, err := a2a.New(runCtx, conn)
 		if err != nil {
 			runErr = err
 		} else {
-			r, err := cli.Chat(context.Background(), a2a.ChatRequest{
+			r, err := cli.Chat(runCtx, a2a.ChatRequest{
 				Text:      t.Prompt,
 				TaskID:    sdk.TaskID(conv.A2ATaskID),
 				ContextID: conv.A2AContextID,
@@ -781,9 +802,12 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 			m.Content = reply
 			conv.Messages = append(conv.Messages, m)
 			_ = cw.convManager.SaveConversation(conv)
+			cw.syncLocalRun(conv)
 			cw.cfg.AutoTasks[i].LastRun = time.Now()
 			cw.autoRunning[t.ID] = false
 			_ = config.SaveConfig(cw.cfg)
+			cw.clearLocalRunStop(conv.ID)
+			cw.releaseLocalRun(conv.ID)
 			cw.reloadConvs()
 			cw.invalidate()
 			cw.notifySessionComplete(conv, reply)
