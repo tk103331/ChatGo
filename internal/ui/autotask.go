@@ -887,6 +887,9 @@ func (cw *ChatWindow) taskClientWithChannelModel(agent, workspace, modelRef stri
 // carries the channel a message arrived on, the browser's ask callback, or a
 // per-session tool override; nil means the plain agent/global configuration.
 func (cw *ChatWindow) taskClientWithEnvModel(agent, workspace, modelRef string, env *builtinToolEnv, conv *models.Conversation, extra ...tool.BaseTool) (*llm.Client, *llm.ReactClient, *llm.GroupClient, *llm.GroupReactClient, error) {
+	if models.OwnRuntime(agent) {
+		return nil, nil, nil, nil, fmt.Errorf("不能用本地模型执行 %s", agent)
+	}
 	provName, model, sys, ws, toolIDs := cw.taskAgentSpec(agent)
 	if env != nil && env.tools != nil {
 		toolIDs = env.tools

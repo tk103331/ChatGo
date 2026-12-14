@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatgo/pkg/models"
 	"fmt"
 	"strings"
 	"time"
@@ -474,7 +475,7 @@ func (a *app) composer(c *ui.Context, t *ui.Theme) {
 			frame.Border(mtheme.FocusWidth, t.Focus).Background(t.Selection)
 		}
 		if a.cap(capSkills) && len(a.skills) > 0 &&
-			!strings.HasPrefix(a.agentRef, "acp:") && !strings.HasPrefix(a.agentRef, "a2a:") {
+			!models.OwnRuntime(a.agentRef) {
 			cmds := make([]kit.SlashCommand, 0, len(a.skills))
 			for _, s := range a.skills {
 				cmds = append(cmds, kit.SlashCommand{Name: s.Token, Description: s.Description})
@@ -526,7 +527,7 @@ func (a *app) composerTools(c *ui.Context, t *ui.Theme) {
 			a.sessionACPControls(c, t)
 			return
 		}
-		if strings.HasPrefix(a.agentRef, "a2a:") {
+		if models.ExternalAgent(a.agentRef) {
 			a.agentSelector(c, t)
 			return
 		}
@@ -617,7 +618,7 @@ func contextKindLabel(kind string) string {
 func (a *app) modelSelector(c *ui.Context, t *ui.Theme) {
 	caption := uikit.FontSize(c, mtheme.CaptionSize)
 	// An ACP session runs its own CLI; it has no model to pick.
-	if strings.HasPrefix(a.agentRef, "acp:") || strings.HasPrefix(a.agentRef, "a2a:") {
+	if models.OwnRuntime(a.agentRef) {
 		return
 	}
 	// The enriched list offers search and provider marks.

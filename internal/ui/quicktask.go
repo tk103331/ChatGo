@@ -119,6 +119,10 @@ func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, wor
 	if prompt == "" {
 		return nil
 	}
+	if models.ExternalAgent(agent) {
+		cw.fail("快捷任务不支持该远程 Agent")
+		return nil
+	}
 	if cw.quickRunning >= quickMaxRunning {
 		cw.toast(fmt.Sprintf("最多同时运行 %d 个快捷任务，请等一个完成", quickMaxRunning), mcore.SeverityError)
 		return nil

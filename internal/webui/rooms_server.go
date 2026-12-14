@@ -283,6 +283,9 @@ func validateRoom(in RoomInput) error {
 		if strings.TrimSpace(m.Agent) == "" {
 			return errors.New("成员缺少 Agent")
 		}
+		if !models.RoomAgent(m.Agent) {
+			return errors.New("群聊不支持该 Agent")
+		}
 	}
 	return nil
 }

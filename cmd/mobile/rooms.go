@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatgo/pkg/models"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -335,7 +336,7 @@ func (a *app) roomFormSheet(c *ui.Context) {
 				ui.Text(c, "成员").FontSize(13).TextColor(t.TextMuted)
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					for _, agent := range a.agents {
-						if agent.Disabled {
+						if agent.Disabled || !models.RoomAgent(agent.Ref) {
 							continue
 						}
 						ref := agent.Ref

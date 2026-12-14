@@ -229,7 +229,7 @@ func iconMediaType(path string, data []byte) string {
 }
 
 func (r webRuntime) Tools(agent string) []webui.ToolInfo {
-	if strings.HasPrefix(agent, "a2a:") || strings.HasPrefix(agent, "agui:") {
+	if models.ExternalAgent(agent) {
 		return nil
 	}
 	cw := r.cw
@@ -305,7 +305,7 @@ func (r webRuntime) Projects() []webui.ProjectInfo {
 func (r webRuntime) Models(agent string) []webui.ModelInfo {
 	cw := r.cw
 	return onMain(cw, func() []webui.ModelInfo {
-		if strings.HasPrefix(agent, "acp:") || strings.HasPrefix(agent, "a2a:") {
+		if models.OwnRuntime(agent) {
 			return nil
 		}
 		refs := cw.modelRefsFor(agent)
@@ -587,7 +587,7 @@ func createWorktreeIn(cw *ChatWindow, project, branch string, newBranch bool) (s
 }
 
 func (r webRuntime) Skills(agent string) []webui.SkillInfo {
-	if strings.HasPrefix(agent, "a2a:") || strings.HasPrefix(agent, "agui:") {
+	if models.ExternalAgent(agent) {
 		return nil
 	}
 	cw := r.cw

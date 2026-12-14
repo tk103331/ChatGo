@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatgo/pkg/models"
 	"context"
 	"path/filepath"
 	"strconv"
@@ -381,7 +382,7 @@ func (a *app) taskFormSheet(c *ui.Context) {
 				ui.Text(c, "Agent").FontSize(13).TextColor(t.TextMuted)
 				ui.Row(c).Gap(6).Wrap().Children(func() {
 					for _, item := range append([]mobileapi.Agent{{Ref: "", Name: "Chat", Kind: "chat"}}, a.agents...) {
-						if item.Disabled {
+						if item.Disabled || !models.TaskAgent(item.Ref) {
 							continue
 						}
 						item := item

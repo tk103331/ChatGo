@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"chatgo/pkg/models"
 	"fmt"
 	"strings"
 
@@ -101,7 +102,7 @@ func (cw *ChatWindow) agentModelRefs() []string {
 // runtime can ask without touching the app's own selection: the built-in
 // Chat ("") lists every configured model, "agent:Name" its whitelist.
 func (cw *ChatWindow) modelRefsFor(agent string) []string {
-	if strings.HasPrefix(agent, "a2a:") {
+	if models.OwnRuntime(agent) {
 		return nil
 	}
 	name, ok := strings.CutPrefix(agent, "agent:")

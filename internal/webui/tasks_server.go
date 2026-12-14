@@ -264,6 +264,9 @@ func (s *Server) beginTaskRun(w http.ResponseWriter, conv *models.Conversation, 
 }
 
 func validateTask(in TaskInput) error {
+	if !models.TaskAgent(in.Agent) {
+		return errors.New("定时任务不支持该 Agent")
+	}
 	if strings.TrimSpace(in.Name) == "" {
 		return errors.New("任务名称不能为空")
 	}

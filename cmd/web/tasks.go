@@ -1,6 +1,7 @@
 package main
 
 import (
+	"chatgo/pkg/models"
 	"fmt"
 	"strconv"
 	"strings"
@@ -465,6 +466,9 @@ func (a *app) taskEditor(c *ui.Context) {
 
 		agentOpts := []kit.SelectOption[string]{{Value: "", Label: "Chat"}}
 		for _, ag := range a.agents {
+			if !models.TaskAgent(ag.Ref) {
+				continue
+			}
 			label := ag.Name
 			if ag.Kind == "acp" {
 				label += " · ACP"

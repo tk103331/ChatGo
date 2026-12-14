@@ -520,6 +520,9 @@ func (a *app) roomEditor(c *ui.Context) {
 							}
 						}
 						for _, ag := range a.agents {
+							if !models.RoomAgent(ag.Ref) {
+								continue
+							}
 							label := ag.Name
 							if ag.Kind == "acp" {
 								label += " · ACP"

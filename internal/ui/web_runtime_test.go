@@ -288,3 +288,15 @@ func TestWebRuntimeRunRoom(t *testing.T) {
 		t.Fatalf("reply = %#v", reply)
 	}
 }
+
+func TestRemoteNeverUsesLocalClient(t *testing.T) {
+	cw := pairingWindow()
+	for _, ref := range []string{"agui:X", "a2a:X", "acp:X"} {
+		if len(cw.WebRuntime().Models(ref)) != 0 {
+			t.Errorf("%s exposes local models", ref)
+		}
+		if _, _, _, _, err := cw.taskClient(ref, ""); err == nil {
+			t.Errorf("%s built local client", ref)
+		}
+	}
+}

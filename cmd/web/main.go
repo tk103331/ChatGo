@@ -548,6 +548,9 @@ func (a *app) sessionAgent() string {
 }
 
 func (a *app) selectedModel() (string, string) {
+	if models.OwnRuntime(a.agentRef) {
+		return "", ""
+	}
 	provider, model := splitModelRef(a.modelRef)
 	if provider == "" && model == "" {
 		return a.meta.Provider, a.meta.Model

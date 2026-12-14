@@ -684,3 +684,15 @@ func TestAgentIconServesTheConfiguredFile(t *testing.T) {
 		t.Fatalf("missing icon: %d", w.Code)
 	}
 }
+
+func TestAgentScope(t *testing.T) {
+	for _, ref := range []string{"agent:X", "acp:X", "a2a:X", "agui:X", ""} {
+		room := RoomInput{Name: "R", Members: []RoomMemberInfo{{Agent: ref}}}
+		if (validateRoom(room) == nil) != (ref != "" && ref != "agui:X") {
+			t.Errorf("room %q", ref)
+		}
+		if (validateTask(TaskInput{Name: "T", Prompt: "p", Agent: ref}) == nil) != (ref != "acp:X" && ref != "agui:X") {
+			t.Errorf("task %q", ref)
+		}
+	}
+}
