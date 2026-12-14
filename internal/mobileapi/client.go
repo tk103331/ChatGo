@@ -498,8 +498,3 @@ func (c *Client) RegisterPush(ctx context.Context, relayURL, provider, token, en
 	}
 	return nil
 }
-
-func isNotFound(err error) bool {
-	var e APIError
-	return errors.As(err, &e) && e.Status == http.StatusNotFound
-}

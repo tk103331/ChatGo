@@ -28,6 +28,24 @@ type Message struct {
 	AgentFunctionResponse *AgentFunctionResponse `json:"agentFunctionResponse,omitempty"`
 }
 
+// SurfaceID returns the surface this message addresses, or "" for a message
+// that addresses none (such as an agent function response).
+func (m Message) SurfaceID() string {
+	switch {
+	case m.CreateSurface != nil:
+		return m.CreateSurface.SurfaceID
+	case m.UpdateComponents != nil:
+		return m.UpdateComponents.SurfaceID
+	case m.UpdateDataModel != nil:
+		return m.UpdateDataModel.SurfaceID
+	case m.DeleteSurface != nil:
+		return m.DeleteSurface.SurfaceID
+	case m.CallRendererFunction != nil:
+		return m.CallRendererFunction.SurfaceID
+	}
+	return ""
+}
+
 // CreateSurface starts a surface. Components and DataModel let an agent send
 // the whole tree in this one message, as v1.0 allows.
 type CreateSurface struct {

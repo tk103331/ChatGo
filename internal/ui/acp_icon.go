@@ -7,7 +7,6 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
-	"chatgo/internal/config"
 	"chatgo/internal/ui/assets"
 
 	"chatgo/internal/ui/icons"
@@ -41,7 +40,7 @@ func acpIcon(c *mgo.Context, name string, w, h float32) bool {
 // acpLeading draws a connection's mark, preferring a configured icon file, then
 // a generated avatar, then the bundled brand logo, then a generic icon.
 func (cw *ChatWindow) acpLeading(c *mgo.Context, name string, size float32) {
-	if conn, ok := cw.acpConnByName(name); ok {
+	if conn, ok := cw.findACPConn(name); ok {
 		if conn.Icon != "" && drawIconImage(c, cw.loadIconImage(conn.Icon), size) {
 			return
 		}
@@ -54,16 +53,6 @@ func (cw *ChatWindow) acpLeading(c *mgo.Context, name string, size float32) {
 		return
 	}
 	mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).TextColor(mcore.Tokens(c).Accent)
-}
-
-// acpConnByName finds a configured connection by its display name.
-func (cw *ChatWindow) acpConnByName(name string) (config.ACPConnection, bool) {
-	for _, a := range cw.cfg.ACPAgents {
-		if a.Name == name {
-			return a, true
-		}
-	}
-	return config.ACPConnection{}, false
 }
 
 // loadIconImage decodes an icon file once and caches the result by path.

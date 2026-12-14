@@ -2,9 +2,7 @@ package mobileapi
 
 import (
 	"context"
-	"encoding/base64"
 	"net/url"
-	"strconv"
 	"time"
 
 	"chatgo/pkg/models"
@@ -439,15 +437,6 @@ type TerminalInfo struct {
 	Created  time.Time `json:"created"`
 }
 
-// TerminalOutput is one long-poll chunk of terminal output.
-type TerminalOutput struct {
-	Seq      int64  `json:"seq"`
-	Data     []byte `json:"data,omitempty"`
-	Reset    bool   `json:"reset,omitempty"`
-	Exited   bool   `json:"exited,omitempty"`
-	ExitCode int    `json:"exit_code,omitempty"`
-}
-
 func (c *Client) Terminals(ctx context.Context) ([]TerminalInfo, error) {
 	var out struct {
 		Sessions []TerminalInfo `json:"sessions"`
@@ -468,34 +457,4 @@ func (c *Client) StartTerminal(ctx context.Context, dir string, cols, rows int, 
 
 func (c *Client) CloseTerminal(ctx context.Context, id string) error {
 	return c.do(ctx, "DELETE", "/api/terminals/"+url.PathEscape(id), nil, nil)
-}
-
-func (c *Client) TerminalInput(ctx context.Context, id string, data []byte) error {
-	return c.do(ctx, "POST", "/api/terminals/"+url.PathEscape(id)+"/input", map[string]string{
-		"data": base64.StdEncoding.EncodeToString(data),
-	}, nil)
-}
-
-func (c *Client) TerminalResize(ctx context.Context, id string, cols, rows int) error {
-	return c.do(ctx, "POST", "/api/terminals/"+url.PathEscape(id)+"/resize", map[string]int{
-		"cols": cols, "rows": rows,
-	}, nil)
-}
-
-// TerminalOutput long-polls for output after since. It waits up to wait on the
-// server, so its HTTP client allows that plus a margin.
-func (c *Client) TerminalOutput(ctx context.Context, id string, since int64, wait time.Duration) (TerminalOutput, error) {
-	cp := *c
-	if c.HTTP != nil {
-		hc := *c.HTTP
-		hc.Timeout = wait + 30*time.Second
-		cp.HTTP = &hc
-	}
-	var out TerminalOutput
-	path := "/api/terminals/" + url.PathEscape(id) + "/output?since=" + strconv.FormatInt(since, 10)
-	if wait > 0 {
-		path += "&wait_ms=" + strconv.FormatInt(wait.Milliseconds(), 10)
-	}
-	err := cp.do(ctx, "GET", path, nil, &out)
-	return out, err
 }
