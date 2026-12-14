@@ -154,3 +154,31 @@ func TestReservedDesktopSessionVisibleAcrossServers(t *testing.T) {
 		t.Fatalf("cancel after release status = %d, want 404", w.Code)
 	}
 }
+
+func TestSessionLeaseSnapshotServesLiveDesktopConversation(t *testing.T) {
+	first, second, cm := sharedServers(t, &protocolRunner{})
+	conv := newConversation(t, cm, "桌面会话")
+	lease, ok := second.state.ReserveSession(conv.ID, nil)
+	if !ok {
+		t.Fatal("reserve failed")
+	}
+	defer lease.Release()
+
+	conv.Title = "流式标题"
+	conv.Messages = append(conv.Messages, conv.NewHumanMessage("u1", "问题", time.Now()))
+	conv.Messages = append(conv.Messages, conv.NewAgentMessage("r1", "agent:Test", "Test", time.Now()))
+	conv.Messages[1].Content = "实时回复"
+	conv.UpdatedAt = time.Now()
+	lease.Sync(conv)
+
+	w := serve(t, first, http.MethodGet, "/api/sessions/"+conv.ID, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"content":"实时回复"`) ||
+		!strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("web did not read the desktop snapshot: %d %s", w.Code, w.Body)
+	}
+	w = serve(t, first, http.MethodGet, "/api/sessions", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"title":"流式标题"`) ||
+		!strings.Contains(w.Body.String(), `"preview":"实时回复"`) {
+		t.Fatalf("web session list did not use the live snapshot: %d %s", w.Code, w.Body)
+	}
+}

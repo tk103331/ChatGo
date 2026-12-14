@@ -2,7 +2,10 @@ package webui
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
+
+	"chatgo/pkg/models"
 )
 
 // RuntimeState is the live state of one desktop runtime rather than of a
@@ -128,6 +131,25 @@ func (st *RuntimeState) ReserveSession(id string, cancel context.CancelFunc) (*S
 		return nil, false
 	}
 	return &SessionLease{state: st, rs: rs}, true
+}
+
+// Sync publishes a snapshot of the desktop-owned conversation, so Web and
+// phone readers see the live reply without waiting for the desktop to save.
+// The snapshot is marshalled before taking the run lock, on the caller's
+// thread; the conversation itself is never exposed to another goroutine.
+func (l *SessionLease) Sync(conv *models.Conversation) {
+	if l == nil || conv == nil {
+		return
+	}
+	data, err := json.Marshal(conv)
+	if err != nil {
+		return
+	}
+	summary := summarize(conv, true)
+	l.rs.mu.Lock()
+	l.rs.busySnap = data
+	l.rs.busySummary = &summary
+	l.rs.mu.Unlock()
 }
 
 // Release ends the reservation. It is safe to call more than once.

@@ -668,6 +668,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	cw.scrollChatToEnd()
 	if strings.HasPrefix(conv.Agent, "acp:") {
 		cw.beginStream(conv.ID, replyID, nil)
+		cw.syncLocalRun(conv)
 		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		_ = cw.convManager.SaveConversation(conv)
@@ -677,6 +678,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	if strings.HasPrefix(conv.Agent, "a2a:") {
 		ctx, cancel := context.WithCancel(context.Background())
 		cw.beginStream(conv.ID, replyID, cancel)
+		cw.syncLocalRun(conv)
 		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		_ = cw.convManager.SaveConversation(conv)
@@ -687,6 +689,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	msgs := cw.chatMessages(conv, i)
 	ctx, cancel := context.WithCancel(context.Background())
 	cw.beginStream(conv.ID, replyID, cancel)
+	cw.syncLocalRun(conv)
 	cw.releaseLocalRun(conv.ID)
 	cw.invalidate()
 	go cw.runStream(ctx, conv, i, msgs)

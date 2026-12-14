@@ -211,6 +211,7 @@ func (cw *ChatWindow) sendDraft() {
 		conv.Title = titleFromText(text)
 	}
 	_ = cw.convManager.SaveConversation(conv)
+	cw.syncLocalRun(conv)
 	cw.scrollChatToEnd()
 	if strings.HasPrefix(conv.Agent, "acp:") {
 		cw.beginStream(conv.ID, reply.ID, nil)
@@ -353,6 +354,7 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 			m := &conv.Messages[idx]
 			m.Content += chunk
 			appendSegmentText(m, "text", chunk)
+			cw.syncLocalRun(conv)
 		})
 	}
 	onReasoning := func(chunk string) {
@@ -360,6 +362,7 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 			m := &conv.Messages[idx]
 			m.Reasoning += chunk
 			appendSegmentText(m, "reasoning", chunk)
+			cw.syncLocalRun(conv)
 		})
 	}
 	onTool := func(info llm.ToolCallInfo) {
@@ -367,6 +370,7 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 			m := &conv.Messages[idx]
 			applyToolCall(m, info)
 			appendSegmentTool(m, info)
+			cw.syncLocalRun(conv)
 		})
 		payload := map[string]any{
 			"conversationId": conv.ID, "name": info.Name,
@@ -400,6 +404,7 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 			t.Assistant = conv.Messages[idx].Content
 			t.EndedAt = time.Now()
 		}
+		cw.syncLocalRun(conv)
 		cw.endStream(conv.Messages[idx].ID)
 		conv.UpdatedAt = time.Now()
 		_ = cw.convManager.SaveConversation(conv)

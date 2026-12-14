@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"time"
+
 	"chatgo/internal/webui"
+	"chatgo/pkg/models"
 )
 
 // localRunLease is the desktop's ref-counted ownership of one conversation's
@@ -9,9 +12,10 @@ import (
 // members, or a pre-reserved turn before its stream starts) share the same
 // lease so the conversation stays busy until the last one ends.
 type localRunLease struct {
-	refs  int
-	state *webui.RuntimeState
-	lease *webui.SessionLease
+	refs        int
+	state       *webui.RuntimeState
+	lease       *webui.SessionLease
+	lastPublish time.Time
 }
 
 // retainLocalRun reserves convID in the shared runtime state, or increments
@@ -52,6 +56,26 @@ func (cw *ChatWindow) releaseLocalRun(convID string) {
 	delete(cw.localRuns, convID)
 	l.lease.Release()
 	l.state.Publish("turn.finished", convID, "", map[string]any{"running": false})
+}
+
+// syncLocalRun throttles both the immutable snapshot Web/phone readers poll
+// and the session.updated event that wakes them. It runs on the main thread,
+// where the desktop owns the conversation.
+func (cw *ChatWindow) syncLocalRun(conv *models.Conversation) {
+	if conv == nil {
+		return
+	}
+	l := cw.localRuns[conv.ID]
+	if l == nil || l.lease == nil {
+		return
+	}
+	now := time.Now()
+	if !l.lastPublish.IsZero() && now.Sub(l.lastPublish) < 200*time.Millisecond {
+		return
+	}
+	l.lastPublish = now
+	l.lease.Sync(conv)
+	l.state.Publish("session.updated", conv.ID, "", map[string]any{"running": true})
 }
 
 // cancelLocalRun is the RuntimeState cancel callback. UI state may only be

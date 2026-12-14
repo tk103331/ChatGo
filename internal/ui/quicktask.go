@@ -177,6 +177,7 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 		// ACP sessions are keyed by conversation, so this runs without the
 		// main window having to show the conversation.
 		cw.beginStream(conv.ID, replyID, nil)
+		cw.syncLocalRun(conv)
 		cw.releaseLocalRun(conv.ID)
 		cw.markQuickRunning(replyID)
 		cw.acpChatStart(conv, strings.TrimPrefix(agent, "acp:"), idx, task.Prompt)
@@ -193,6 +194,7 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 	ctx, cancel := context.WithCancel(context.Background())
 	task.cancel = cancel
 	cw.beginStream(conv.ID, replyID, cancel)
+	cw.syncLocalRun(conv)
 	cw.releaseLocalRun(conv.ID)
 	cw.markQuickRunning(replyID)
 	cw.invalidate()
@@ -288,6 +290,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 	ctx, cancel := context.WithCancel(context.Background())
 	task.cancel = cancel
 	cw.beginStream(task.Conv.ID, task.ReplyID, cancel)
+	cw.syncLocalRun(task.Conv)
 	cw.releaseLocalRun(task.Conv.ID)
 	cw.markQuickRunning(task.ReplyID)
 	cw.invalidate()
@@ -309,6 +312,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 				}
 				m.Content += chunk
 				appendSegmentText(m, "text", chunk)
+				cw.syncLocalRun(task.Conv)
 				cw.invalidate()
 			})
 		}
@@ -320,6 +324,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 				}
 				m.Reasoning += chunk
 				appendSegmentText(m, "reasoning", chunk)
+				cw.syncLocalRun(task.Conv)
 				cw.invalidate()
 			})
 		}
@@ -331,6 +336,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 				}
 				applyToolCall(m, info)
 				appendSegmentTool(m, info)
+				cw.syncLocalRun(task.Conv)
 				cw.invalidate()
 			})
 		}
@@ -339,6 +345,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 			cw.postMain(func() {
 				if m := task.reply(); m != nil {
 					m.A2UI = append(m.A2UI, raws...)
+					cw.syncLocalRun(task.Conv)
 					cw.invalidate()
 				}
 			})
@@ -372,6 +379,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 					t.Input, t.Output, t.Total = resp.PromptTokens, resp.CompletionTokens, resp.TotalTokens
 				}
 			}
+			cw.syncLocalRun(task.Conv)
 			cw.endStream(m.ID)
 			task.Conv.UpdatedAt = time.Now()
 			_ = cw.convManager.SaveConversation(task.Conv)

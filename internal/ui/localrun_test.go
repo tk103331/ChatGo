@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"chatgo/internal/config"
 	"chatgo/internal/webui"
@@ -117,5 +118,66 @@ func TestDesktopStreamVisibleThroughWebServer(t *testing.T) {
 	}
 	if cw.runtimeState().Running(conv.ID) {
 		t.Fatal("cancelled desktop stream still holds the shared reservation")
+	}
+}
+
+func TestDesktopStreamPublishesThrottledSnapshot(t *testing.T) {
+	cw := webTestWindow(t)
+	cw.cfg.WebToken = "test-token"
+	cw.cfg.Providers = []config.Provider{{
+		Name: "Local", Type: config.ProviderTypeOllama, Model: "llama3",
+		Models: []string{"llama3"}, Enabled: true, BaseURL: "http://127.0.0.1:1",
+	}}
+	cw.cfg.CurrentProvider = "Local"
+	cm := cw.convManager
+	conv, err := cm.CreateConversation("桌面会话", "Local", "llama3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	conv.Messages = append(conv.Messages,
+		conv.NewHumanMessage("u1", "问题", now),
+		conv.NewAgentMessage("r1", "agent:Test", "Test", now))
+	if err := cm.SaveConversation(conv); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := webui.NewServerWithState(cw.cfg, cm, "", cw.WebRuntime(), cw.runtimeState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	get := func() string {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/sessions/"+conv.ID, nil)
+		req.Header.Set("Authorization", "Bearer test-token")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return string(data)
+	}
+	cw.dispatch = func(f func()) { f() }
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !cw.beginStream(conv.ID, "r1", cancel) {
+		t.Fatal("beginStream failed")
+	}
+	conv.Messages[1].Content = "第一段"
+	cw.syncLocalRun(conv)
+	if body := get(); !strings.Contains(body, `"content":"第一段"`) {
+		t.Fatalf("first live snapshot missing: %s", body)
+	}
+	conv.Messages[1].Content = "第二段"
+	cw.syncLocalRun(conv)
+	if body := get(); strings.Contains(body, `"content":"第二段"`) {
+		t.Fatalf("snapshot was not throttled: %s", body)
+	}
+	time.Sleep(210 * time.Millisecond)
+	cw.syncLocalRun(conv)
+	if body := get(); !strings.Contains(body, `"content":"第二段"`) {
+		t.Fatalf("throttled snapshot did not update: %s", body)
 	}
 }

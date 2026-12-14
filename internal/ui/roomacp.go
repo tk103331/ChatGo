@@ -39,6 +39,7 @@ func (cw *ChatWindow) runRoomACPMember(ctx context.Context, r config.Room, conv 
 		cw.room.speaking = m.Agent
 		cw.room.queue = roomDrop(cw.room.queue, m.Agent)
 		cw.beginStream(conv.ID, reply.ID, nil)
+		cw.syncLocalRun(conv)
 		cw.room.list.ScrollToEnd()
 		cw.invalidate()
 		ready <- reply.ID
@@ -79,6 +80,7 @@ func (cw *ChatWindow) runRoomACPMember(ctx context.Context, r config.Room, conv 
 		if perr != nil && msg.Content == "" {
 			msg.Content = "⚠️ " + perr.Error()
 		}
+		cw.syncLocalRun(conv)
 		cw.endStream(replyID)
 		if roomIsPass(msg.Content) {
 			conv.Messages = append(conv.Messages[:i], conv.Messages[i+1:]...)

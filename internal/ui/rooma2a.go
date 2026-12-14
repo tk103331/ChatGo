@@ -57,6 +57,7 @@ func (cw *ChatWindow) runRoomA2AMember(ctx context.Context, r config.Room, conv 
 		cw.room.speaking = m.Agent
 		cw.room.queue = roomDrop(cw.room.queue, m.Agent)
 		cw.beginStream(conv.ID, reply.ID, nil)
+		cw.syncLocalRun(conv)
 		cw.room.list.ScrollToEnd()
 		cw.invalidate()
 		ready <- reply.ID
@@ -79,6 +80,7 @@ func (cw *ChatWindow) runRoomA2AMember(ctx context.Context, r config.Room, conv 
 			if i := roomIndexOf(conv, replyID); i >= 0 {
 				conv.Messages[i].Content += chunk
 				appendSegmentText(&conv.Messages[i], "text", chunk)
+				cw.syncLocalRun(conv)
 			}
 		})
 	})
@@ -124,6 +126,7 @@ func (cw *ChatWindow) finishRoomA2AMember(conv *models.Conversation, m config.Ro
 				msg.Content += "\n\n⚠️ " + err.Error()
 			}
 		}
+		cw.syncLocalRun(conv)
 		if roomIsPass(msg.Content) {
 			conv.Messages = append(conv.Messages[:i], conv.Messages[i+1:]...)
 			cw.room.passed[m.Agent] = true

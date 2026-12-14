@@ -106,6 +106,7 @@ func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation,
 				}
 				m := &conv.Messages[idx]
 				m.A2UI = append(m.A2UI, raw)
+				cw.syncLocalRun(conv)
 				cw.invalidate()
 			})
 		},
@@ -114,6 +115,7 @@ func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation,
 			m := &conv.Messages[idx]
 			m.Content += chunk
 			appendSegmentText(m, "text", chunk)
+			cw.syncLocalRun(conv)
 			cw.invalidate()
 		})
 	})
@@ -161,6 +163,7 @@ func (cw *ChatWindow) finishA2ATurn(ctx context.Context, conv *models.Conversati
 			t.Assistant = m.Content
 			t.EndedAt = time.Now()
 		}
+		cw.syncLocalRun(conv)
 		cw.endStream(replyID)
 		conv.UpdatedAt = time.Now()
 		_ = cw.convManager.SaveConversation(conv)

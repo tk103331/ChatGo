@@ -83,6 +83,7 @@ func (cw *ChatWindow) masterNarrow(ctx context.Context, kbID string, conv *model
 		reply := conv.NewAgentMessage(cw.newID(), masterAuthorID, "主持人", time.Now())
 		conv.Messages = append(conv.Messages, reply)
 		cw.beginStream(conv.ID, reply.ID, nil)
+		cw.syncLocalRun(conv)
 		cw.room.list.ScrollToEnd()
 		cw.invalidate()
 		ready <- reply.ID
@@ -124,6 +125,7 @@ func (cw *ChatWindow) masterNarrow(ctx context.Context, kbID string, conv *model
 			conv.Messages = append(conv.Messages[:i], conv.Messages[i+1:]...)
 		}
 		_ = cw.convManager.SaveConversation(conv)
+		cw.syncLocalRun(conv)
 		cw.room.list.ScrollToEnd()
 		cw.invalidate()
 	})

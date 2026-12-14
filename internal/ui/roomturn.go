@@ -79,6 +79,7 @@ func (cw *ChatWindow) sendRoomDraft(r config.Room) {
 	cw.room.draft = ""
 	cw.room.quoteID = ""
 	_ = cw.convManager.SaveConversation(conv)
+	cw.syncLocalRun(conv)
 	go cw.roomArchiveMessage(r.KBID, human)
 	cw.room.list.ScrollToEnd()
 	cw.startRoomTurn(r, conv, members)
@@ -410,6 +411,7 @@ func (cw *ChatWindow) runRoomMember(ctx context.Context, r config.Room, conv *mo
 			if i := roomIndexOf(conv, replyID); i >= 0 {
 				conv.Messages[i].Content += chunk
 				appendSegmentText(&conv.Messages[i], "text", chunk)
+				cw.syncLocalRun(conv)
 			}
 		})
 	}
@@ -418,6 +420,7 @@ func (cw *ChatWindow) runRoomMember(ctx context.Context, r config.Room, conv *mo
 			if i := roomIndexOf(conv, replyID); i >= 0 {
 				conv.Messages[i].Reasoning += chunk
 				appendSegmentText(&conv.Messages[i], "reasoning", chunk)
+				cw.syncLocalRun(conv)
 			}
 		})
 	}
@@ -426,6 +429,7 @@ func (cw *ChatWindow) runRoomMember(ctx context.Context, r config.Room, conv *mo
 			if i := roomIndexOf(conv, replyID); i >= 0 {
 				applyToolCall(&conv.Messages[i], info)
 				appendSegmentTool(&conv.Messages[i], info)
+				cw.syncLocalRun(conv)
 			}
 		})
 	}
@@ -452,6 +456,7 @@ func (cw *ChatWindow) runRoomMember(ctx context.Context, r config.Room, conv *mo
 		if resp != nil && msg.Reasoning == "" {
 			msg.Reasoning = resp.Reasoning
 		}
+		cw.syncLocalRun(conv)
 		if roomIsPass(msg.Content) {
 			// A member that declined: drop the empty bubble and mark it on
 			// the roster instead, so silence reads as a decision rather
@@ -490,6 +495,7 @@ func (cw *ChatWindow) roomAppendError(conv *models.Conversation, m config.RoomMe
 	conv.Messages = append(conv.Messages, msg)
 	cw.room.queue = roomDrop(cw.room.queue, m.Agent)
 	_ = cw.convManager.SaveConversation(conv)
+	cw.syncLocalRun(conv)
 	cw.invalidate()
 }
 

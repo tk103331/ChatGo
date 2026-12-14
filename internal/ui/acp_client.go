@@ -214,10 +214,12 @@ func (cw *ChatWindow) acpApplyToConv(convID string, upd acpUpdate) {
 		// rather than appending to it.
 		conv.Plan = upd.plan
 		_ = cw.convManager.SaveConversation(conv)
+		cw.syncLocalRun(conv)
 		cw.invalidate()
 		return
 	}
 	cw.applyACPUpdate(conv, upd)
+	cw.syncLocalRun(conv)
 	cw.invalidate()
 }
 

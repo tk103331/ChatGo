@@ -73,7 +73,10 @@ type runState struct {
 	taskID string
 	// busyID marks a desktop-owned turn: conv is nil because the ChatWindow
 	// owns the live messages, while the id still reserves the conversation.
-	busyID string
+	// busySnap is the latest immutable JSON snapshot of those messages.
+	busyID      string
+	busySnap    []byte
+	busySummary *sessionSummary
 
 	// server publishes change events; lastPublish throttles the update storm
 	// a streaming model produces.
@@ -1315,7 +1318,10 @@ func (rs *runState) snapshotJSON() ([]byte, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if rs.conv == nil {
-		return nil, false
+		if len(rs.busySnap) == 0 {
+			return nil, false
+		}
+		return append([]byte(nil), rs.busySnap...), true
 	}
 	b, err := json.Marshal(rs.conv)
 	return b, err == nil
@@ -1324,10 +1330,13 @@ func (rs *runState) snapshotJSON() ([]byte, bool) {
 func (rs *runState) summary() (sessionSummary, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	if rs.conv == nil {
-		return sessionSummary{}, false
+	if rs.conv != nil {
+		return summarize(rs.conv, true), true
 	}
-	return summarize(rs.conv, true), true
+	if rs.busySummary != nil {
+		return *rs.busySummary, true
+	}
+	return sessionSummary{}, false
 }
 
 func appendSegmentText(m *models.Message, kind, text string) {
