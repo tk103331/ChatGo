@@ -109,7 +109,7 @@ func (cw *ChatWindow) a2uiMessage(c *mgo.Context, msg models.Message) {
 	mgo.Column(c).FillWidth().Gap(8).Children(func() {
 		for _, raw := range msg.A2UI {
 			for _, env := range decodeA2UI(raw) {
-				id := a2uiSurfaceID(env)
+				id := env.SurfaceID()
 				if id == "" {
 					continue
 				}
@@ -219,23 +219,6 @@ func prefixSurface(msg a2ui.Message, messageID string) a2ui.Message {
 		msg.CallRendererFunction = &cp
 	}
 	return msg
-}
-
-// a2uiSurfaceID returns the surface a message addresses.
-func a2uiSurfaceID(msg a2ui.Message) string {
-	switch {
-	case msg.CreateSurface != nil:
-		return msg.CreateSurface.SurfaceID
-	case msg.UpdateComponents != nil:
-		return msg.UpdateComponents.SurfaceID
-	case msg.UpdateDataModel != nil:
-		return msg.UpdateDataModel.SurfaceID
-	case msg.DeleteSurface != nil:
-		return msg.DeleteSurface.SurfaceID
-	case msg.CallRendererFunction != nil:
-		return msg.CallRendererFunction.SurfaceID
-	}
-	return ""
 }
 
 // onA2UIAction receives a click from the native renderer and defers it to

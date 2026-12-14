@@ -52,7 +52,7 @@ func (r *Router) Apply(messages ...a2ui.Message) []error {
 			}
 			continue
 		}
-		surfaceID := surfaceOf(msg)
+		surfaceID := msg.SurfaceID()
 		if msg.CreateSurface != nil {
 			choice, err := r.choose(msg.CreateSurface)
 			if err != nil {
@@ -154,23 +154,6 @@ func supportsComponent(r render.Renderer, name, catalogID string) bool {
 		return m.SupportsComponent(name, catalogID)
 	}
 	return true
-}
-
-// surfaceOf returns the surface a message addresses.
-func surfaceOf(msg a2ui.Message) string {
-	switch {
-	case msg.CreateSurface != nil:
-		return msg.CreateSurface.SurfaceID
-	case msg.UpdateComponents != nil:
-		return msg.UpdateComponents.SurfaceID
-	case msg.UpdateDataModel != nil:
-		return msg.UpdateDataModel.SurfaceID
-	case msg.DeleteSurface != nil:
-		return msg.DeleteSurface.SurfaceID
-	case msg.CallRendererFunction != nil:
-		return msg.CallRendererFunction.SurfaceID
-	}
-	return ""
 }
 
 // View draws the surface with the renderer that owns it.
