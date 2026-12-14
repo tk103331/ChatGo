@@ -36,8 +36,6 @@ type ReactAgentConfig struct {
 	ToolReturnDirectly map[string]struct{}
 	SystemPrompt       string
 	Timeout            time.Duration
-	EnableRetry        bool
-	MaxRetryAttempts   int
 }
 
 // ToolCallInfo contains information about a tool call
@@ -206,32 +204,6 @@ type ToolDefinition struct {
 	Handler     func(ctx context.Context, arguments string) (string, error)
 }
 
-// NewReactClient creates a new React Agent client
-func NewReactClient(provider config.Provider, tools []ToolDefinition, agentConfig *ReactAgentConfig, mws ...Middleware) (*ReactClient, error) {
-	ctx := context.Background()
-
-	// First, create the base chat model
-	baseClient, err := NewClient(provider)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create base client: %w", err)
-	}
-
-	// Check if the model supports tool calling
-	toolableModel, ok := baseClient.model.(model.ToolCallingChatModel)
-	if !ok {
-		return nil, fmt.Errorf("model %s does not support tool calling", provider.Type)
-	}
-
-	// Convert tool definitions to Eino tools
-	einoTools := make([]tool.BaseTool, len(tools))
-	for i, toolDef := range tools {
-		einoTools[i] = newToolWrapper(toolDef)
-	}
-
-	rc, err := createReactClientWithTools(ctx, toolableModel, einoTools, agentConfig, mws...)
-	return finishReactClient(rc, err, provider)
-}
-
 // NewReactClientWithEinoTools creates a new React Agent client with pre-built Eino tools
 func NewReactClientWithEinoTools(provider config.Provider, einoTools []tool.BaseTool, agentConfig *ReactAgentConfig, mws ...Middleware) (*ReactClient, error) {
 	ctx := context.Background()
@@ -306,13 +278,8 @@ func createReactClientWithTools(ctx context.Context, toolableModel model.ToolCal
 	}
 
 	log.Printf("[React Agent] Created successfully with %d tools", len(einoTools))
-	if agentConfig != nil {
-		if agentConfig.Timeout > 0 {
-			log.Printf("[React Agent] Timeout configured: %v", agentConfig.Timeout)
-		}
-		if agentConfig.EnableRetry {
-			log.Printf("[React Agent] Retry enabled with max attempts: %d", agentConfig.MaxRetryAttempts)
-		}
+	if agentConfig != nil && agentConfig.Timeout > 0 {
+		log.Printf("[React Agent] Timeout configured: %v", agentConfig.Timeout)
 	}
 
 	return &ReactClient{
@@ -454,165 +421,4 @@ func (c *ReactClient) chatWithoutStream(ctx context.Context, messages []*schema.
 	}
 
 	return newChatResponse(content, reasoning, usage), nil
-}
-
-// UpdateTools updates the tools available to the agent at runtime
-func (c *ReactClient) UpdateTools(tools []ToolDefinition) error {
-	// Convert tool definitions to Eino tools
-	einoTools := make([]tool.BaseTool, len(tools))
-	for i, toolDef := range tools {
-		einoTools[i] = newToolWrapper(toolDef)
-	}
-
-	// Build new tools config
-	toolsConfig := &compose.ToolsNodeConfig{
-		Tools: einoTools,
-	}
-
-	// Update tools in the model
-	toolInfos := make([]*schema.ToolInfo, len(einoTools))
-	for i, t := range einoTools {
-		info, err := t.Info(context.Background())
-		if err != nil {
-			return fmt.Errorf("failed to get tool info for tool %d: %w", i, err)
-		}
-		toolInfos[i] = info
-	}
-
-	updatedModel, err := c.model.WithTools(toolInfos)
-	if err != nil {
-		return fmt.Errorf("failed to update tools in model: %w", err)
-	}
-
-	// Recreate agent with updated model and tools
-	cfg := &react.AgentConfig{
-		ToolCallingModel: updatedModel,
-		ToolsConfig:      *toolsConfig,
-	}
-
-	// Apply existing configurations
-	if c.config != nil {
-		if c.config.MaxStep > 0 {
-			cfg.MaxStep = c.config.MaxStep
-		}
-		if c.config.MessageModifier != nil {
-			cfg.MessageModifier = c.config.MessageModifier
-		}
-		if c.config.ToolReturnDirectly != nil {
-			cfg.ToolReturnDirectly = c.config.ToolReturnDirectly
-		}
-	}
-
-	// Create new agent
-	agent, err := react.NewAgent(context.Background(), cfg)
-	if err != nil {
-		return fmt.Errorf("failed to recreate agent with new tools: %w", err)
-	}
-
-	// Update client
-	c.agent = agent
-	c.tools = toolsConfig
-	c.model = updatedModel
-
-	log.Printf("[React Agent] Tools updated successfully: %d tools", len(tools))
-	return nil
-}
-
-// toolWrapper wraps a ToolDefinition as an Eino InvokableTool
-type toolWrapper struct {
-	info        *schema.ToolInfo
-	handler     func(ctx context.Context, arguments string) (string, error)
-	retry       bool
-	maxAttempts int
-}
-
-func newToolWrapper(def ToolDefinition) *toolWrapper {
-	// Build parameters map
-	params := make(map[string]*schema.ParameterInfo)
-	for name, param := range def.Parameters {
-		params[name] = param
-	}
-
-	return &toolWrapper{
-		info: &schema.ToolInfo{
-			Name:        def.Name,
-			Desc:        def.Description,
-			ParamsOneOf: schema.NewParamsOneOfByParams(params),
-		},
-		handler:     def.Handler,
-		retry:       false,
-		maxAttempts: 1,
-	}
-}
-
-// newToolWrapperWithRetry creates a tool wrapper with retry support
-func newToolWrapperWithRetry(def ToolDefinition, maxAttempts int) *toolWrapper {
-	wrapper := newToolWrapper(def)
-	wrapper.retry = maxAttempts > 1
-	wrapper.maxAttempts = maxAttempts
-	return wrapper
-}
-
-// Info returns the tool information
-func (w *toolWrapper) Info(ctx context.Context) (*schema.ToolInfo, error) {
-	return w.info, nil
-}
-
-// InvokableRun executes the tool (required by InvokableTool interface)
-func (w *toolWrapper) InvokableRun(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
-	var lastErr error
-	attempts := w.maxAttempts
-	if attempts < 1 {
-		attempts = 1
-	}
-
-	for i := 0; i < attempts; i++ {
-		start := time.Now()
-		result, err := w.handler(ctx, arguments)
-		duration := time.Since(start)
-
-		if err == nil {
-			log.Printf("[Tool] %s executed successfully in %v (attempt %d/%d)", w.info.Name, duration, i+1, attempts)
-			return result, nil
-		}
-
-		lastErr = err
-		log.Printf("[Tool] %s failed on attempt %d/%d: %v", w.info.Name, i+1, attempts, err)
-
-		// If context is cancelled or deadline exceeded, don't retry
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("tool %s execution cancelled: %w", w.info.Name, ctx.Err())
-		}
-
-		// If retry is disabled or this is the last attempt, return error
-		if !w.retry || i == attempts-1 {
-			break
-		}
-
-		// Wait before retry (exponential backoff)
-		backoff := time.Duration(i+1) * 100 * time.Millisecond
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("tool %s execution cancelled during retry: %w", w.info.Name, ctx.Err())
-		case <-time.After(backoff):
-			// Continue to next attempt
-		}
-	}
-
-	// Return detailed error
-	return "", fmt.Errorf("tool %s failed after %d attempts: %w (args: %s)",
-		w.info.Name, attempts, lastErr, truncateString(arguments, 100))
-}
-
-// truncateString truncates a string to a maximum length
-func truncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
-}
-
-// StreamableRun executes the tool with streaming (optional, returns not supported)
-func (w *toolWrapper) StreamableRun(ctx context.Context, arguments string) (*schema.StreamReader[string], error) {
-	return nil, fmt.Errorf("streaming not supported for this tool")
 }
