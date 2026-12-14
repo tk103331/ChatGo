@@ -171,6 +171,9 @@ func (cw *ChatWindow) sendDraft() {
 		return
 	}
 	conv := cw.cur
+	if !cw.retainLocalRun(conv.ID) {
+		return
+	}
 	cw.closeDonePlan(conv)
 	now := time.Now()
 	user := conv.NewHumanMessage(cw.newID(), text, now)
@@ -211,6 +214,7 @@ func (cw *ChatWindow) sendDraft() {
 	cw.scrollChatToEnd()
 	if strings.HasPrefix(conv.Agent, "acp:") {
 		cw.beginStream(conv.ID, reply.ID, nil)
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		cw.reloadConvs()
 		cw.acpChatStart(conv, strings.TrimPrefix(conv.Agent, "acp:"), idx, text)
@@ -219,6 +223,7 @@ func (cw *ChatWindow) sendDraft() {
 	if strings.HasPrefix(conv.Agent, "a2a:") {
 		ctx, cancel := context.WithCancel(context.Background())
 		cw.beginStream(conv.ID, reply.ID, cancel)
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		cw.reloadConvs()
 		go cw.runA2AChat(ctx, conv, strings.TrimPrefix(conv.Agent, "a2a:"), idx, text)
@@ -227,6 +232,7 @@ func (cw *ChatWindow) sendDraft() {
 	if strings.HasPrefix(conv.Agent, "agui:") {
 		ctx, cancel := context.WithCancel(context.Background())
 		cw.beginStream(conv.ID, reply.ID, cancel)
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		cw.reloadConvs()
 		go cw.runAGUIChat(ctx, conv, strings.TrimPrefix(conv.Agent, "agui:"), idx, text)
@@ -236,6 +242,7 @@ func (cw *ChatWindow) sendDraft() {
 	ctx, cancel := context.WithCancel(context.Background())
 	ctx = llm.WithToolResultHook(ctx, cw.toolResultHook())
 	cw.beginStream(conv.ID, reply.ID, cancel)
+	cw.releaseLocalRun(conv.ID)
 	cw.invalidate()
 	go cw.runStream(ctx, conv, idx, msgs)
 }

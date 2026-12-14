@@ -114,3 +114,43 @@ func TestAPIOnlyServerServesWithoutWebAssets(t *testing.T) {
 		t.Fatalf("API-only server should not serve a static directory: %d", w.Code)
 	}
 }
+
+func TestReservedDesktopSessionVisibleAcrossServers(t *testing.T) {
+	first, second, cm := sharedServers(t, &protocolRunner{})
+	conv := newConversation(t, cm, "桌面对话")
+	var canceled bool
+	lease, ok := second.state.ReserveSession(conv.ID, func() { canceled = true })
+	if !ok {
+		t.Fatal("first reservation should succeed")
+	}
+	if _, ok := first.state.ReserveSession(conv.ID, nil); ok {
+		t.Fatal("a second reservation must conflict")
+	}
+
+	w := serve(t, first, http.MethodGet, "/api/sessions/"+conv.ID, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("desktop run not visible as running: %d %s", w.Code, w.Body)
+	}
+	w = serve(t, first, http.MethodGet, "/api/sessions", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("desktop run missing from session list: %d %s", w.Code, w.Body)
+	}
+	if w := serve(t, first, http.MethodPost, "/api/sessions/"+conv.ID+"/messages", `{"text":"hi"}`); w.Code != http.StatusConflict {
+		t.Fatalf("second client should not start a competing run: %d %s", w.Code, w.Body)
+	}
+	if w := serve(t, second, http.MethodPost, "/api/sessions/"+conv.ID+"/cancel", ""); w.Code != http.StatusOK || !canceled {
+		t.Fatalf("cancel from listener did not reach desktop: %d canceled=%v %s", w.Code, canceled, w.Body)
+	}
+
+	lease.Release()
+	if first.state.Running(conv.ID) {
+		t.Fatal("released reservation still reported running")
+	}
+	w = serve(t, first, http.MethodGet, "/api/sessions/"+conv.ID, "")
+	if !strings.Contains(w.Body.String(), `"running":false`) {
+		t.Fatalf("released session still running: %s", w.Body)
+	}
+	if w := serve(t, first, http.MethodPost, "/api/sessions/"+conv.ID+"/cancel", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("cancel after release status = %d, want 404", w.Code)
+	}
+}

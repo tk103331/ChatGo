@@ -1,0 +1,78 @@
+package ui
+
+import (
+	"chatgo/internal/webui"
+)
+
+// localRunLease is the desktop's ref-counted ownership of one conversation's
+// shared RuntimeState reservation. Several local streams (a group turn's
+// members, or a pre-reserved turn before its stream starts) share the same
+// lease so the conversation stays busy until the last one ends.
+type localRunLease struct {
+	refs  int
+	state *webui.RuntimeState
+	lease *webui.SessionLease
+}
+
+// retainLocalRun reserves convID in the shared runtime state, or increments
+// the existing desktop hold. It returns false when another listener already
+// owns the conversation.
+func (cw *ChatWindow) retainLocalRun(convID string) bool {
+	if convID == "" {
+		return true
+	}
+	if cw.localRuns == nil {
+		cw.localRuns = map[string]*localRunLease{}
+	}
+	if l := cw.localRuns[convID]; l != nil {
+		l.refs++
+		return true
+	}
+	st := cw.runtimeState()
+	lease, ok := st.ReserveSession(convID, func() { cw.cancelLocalRun(convID) })
+	if !ok {
+		return false
+	}
+	cw.localRuns[convID] = &localRunLease{refs: 1, state: st, lease: lease}
+	st.Publish("turn.started", convID, "", map[string]any{"running": true})
+	return true
+}
+
+// releaseLocalRun drops one desktop hold and releases the shared reservation
+// when no stream or room turn still needs it.
+func (cw *ChatWindow) releaseLocalRun(convID string) {
+	l := cw.localRuns[convID]
+	if l == nil {
+		return
+	}
+	l.refs--
+	if l.refs > 0 {
+		return
+	}
+	delete(cw.localRuns, convID)
+	l.lease.Release()
+	l.state.Publish("turn.finished", convID, "", map[string]any{"running": false})
+}
+
+// cancelLocalRun is the RuntimeState cancel callback. UI state may only be
+// touched on the main thread, so it hops there when the request comes from a
+// Web/phone listener.
+func (cw *ChatWindow) cancelLocalRun(convID string) {
+	cw.winMu.Lock()
+	w := cw.window
+	dispatch := cw.dispatch
+	cw.winMu.Unlock()
+	if w == nil && dispatch == nil {
+		cw.stopLocalRun(convID)
+		return
+	}
+	cw.postMain(func() { cw.stopLocalRun(convID) })
+}
+
+// stopLocalRun cancels whichever desktop executor owns convID.
+func (cw *ChatWindow) stopLocalRun(convID string) {
+	if cw.room.turnConv != nil && cw.room.turnConv.ID == convID {
+		cw.stopRoomTurn()
+	}
+	cw.cancelLocalStreams(convID)
+}

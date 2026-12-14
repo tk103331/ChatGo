@@ -1,6 +1,9 @@
 package webui
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // RuntimeState is the live state of one desktop runtime rather than of a
 // single HTTP listener: running turns, the event stream, external protocol
@@ -64,21 +67,26 @@ func (st *RuntimeState) getRun(id string) *runState {
 
 // addRun registers rs unless the conversation already has a live run.
 func (st *RuntimeState) addRun(rs *runState) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.runs[rs.conv.ID] != nil {
+	id := rs.sessionID()
+	if id == "" {
 		return false
 	}
-	st.runs[rs.conv.ID] = rs
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.runs[id] != nil {
+		return false
+	}
+	st.runs[id] = rs
 	return true
 }
 
 // removeRun removes rs only when it is still the registered run.
 func (st *RuntimeState) removeRun(rs *runState) {
+	id := rs.sessionID()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.runs[rs.conv.ID] == rs {
-		delete(st.runs, rs.conv.ID)
+	if st.runs[id] == rs {
+		delete(st.runs, id)
 	}
 }
 
@@ -99,6 +107,60 @@ func (st *RuntimeState) anyRun(match func(*runState) bool) bool {
 		}
 	}
 	return false
+}
+
+// SessionLease reserves one conversation for a turn owned by the desktop
+// window. Web and phone listeners see it as running, refuse to start another
+// turn, and can cancel it through cancel; Release ends the reservation.
+type SessionLease struct {
+	state *RuntimeState
+	rs    *runState
+	once  sync.Once
+}
+
+// ReserveSession claims id for a desktop turn unless another run is active.
+func (st *RuntimeState) ReserveSession(id string, cancel context.CancelFunc) (*SessionLease, bool) {
+	if id == "" {
+		return nil, false
+	}
+	rs := &runState{busyID: id, cancel: cancel, done: make(chan struct{})}
+	if !st.addRun(rs) {
+		return nil, false
+	}
+	return &SessionLease{state: st, rs: rs}, true
+}
+
+// Release ends the reservation. It is safe to call more than once.
+func (l *SessionLease) Release() {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		close(l.rs.done)
+		l.state.removeRun(l.rs)
+	})
+}
+
+// Running reports whether a conversation currently has a live run.
+func (st *RuntimeState) Running(id string) bool {
+	return id != "" && st.getRun(id) != nil
+}
+
+// Cancel asks the active run of id to stop; it reports whether one existed.
+func (st *RuntimeState) Cancel(id string) bool {
+	rs := st.getRun(id)
+	if rs == nil {
+		return false
+	}
+	if rs.cancel != nil {
+		rs.cancel()
+	}
+	return true
+}
+
+// Publish sends one change event to every attached listener.
+func (st *RuntimeState) Publish(typ, sessionID, turnID string, data any) {
+	st.publish(typ, sessionID, turnID, data)
 }
 
 func (st *RuntimeState) publish(typ, sessionID, turnID string, data any) {

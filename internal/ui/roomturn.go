@@ -66,6 +66,10 @@ func (cw *ChatWindow) sendRoomDraft(r config.Room) {
 		cw.toast("没有成员会回应这条消息", mcore.SeverityWarning)
 		return
 	}
+	if !cw.retainLocalRun(conv.ID) {
+		cw.toast("群聊正在运行，请先等待当前回复完成", mcore.SeverityInfo)
+		return
+	}
 	cw.closeDonePlan(conv)
 	r.KBID = cw.ensureRoomKBID(r.ID)
 	human := conv.NewHumanMessage(cw.newID(), text, time.Now())
@@ -324,6 +328,7 @@ func (cw *ChatWindow) runRoomTurn(ctx context.Context, r config.Room, conv *mode
 		if cw.room.active == r.ID {
 			cw.reloadRoomSessions(r.ID)
 		}
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 	})
 }

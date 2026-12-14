@@ -565,12 +565,17 @@ func (cw *ChatWindow) applyEdit(i int) {
 		return
 	}
 	conv := cw.cur
+	if cw.streamingCur() || !cw.retainLocalRun(conv.ID) {
+		cw.toast("会话正在运行，请先等待当前回复完成", mcore.SeverityInfo)
+		cw.editingIdx = -1
+		return
+	}
 	cw.dropA2UIMessages(conv.Messages[i+1:])
 	conv.Messages[i].Content = cw.editDraft
 	conv.Messages = conv.Messages[:i+1]
 	cw.editingIdx = -1
 	_ = cw.convManager.SaveConversation(conv)
-	cw.resendFrom(i + 1)
+	cw.resendFromReserved(conv, i+1)
 }
 
 // regenerate drops an assistant reply and asks for a new one.
@@ -579,6 +584,10 @@ func (cw *ChatWindow) regenerate(i int) {
 		return
 	}
 	conv := cw.cur
+	if cw.streamingCur() || !cw.retainLocalRun(conv.ID) {
+		cw.toast("会话正在运行，请先等待当前回复完成", mcore.SeverityInfo)
+		return
+	}
 	prev := conv.Messages[i]
 	t := turnOf(conv, prev.ID)
 	cw.dropA2UIMessages(conv.Messages[i:])
@@ -618,6 +627,16 @@ func (cw *ChatWindow) resendFrom(i int) {
 		return
 	}
 	conv := cw.cur
+	if cw.streamingCur() || !cw.retainLocalRun(conv.ID) {
+		cw.toast("会话正在运行，请先等待当前回复完成", mcore.SeverityInfo)
+		return
+	}
+	cw.resendFromReserved(conv, i)
+}
+
+// resendFromReserved finishes a resend whose shared reservation is already
+// held by the caller (resendFrom or applyEdit).
+func (cw *ChatWindow) resendFromReserved(conv *models.Conversation, i int) {
 	prev := conv.Messages[i-1]
 	reply := conv.NewAgentMessage(cw.newID(), conv.Agent, authorNameOf(conv.Agent), time.Now())
 	conv.Messages = append(conv.Messages, reply)
@@ -649,6 +668,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	cw.scrollChatToEnd()
 	if strings.HasPrefix(conv.Agent, "acp:") {
 		cw.beginStream(conv.ID, replyID, nil)
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		_ = cw.convManager.SaveConversation(conv)
 		cw.acpChatStart(conv, strings.TrimPrefix(conv.Agent, "acp:"), i, lastUserText(conv, i))
@@ -657,6 +677,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	if strings.HasPrefix(conv.Agent, "a2a:") {
 		ctx, cancel := context.WithCancel(context.Background())
 		cw.beginStream(conv.ID, replyID, cancel)
+		cw.releaseLocalRun(conv.ID)
 		cw.invalidate()
 		_ = cw.convManager.SaveConversation(conv)
 		go cw.runA2AChat(ctx, conv, strings.TrimPrefix(conv.Agent, "a2a:"), i, lastUserText(conv, i))
@@ -666,6 +687,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
 	msgs := cw.chatMessages(conv, i)
 	ctx, cancel := context.WithCancel(context.Background())
 	cw.beginStream(conv.ID, replyID, cancel)
+	cw.releaseLocalRun(conv.ID)
 	cw.invalidate()
 	go cw.runStream(ctx, conv, i, msgs)
 }

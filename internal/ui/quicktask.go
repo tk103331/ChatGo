@@ -167,12 +167,17 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 		return
 	}
 	task.Conv, task.ReplyIdx, task.ReplyID = conv, idx, replyID
+	if !cw.retainLocalRun(conv.ID) {
+		cw.quickTaskFail(task, fmt.Errorf("会话正在运行"))
+		return
+	}
 
 	agent := task.Agent
 	if strings.HasPrefix(agent, "acp:") {
 		// ACP sessions are keyed by conversation, so this runs without the
 		// main window having to show the conversation.
 		cw.beginStream(conv.ID, replyID, nil)
+		cw.releaseLocalRun(conv.ID)
 		cw.markQuickRunning(replyID)
 		cw.acpChatStart(conv, strings.TrimPrefix(agent, "acp:"), idx, task.Prompt)
 		cw.invalidate()
@@ -188,6 +193,7 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 	ctx, cancel := context.WithCancel(context.Background())
 	task.cancel = cancel
 	cw.beginStream(conv.ID, replyID, cancel)
+	cw.releaseLocalRun(conv.ID)
 	cw.markQuickRunning(replyID)
 	cw.invalidate()
 	go cw.runStream(ctx, conv, idx, cw.chatMessages(conv, idx))
@@ -282,6 +288,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 	ctx, cancel := context.WithCancel(context.Background())
 	task.cancel = cancel
 	cw.beginStream(task.Conv.ID, task.ReplyID, cancel)
+	cw.releaseLocalRun(task.Conv.ID)
 	cw.markQuickRunning(task.ReplyID)
 	cw.invalidate()
 

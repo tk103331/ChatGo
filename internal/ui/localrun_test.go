@@ -1,0 +1,121 @@
+package ui
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"chatgo/internal/config"
+	"chatgo/internal/webui"
+	"chatgo/pkg/models"
+)
+
+func TestDesktopStreamReservesSharedRuntimeState(t *testing.T) {
+	cw := testWindow()
+	cw.dispatch = func(f func()) { f() }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !cw.beginStream("c1", "m1", cancel) {
+		t.Fatal("beginStream should acquire the shared reservation")
+	}
+	if !cw.runtimeState().Running("c1") || !cw.streamingConv("c1") {
+		t.Fatal("desktop stream not visible in shared runtime state")
+	}
+	if !cw.runtimeState().Cancel("c1") || ctx.Err() == nil {
+		t.Fatal("listener cancel did not reach the desktop stream")
+	}
+	if cw.runtimeState().Running("c1") || cw.streamingConv("c1") || cw.streamingMsg("m1") {
+		t.Fatal("cancelled desktop stream still holds its reservation")
+	}
+}
+
+func TestDesktopRunVisibleToWebAndBlocksSend(t *testing.T) {
+	cw := testWindow()
+	conv := &models.Conversation{ID: "c1"}
+	cw.cur = conv
+	cw.draft = "hello"
+	var canceled bool
+	lease, ok := cw.runtimeState().ReserveSession("c1", func() { canceled = true })
+	if !ok {
+		t.Fatal("reserve failed")
+	}
+	defer lease.Release()
+
+	if !cw.streamingConv("c1") || !cw.streamingCur() {
+		t.Fatal("desktop does not see the foreign run")
+	}
+	cw.sendDraft()
+	if len(conv.Messages) != 0 || cw.draft != "hello" {
+		t.Fatal("sendDraft started while another listener owns the conversation")
+	}
+	cw.cancelConvStreams("c1")
+	if !canceled {
+		t.Fatal("stop action did not cancel the foreign run")
+	}
+}
+
+func TestDesktopStreamVisibleThroughWebServer(t *testing.T) {
+	cw := webTestWindow(t)
+	cw.cfg.WebToken = "test-token"
+	cw.cfg.Providers = []config.Provider{{
+		Name: "Local", Type: config.ProviderTypeOllama, Model: "llama3",
+		Models: []string{"llama3"}, Enabled: true, BaseURL: "http://127.0.0.1:1",
+	}}
+	cw.cfg.CurrentProvider = "Local"
+	cm := cw.convManager
+	conv, err := cm.CreateConversation("桌面会话", "Local", "llama3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cm.SaveConversation(conv); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := webui.NewServerWithState(cw.cfg, cm, "", cw.WebRuntime(), cw.runtimeState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	cw.dispatch = func(f func()) { f() }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if !cw.beginStream(conv.ID, "reply-1", cancel) {
+		t.Fatal("desktop stream did not start")
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	do := func(method, path, body string) (int, string) {
+		req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer test-token")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(data)
+	}
+	if code, body := do(http.MethodGet, "/api/sessions/"+conv.ID, ""); code != http.StatusOK ||
+		!strings.Contains(body, `"running":true`) {
+		t.Fatalf("desktop stream not visible: %d %s", code, body)
+	}
+	if code, _ := do(http.MethodPost, "/api/sessions/"+conv.ID+"/messages", `{"text":"hi"}`); code != http.StatusConflict {
+		t.Fatalf("web started a duplicate run: %d", code)
+	}
+	if code, body := do(http.MethodPost, "/api/sessions/"+conv.ID+"/cancel", ""); code != http.StatusOK {
+		t.Fatalf("cancel failed: %d %s", code, body)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("web cancel did not reach the desktop stream")
+	}
+	if cw.runtimeState().Running(conv.ID) {
+		t.Fatal("cancelled desktop stream still holds the shared reservation")
+	}
+}

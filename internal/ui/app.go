@@ -213,6 +213,9 @@ type ChatWindow struct {
 	// each needs its own cancel. A reply stays here while another
 	// conversation is shown, so switching away never stops it.
 	streams map[string]*streamState
+	// localRuns is the desktop's ref-counted reservation of the shared
+	// RuntimeState per conversation, so Web and phone see local runs too.
+	localRuns map[string]*localRunLease
 
 	toolOn  map[string]bool
 	skillOn map[string]bool
@@ -402,6 +405,7 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		iconCache:       map[string]iconImage{},
 		autoRunning:     map[string]bool{},
 		streams:         map[string]*streamState{},
+		localRuns:       map[string]*localRunLease{},
 		convGit:         newConvGitState(),
 		channels:        newChannelManager(),
 		grabber:         capture.New(),

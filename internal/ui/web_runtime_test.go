@@ -280,6 +280,7 @@ func TestWebRuntimeRunRoom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run room: %v", err)
 	}
+	time.Sleep(100 * time.Millisecond)
 	if len(conv.Messages) != 2 {
 		t.Fatalf("messages = %#v", conv.Messages)
 	}
@@ -319,6 +320,7 @@ func TestWebRuntimeRoomKeepsLastSpeakerBan(t *testing.T) {
 	if err := cw.WebRuntime().(webui.RoomRunner).RunRoom(context.Background(), "r1", conv, "第二轮", live); err != nil {
 		t.Fatalf("run room: %v", err)
 	}
+	time.Sleep(100 * time.Millisecond)
 	if len(conv.Messages) != 4 {
 		t.Fatalf("only the non-banned member should answer, messages=%#v", conv.Messages)
 	}

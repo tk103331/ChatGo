@@ -71,11 +71,21 @@ type runState struct {
 	kind   string
 	roomID string
 	taskID string
+	// busyID marks a desktop-owned turn: conv is nil because the ChatWindow
+	// owns the live messages, while the id still reserves the conversation.
+	busyID string
 
 	// server publishes change events; lastPublish throttles the update storm
 	// a streaming model produces.
 	server      *Server
 	lastPublish time.Time
+}
+
+func (rs *runState) sessionID() string {
+	if rs.conv != nil {
+		return rs.conv.ID
+	}
+	return rs.busyID
 }
 
 func NewServer(cfg *config.Config, cm *models.ConversationManager, webDir string) (*Server, error) {
@@ -443,11 +453,14 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]sessionSummary, 0, len(all))
 	seen := map[string]bool{}
+	busy := map[string]bool{}
 
 	for _, rs := range s.state.runList() {
 		if sum, ok := rs.summary(); ok {
 			out = append(out, sum)
 			seen[sum.ID] = true
+		} else if id := rs.sessionID(); id != "" {
+			busy[id] = true
 		}
 	}
 	for i := range all {
@@ -455,7 +468,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		if seen[c.ID] || c.TaskID != "" || c.RoomID != "" {
 			continue
 		}
-		out = append(out, summarize(c, false))
+		out = append(out, summarize(c, busy[c.ID]))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
@@ -674,8 +687,12 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rs := s.getRun(id); rs != nil {
-		rs.cancel()
-		<-rs.done
+		if rs.cancel != nil {
+			rs.cancel()
+		}
+		if rs.done != nil {
+			<-rs.done
+		}
 	}
 	if err := s.cm.DeleteConversation(id); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -1147,7 +1164,9 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("no reply is running"))
 		return
 	}
-	rs.cancel()
+	if rs.cancel != nil {
+		rs.cancel()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
