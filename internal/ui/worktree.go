@@ -33,7 +33,7 @@ func (cw *ChatWindow) openWorktreeTab(pane int) {
 // working tree shows the same list as opening it from the main one — but the
 // workspace path is what the user picked, and git resolves the rest.
 func (cw *ChatWindow) worktreeRepoDir() string {
-	return cw.fileRoot()
+	return cw.workspace
 }
 
 // worktreeBody is the Worktree tab: the toolbar, the create form and the list

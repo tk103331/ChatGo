@@ -149,11 +149,16 @@ func (a acpClient) SessionUpdate(ctx context.Context, n acp.SessionNotification)
 	if !ok {
 		return nil
 	}
+	a.cw.acp.mu.Lock()
+	greeting := a.cw.acp.greeting[sess]
+	b := a.cw.acp.channelReply[sess]
+	convID := a.cw.acp.convBySess[sess]
+	var replyID string
+	if rt := a.cw.acp.convs[convID]; rt != nil {
+		replyID = rt.replyID
+	}
+	a.cw.acp.mu.Unlock()
 	if upd.kind == "text" {
-		a.cw.acp.mu.Lock()
-		greeting := a.cw.acp.greeting[sess]
-		b := a.cw.acp.channelReply[sess]
-		a.cw.acp.mu.Unlock()
 		// An adapter's self-introduction arrives before the first prompt;
 		// writing it to the conversation, or to a channel reply, would show a
 		// message nobody asked for.
@@ -165,10 +170,7 @@ func (a acpClient) SessionUpdate(ctx context.Context, n acp.SessionNotification)
 		}
 	}
 	a.cw.postMain(func() {
-		a.cw.acp.mu.Lock()
-		convID := a.cw.acp.convBySess[sess]
-		a.cw.acp.mu.Unlock()
-		if convID != "" {
+		if convID != "" && (replyID == "" || a.cw.activeReply(replyID) != nil) {
 			a.cw.acpApplyToConv(convID, upd)
 		}
 	})

@@ -3,6 +3,9 @@ package ui
 import (
 	"context"
 	"strings"
+	"time"
+
+	"chatgo/pkg/models"
 )
 
 // authorNameOf is the display name of a conversation-agent reference
@@ -36,6 +39,64 @@ func authorNameOf(agent string) string {
 type streamState struct {
 	convID string
 	cancel context.CancelFunc
+	conv   *models.Conversation
+	index  int
+}
+
+// beginReply binds a desktop reply to the live conversation. Its caller
+// already reserved this conversation before appending the placeholder.
+func (cw *ChatWindow) beginReply(conv *models.Conversation, index int, cancel context.CancelFunc) {
+	id := conv.Messages[index].ID
+	cw.beginStream(conv.ID, id, cancel)
+	s := cw.streams[id]
+	s.conv, s.index = conv, index
+	cw.syncLocalRun(conv)
+	cw.releaseLocalRun(conv.ID)
+}
+
+// A stopped reply can have callbacks queued behind a retry at the same index.
+// Resolve their destination by the original ID on the main thread.
+func (cw *ChatWindow) activeReply(id string) *models.Message {
+	s := cw.streams[id]
+	if s == nil || s.conv == nil || s.index >= len(s.conv.Messages) || s.conv.Messages[s.index].ID != id {
+		return nil
+	}
+	return &s.conv.Messages[s.index]
+}
+
+func (cw *ChatWindow) liveConversation(id string) *models.Conversation {
+	for _, s := range cw.streams {
+		if s.convID == id && s.conv != nil {
+			return s.conv
+		}
+	}
+	return nil
+}
+
+func recordReplyEnd(conv *models.Conversation, m *models.Message, err error, stopped bool) {
+	m.Stopped = stopped
+	if err != nil && !stopped {
+		if strings.TrimSpace(m.Content) == "" {
+			// Preserve the existing empty-error format for older readers.
+			m.Content = "⚠️ " + err.Error()
+		} else {
+			m.ReplyError = err.Error()
+		}
+	}
+	if t := turnOf(conv, m.ID); t != nil {
+		t.Assistant, t.EndedAt = m.Content, time.Now()
+	}
+}
+
+func (cw *ChatWindow) finishReply(conv *models.Conversation, m *models.Message, err error, stopped bool) {
+	recordReplyEnd(conv, m, err, stopped)
+	_ = cw.convManager.SaveConversation(conv)
+	cw.endStream(m.ID)
+	cw.reloadConvs()
+	cw.invalidate()
+	if !stopped {
+		cw.notifySessionComplete(conv, m.Content)
+	}
 }
 
 // beginStream records that the reply filling msgID is running, and replaces
@@ -120,13 +181,12 @@ func (cw *ChatWindow) cancelLocalStreams(convID string) {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		cw.unmarkQuickReply(id)
-		delete(cw.streams, id)
-		cw.releaseLocalRun(s.convID)
+		if m := cw.activeReply(id); m != nil {
+			cw.finishReply(s.conv, m, nil, true)
+		} else {
+			cw.endStream(id)
+		}
 	}
-	// ACP prompts run without a context of their own; ask the CLI to stop
-	// the turn, which makes Prompt return so the reply is saved.
-	cw.acpCancelConv(convID)
 }
 
 // cancelConvStreams stops a conversation's run wherever it lives: first the

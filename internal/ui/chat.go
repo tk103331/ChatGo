@@ -67,36 +67,87 @@ func (cw *ChatWindow) chatMainArea(c *mgo.Context) {
 const chatWidth float32 = 860
 
 // messageArea is the message list and the composer, without the sidebar.
-func (cw *ChatWindow) messageArea(c *mgo.Context, list *kit.MessageListState) {
+func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 	msgs := cw.messages()
+	if cw.cur != nil && list.convID != cw.cur.ID {
+		// The compact window and app chats reuse their list across sessions.
+		if list.convID != "" {
+			*list = chatListState{}
+		}
+		list.convID = cw.cur.ID
+	}
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	row := func(i int) { cw.messageRow(c, i, msgs[i]) }
-	mgo.Column(c).Fill().AlignItems(mgo.Center).Background(k.Background).Children(func() {
+	row := func(i int) { cw.messageRow(c, list, i, msgs[i]) }
+	mgo.Column(c).Key(list).Fill().AlignItems(mgo.Center).Background(k.Background).Children(func() {
 		mgo.Column(c).Fill().MaxWidth(chatWidth).MinWidth(0).AlignItems(mgo.Stretch).Children(func() {
-			res := kit.MessageList(c, list, len(msgs), kit.MessageListOptions{
+			active := list == &cw.msgList
+			if !active {
+				tab := cw.center.activeTab()
+				active = tab != nil && &tab.msgList == list
+			}
+			list.findBar(c, msgs, active)
+			res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
 				ID:    func(i int) string { return msgs[i].ID },
 				Date:  func(i int) time.Time { return msgs[i].Timestamp },
 				Label: func(i int) string { return msgs[i].Role },
+				Empty: func() { cw.emptyConversation(c) },
 			}, row)
 			res.Element.Grow(1).MinHeight(0)
 			cw.acpPermissionPanel(c)
 			cw.askQuestionPanel(c)
 			cw.planPanel(c)
-			mgo.Column(c).Shrink(0).FillWidth().Padding(u*3, u*4).BorderWidth(mtheme.BorderWidth, 0, 0, 0).
-				BorderColor(k.Border).Children(func() { cw.composer(c) })
+			mgo.Column(c).Key("chat-composer").Shrink(0).FillWidth().Padding(u*2, u*4, u*3).
+				Children(func() { cw.composer(c, list) })
 		})
 	})
 }
 
-// isACP reports whether the current conversation runs through an ACP CLI.
-// scrollChatToEnd follows new messages in every chat surface: the focused
-// quick/app area and each open chat tab. Each tab owns its own ListState, so
-// two panes can show a chat at the same time.
+// emptyConversation tells the user how to start when a conversation has no
+// messages yet, instead of leaving the reading area blank.
+func (cw *ChatWindow) emptyConversation(c *mgo.Context) {
+	k := mcore.Tokens(c)
+	u := mcore.Density(c).Unit()
+	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	title := "开始新的对话"
+	hint := "直接描述任务，按 Enter 发送，Shift+Enter 换行。"
+	if cw.cur != nil {
+		if name := authorNameOf(cw.cur.Agent); name != "" && name != chatAgentName {
+			title = "和 " + name + " 开始对话"
+		}
+		if cw.cur.Workspace != "" {
+			hint = "在 " + workspaceTitle(cw.cur.Workspace) + " 中描述任务，或添加要引用的文件。"
+		}
+	}
+	mgo.Column(c).MaxWidth(380).AlignItems(mgo.Center).Gap(u).Padding(u * 4).Children(func() {
+		mgo.Icon(c, assets.BrandMark()).Size(36, 36).TextColor(k.Accent)
+		mgo.Text(c, title).FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).
+			TextAlign(mgo.Center)
+		mgo.Text(c, hint).FontSize(caption).TextColor(k.TextMuted).
+			TextAlign(mgo.Center).MaxLines(3)
+	})
+}
+
+// Keep other conversations at their reading positions when sending a turn.
 func (cw *ChatWindow) scrollChatToEnd() {
-	cw.msgList.ScrollToEnd()
+	cw.forChatLists((*kit.MessageListState).ScrollToEnd)
+}
+
+func (cw *ChatWindow) holdChatPlace() {
+	cw.forChatLists((*kit.MessageListState).HoldPlace)
+}
+
+func (cw *ChatWindow) forChatLists(fn func(*kit.MessageListState)) {
+	if cw.cur == nil {
+		return
+	}
+	if cw.msgList.convID == cw.cur.ID {
+		fn(&cw.msgList.MessageListState)
+	}
 	for _, tab := range cw.centerTabsOfKind(centerChat) {
-		tab.msgList.ScrollToEnd()
+		if tab.ConvID == cw.cur.ID {
+			fn(&tab.msgList.MessageListState)
+		}
 	}
 }
 
@@ -124,11 +175,15 @@ func (cw *ChatWindow) messages() []models.Message {
 }
 
 // composer builds the message input with its model, mode and tool controls.
-func (cw *ChatWindow) composer(c *mgo.Context) {
+func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 	initializing := cw.isACP() && cw.cur != nil && cw.acpInitializing(cw.cur.ID)
-	in := composer(c, &cw.draft, composerOptions{
+	if q, ok := cw.draftQuote(); ok {
+		cw.chatQuoteBar(c, list, q)
+	}
+	_, height := c.Size()
+	in := composer(c.Key("prompt"), &cw.draft, composerOptions{
 		Placeholder: "输入消息，Enter 发送，Shift+Enter 换行",
-		MaxHeight:   220,
+		MaxHeight:   min(220, max(72, height/4)),
 		Disabled:    initializing,
 		Tools: func() {
 			if cw.isACP() {
@@ -164,6 +219,13 @@ func (cw *ChatWindow) composer(c *mgo.Context) {
 			}
 		},
 	})
+	// A one-line draft should leave room for the conversation. The editor
+	// grows with wrapped lines up to the cap above, then scrolls internally.
+	in.Input.Lines(1, 12).MinHeight(mcore.Density(c).ControlHeight()).Padding(mcore.Unit(c), 0)
+	if list.focusComposer && !initializing {
+		in.Input.Focus()
+		list.focusComposer = false
+	}
 	if files := in.Element.DroppedFiles(); len(files) > 0 {
 		cw.addDroppedFiles(files)
 	}

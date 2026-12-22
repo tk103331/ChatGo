@@ -15,9 +15,7 @@ import (
 // homeView is the welcome page: the brand, the same agent, project and
 // worktree pickers the "新会话" tab uses, the composer and recent chats.
 func (cw *ChatWindow) homeView(c *mgo.Context) {
-	if cw.create.ws == "" {
-		cw.create.ws = cw.workspace
-	}
+	cw.defaultCreateWorkspace()
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	// The block centers when the window is tall enough and scrolls when it

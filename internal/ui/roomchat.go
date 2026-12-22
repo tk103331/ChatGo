@@ -241,7 +241,6 @@ func (cw *ChatWindow) roomQueuePos(agent string) int {
 // a generating one is a live status line. Actions sit by the time stamp.
 func (cw *ChatWindow) roomMessageRow(c *mgo.Context, msg models.Message) {
 	role := roleOf(msg)
-	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	streaming := cw.streamingMsg(msg.ID)
 	user := role == kit.MessageUser
@@ -274,12 +273,8 @@ func (cw *ChatWindow) roomMessageRow(c *mgo.Context, msg models.Message) {
 			col.Grow(1)
 		}
 		col.Children(func() {
-			mgo.Row(c).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, name).FontWeight(600).SingleLine().
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-				mgo.Text(c, msg.Timestamp.Format("15:04")).SingleLine().
-					FontFeatures("tnum").TextColor(k.TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			messageHeader(c, name, msg.Timestamp, user, func(float32) {
+				cw.roomMessageActions(c, msg, streaming, row.Hovered() || row.FocusWithin())
 			})
 			cw.roomQuotePreview(c, msg.QuoteID)
 			switch {
@@ -290,9 +285,6 @@ func (cw *ChatWindow) roomMessageRow(c *mgo.Context, msg models.Message) {
 			default:
 				cw.roomFinalText(c, msg)
 			}
-			// The actions row always occupies its height, so the message
-			// does not jump when the icons appear on hover.
-			cw.roomMessageActions(c, msg, streaming, row.Hovered())
 		})
 		if user {
 			avatar()
@@ -300,32 +292,31 @@ func (cw *ChatWindow) roomMessageRow(c *mgo.Context, msg models.Message) {
 	})
 }
 
-// roomMessageActions is the actions row of one message: it always stands at
-// the height of an action button so the message never jumps, and draws the
-// icons only while the row is hovered (or while generating, so the stop
-// control is always reachable).
+// roomMessageActions is the actions of one message, drawn in its header on
+// hover (or while generating, so the stop control is always reachable).
 func (cw *ChatWindow) roomMessageActions(c *mgo.Context, msg models.Message, streaming, hovered bool) {
+	if !streaming && !hovered {
+		return
+	}
 	role := roleOf(msg)
 	u := mcore.Density(c).Unit()
-	show := streaming || hovered
-	mgo.Row(c).Gap(u * 2).FillWidth().AlignItems(mgo.Center).
-		MinHeight(mcore.Density(c).ControlHeight()).Children(func() {
-		if show && streaming {
+	mgo.Row(c).Shrink(0).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
+		if streaming {
 			cw.roomMiniAction(c, "square", "停止生成", func() { cw.stopRoomTurn() })
 		}
-		if show && !streaming && role != kit.MessageSystem {
+		if !streaming && role != kit.MessageSystem {
 			cw.roomMiniAction(c, "reply", "引用回复", func() { cw.room.quoteID = msg.ID })
 		}
-		if show && role == kit.MessageAssistant {
+		if role == kit.MessageAssistant {
 			cw.roomMiniAction(c, "eye", "查看当轮详情", func() {
 				cw.room.detail = true
 				cw.room.detailTurnID = msg.ID
 				cw.room.detailAgent = msg.AuthorID
 			})
 		}
-		if show && !streaming {
+		if !streaming {
 			cw.roomMiniAction(c, "copy", "复制消息", func() {
-				c.WriteClipboard(roomQuoteSummary(msg))
+				c.WriteClipboard(messageCopyText(msg))
 			})
 		}
 	})
@@ -335,7 +326,7 @@ func (cw *ChatWindow) roomMessageActions(c *mgo.Context, msg models.Message, str
 // so a row of them stays tidy.
 func (cw *ChatWindow) roomMiniAction(c *mgo.Context, iconName, label string, fn func()) {
 	k := mcore.Tokens(c)
-	b := mgo.ButtonBase(c).Size(20, 20).Radius(mtheme.ControlRadius).Label(label)
+	b := mgo.ButtonBase(c).Size(20, 20).Radius(mtheme.ControlRadius).Label(label).Tooltip(label)
 	if b.Hovered() {
 		b.Background(k.SurfaceHover).TextColor(k.Text)
 	}
@@ -418,7 +409,7 @@ func roomLastLine(t string) string {
 func (cw *ChatWindow) roomFinalText(c *mgo.Context, msg models.Message) {
 	k := mcore.Tokens(c)
 	if t := roomFinalTextOf(msg); t != "" {
-		kit.MarkdownView(c, t)
+		kit.MarkdownView(c, t, kit.MarkdownViewOptions{WrapCode: true})
 	} else {
 		mgo.Text(c, "（无文字回复）").TextColor(k.TextMuted).
 			FontSize(mcore.FontSize(c, mtheme.CaptionSize))
@@ -428,14 +419,7 @@ func (cw *ChatWindow) roomFinalText(c *mgo.Context, msg models.Message) {
 // roomFinalTextOf is the last text segment of a message, or its plain
 // content for one that predates segments.
 func roomFinalTextOf(msg models.Message) string {
-	for i := len(msg.Segments) - 1; i >= 0; i-- {
-		if msg.Segments[i].Kind == "text" {
-			if t := strings.TrimSpace(msg.Segments[i].Text); t != "" {
-				return t
-			}
-		}
-	}
-	return strings.TrimSpace(msg.Content)
+	return strings.TrimSpace(messageCopyText(msg))
 }
 
 // roomDetailPanel is the right-hand view of one turn, in two parts: the

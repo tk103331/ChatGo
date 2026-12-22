@@ -9,14 +9,13 @@ import (
 	"chatgo/internal/ui/theme"
 )
 
-// markdownOptions is the window's Markdown look and link handling.
-//
-// Options carries the parse and image caches, so the same value is kept on
-// the window root and handed back each frame rather than copied: a copy would
-// drop the caches every frame.
-func markdownOptions(c *mgo.Context) *markdown.Options {
-	o := *mgo.Local(c.Root(), "chatgo.markdown", func() *markdown.Options {
-		return &markdown.Options{}
+// Options owns caches that cannot be copied. Keep one per rendering mode
+// so a wrapped chat reply cannot change a file preview or a later code block.
+type markdownMode struct{ wrap, preview bool }
+
+func markdownOptions(c *mgo.Context, mode markdownMode) *markdown.Options {
+	o := *mgo.Local(c.Root(), mode, func() *markdown.Options {
+		return &markdown.Options{WrapCode: mode.wrap}
 	})
 	// DefaultTheme derives every color from the window theme, so the view
 	// follows ui.LightTheme and ui.DarkTheme with nothing set here.
@@ -24,6 +23,12 @@ func markdownOptions(c *mgo.Context) *markdown.Options {
 	th.CodeFont = theme.MonoFont
 	o.Theme = th
 	o.OnLink = func(url string) {
+		if mode.preview {
+			if h := previewLinkOpener(c); h != nil {
+				h(url)
+				return
+			}
+		}
 		if h := linkOpener(c); h != nil {
 			h(url)
 			return
@@ -31,20 +36,6 @@ func markdownOptions(c *mgo.Context) *markdown.Options {
 		c.OpenURL(url)
 	}
 	return o
-}
-
-// previewMarkdownOptions is markdownOptions whose links go to the preview's
-// web view, so a document read in the panel does not leave the app.
-func previewMarkdownOptions(c *mgo.Context) *markdown.Options {
-	o := *markdownOptions(c)
-	o.OnLink = func(url string) {
-		if h := previewLinkOpener(c); h != nil {
-			h(url)
-			return
-		}
-		c.OpenURL(url)
-	}
-	return &o
 }
 
 // linkOpener returns the window's link handler, which shows a link in the
@@ -88,19 +79,29 @@ func SetPreviewLinkOpener(c *mgo.Context, fn func(string)) {
 // MarkdownPreview shows finished Markdown whose links open in the preview's
 // web view.
 func MarkdownPreview(c *mgo.Context, src string) mgo.Element {
-	return markdown.View(c, src, previewMarkdownOptions(c)).MinWidth(0)
+	return markdown.View(c, src, markdownOptions(c, markdownMode{preview: true})).MinWidth(0)
+}
+
+// MarkdownViewOptions configure a MarkdownView.
+type MarkdownViewOptions struct {
+	// WrapCode wraps long code lines rather than scrolling them sideways.
+	WrapCode bool
 }
 
 // MarkdownView shows finished Markdown, following the window's theme. Links
 // open in the desktop browser.
-func MarkdownView(c *mgo.Context, src string) mgo.Element {
-	return markdown.View(c, src, markdownOptions(c)).MinWidth(0)
+func MarkdownView(c *mgo.Context, src string, opts ...MarkdownViewOptions) mgo.Element {
+	if len(opts) > 1 {
+		panic("kit: MarkdownView takes at most one options")
+	}
+	o := markdownOptions(c, markdownMode{wrap: len(opts) == 1 && opts[0].WrapCode})
+	return markdown.View(c, src, o).MinWidth(0)
 }
 
 // MarkdownStream shows Markdown while it streams in, revealing it by word as
 // it arrives.
 func MarkdownStream(c *mgo.Context, src string) mgo.Element {
-	return markdown.Stream(c, src, markdownOptions(c)).MinWidth(0)
+	return markdown.Stream(c, src, markdownOptions(c, markdownMode{})).MinWidth(0)
 }
 
 // CodeBlockOptions configure a CodeBlock.
@@ -116,8 +117,6 @@ type CodeBlockOptions struct {
 // It wraps the code in a fence and hands it to the Markdown view, which
 // highlights code blocks incrementally and gives them their copy button.
 func CodeBlock(c *mgo.Context, code string, opts CodeBlockOptions) mgo.Element {
-	o := markdownOptions(c)
-	o.WrapCode = opts.Wrap
 	var b strings.Builder
 	b.WriteString("```")
 	b.WriteString(opts.Language)
@@ -127,5 +126,5 @@ func CodeBlock(c *mgo.Context, code string, opts CodeBlockOptions) mgo.Element {
 		b.WriteByte('\n')
 	}
 	b.WriteString("```")
-	return markdown.View(c, b.String(), o).MinWidth(0)
+	return MarkdownView(c, b.String(), MarkdownViewOptions{WrapCode: opts.Wrap})
 }

@@ -10,7 +10,8 @@ import (
 
 // composerOptions configure the in-box prompt composer.
 type composerOptions struct {
-	Placeholder string
+	Placeholder    string
+	HasAttachments bool
 	// MaxHeight caps the editor height before it scrolls; zero grows freely.
 	MaxHeight float32
 	// Tools builds the controls on the left of the in-box footer.
@@ -32,12 +33,13 @@ func composer(c *mgo.Context, value *string, opts composerOptions) kit.InputResu
 		maxH = 200
 	}
 	r := kit.PromptComposer(c, value, kit.PromptComposerOptions{
-		Placeholder: opts.Placeholder,
-		MaxHeight:   maxH,
-		Tools:       opts.Tools,
-		Actions:     opts.Actions,
-		Disabled:    opts.Disabled,
-		Box:         true,
+		Placeholder:    opts.Placeholder,
+		HasAttachments: opts.HasAttachments,
+		MaxHeight:      maxH,
+		Tools:          opts.Tools,
+		Actions:        opts.Actions,
+		Disabled:       opts.Disabled,
+		Box:            true,
 	})
 	frame := r.Element
 	frame.Radius(mtheme.ControlRadius).Padding(u*2, u*3).Cursor(mgo.CursorText)

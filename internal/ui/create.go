@@ -32,6 +32,8 @@ const createNewWorktree = "\x00new"
 type createState struct {
 	agent string
 	ws    string
+	// An explicit empty choice must survive the home page's next frame.
+	workspacePicked bool
 	// wt is the chosen worktree path; ws itself when the main tree is
 	// picked, and createNewWorktree when "新建 worktree…" is.
 	wt string
@@ -55,9 +57,7 @@ func (cw *ChatWindow) openCreateTab() {
 	if cw.focusCenterTab("create") != nil {
 		return
 	}
-	if cw.create.ws == "" && cw.workspace != "" {
-		cw.create.ws = cw.workspace
-	}
+	cw.defaultCreateWorkspace()
 	cw.openCenterTab(cw.center.focus, &centerTab{
 		ID: "create", Kind: centerCreate, Title: "新会话",
 	})
@@ -66,14 +66,15 @@ func (cw *ChatWindow) openCreateTab() {
 // openCreateTabIn is openCreateTab with the project preselected, as the
 // sidebar's project header asks for it.
 func (cw *ChatWindow) openCreateTabIn(ws string) {
-	if ws != "" {
-		cw.create.ws = ws
-		// The tab picks the new conversation's directory, so the window moves
-		// to it as well: the tab must never list another project's tabs next
-		// to the sessions it is about to start here.
-		cw.pointAtWorkspace(ws)
-	}
+	cw.pointAtWorkspace(ws)
+	cw.pickCreateWorkspace(ws)
 	cw.openCreateTab()
+}
+
+func (cw *ChatWindow) defaultCreateWorkspace() {
+	if !cw.create.workspacePicked && cw.create.ws == "" {
+		cw.create.ws = cw.workspace
+	}
 }
 
 // createIsACP reports whether the chosen agent is an ACP coding CLI, whose
@@ -176,7 +177,9 @@ func (cw *ChatWindow) createSelectors(c *mgo.Context, scope string) {
 	u := mcore.Density(c).Unit()
 	gap := u * 2
 	count := 3
-	if cw.create.wt == createNewWorktree {
+	if cw.create.ws == "" {
+		count = 2
+	} else if cw.create.wt == createNewWorktree {
 		count = 4
 	}
 	row := mgo.Row(c).FillWidth().Shrink(0).Gap(gap).AlignItems(mgo.Start).Wrap()
@@ -266,7 +269,7 @@ func (cw *ChatWindow) createWorkspaceSelect(c *mgo.Context, scope string) {
 		mgo.Row(c).Gap(u).AlignItems(mgo.End).Children(func() {
 			sel := kit.SearchSelect(c, &cw.create.ws, opts, kit.SearchSelectOptions[string]{
 				Label: "项目", Placeholder: "选择项目",
-				SearchPlaceholder: "搜索项目", Empty: "没有项目，可先新增",
+				SearchPlaceholder: "搜索项目", Empty: "没有匹配的项目",
 				MinWidth: cw.pickerWidth() - createPickerIconRoom, MinHeight: createPickerHeight,
 			})
 			sel.Element.Justify(mgo.Start)
@@ -287,7 +290,7 @@ func (cw *ChatWindow) projectChoices() []kit.SearchSelectOption[string] {
 	if p := cw.convGitProject(cw.create.ws); p != nil && p.Main != "" {
 		cw.create.ws = p.Main
 	}
-	opts := make([]kit.SearchSelectOption[string], 0, len(projects))
+	opts := []kit.SearchSelectOption[string]{{Label: "无项目"}}
 	seen := map[string]bool{}
 	for _, ws := range projects {
 		seen[ws] = true
@@ -321,6 +324,7 @@ func (cw *ChatWindow) projectChoices() []kit.SearchSelectOption[string] {
 // pickCreateWorkspace makes ws the project and resets the worktree choice to
 // the new project's main tree, so the pickers never disagree.
 func (cw *ChatWindow) pickCreateWorkspace(ws string) {
+	cw.create.ws, cw.create.workspacePicked = ws, true
 	cw.create.wt, cw.create.branch, cw.create.newBranch = "", "", false
 	cw.ensureConvGit(ws)
 	if p := cw.convGitProject(ws); p != nil {
@@ -333,7 +337,6 @@ func (cw *ChatWindow) pickCreateWorkspace(ws string) {
 func (cw *ChatWindow) pickCreateProject() {
 	cw.pickDirectory("选择项目", func(path string) {
 		cw.addWorkspace(path)
-		cw.create.ws = path
 		cw.pickCreateWorkspace(path)
 	})
 }
@@ -346,7 +349,7 @@ func (cw *ChatWindow) createWorkspaceChip(c *mgo.Context) {
 	mgo.Row(c).Shrink(0).Gap(u / 2).AlignItems(mgo.Center).Children(func() {
 		sel := kit.SearchSelect(c, &cw.create.ws, opts, kit.SearchSelectOptions[string]{
 			Label: "项目", Placeholder: "选择项目",
-			SearchPlaceholder: "搜索项目", Empty: "没有项目，可先新增",
+			SearchPlaceholder: "搜索项目", Empty: "没有匹配的项目",
 			MinHeight: createPickerHeight, Ghost: true, Up: true,
 			Icon: icons.Must("folder"), Foreground: mcore.Tokens(c).Text, Chevron: true,
 		})
@@ -651,7 +654,7 @@ func (cw *ChatWindow) startFromCreate() {
 	}
 	ws := cw.create.ws
 	if ws == "" {
-		cw.toast("请选择项目", mcore.SeverityError)
+		cw.finishCreate("")
 		return
 	}
 	if cw.create.wt == createNewWorktree {
@@ -674,9 +677,6 @@ func (cw *ChatWindow) startFromCreate() {
 
 // finishCreate closes the tab and starts the conversation in ws.
 func (cw *ChatWindow) finishCreate(ws string) {
-	if ws == "" {
-		return
-	}
 	for _, pi := range cw.center.visiblePanes() {
 		p := &cw.center.panes[pi]
 		for i := range p.tabs {
@@ -686,7 +686,9 @@ func (cw *ChatWindow) finishCreate(ws string) {
 			}
 		}
 	}
-	cw.newConversationIn(ws, cw.create.agent)
+	if !cw.newConversationIn(ws, cw.create.agent) {
+		return
+	}
 	// The ACP choices made on this page ride the new conversation, so its
 	// session starts with them.
 	cw.applyCreateACPConfig()

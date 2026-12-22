@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"chatgo/internal/capture"
@@ -28,15 +30,19 @@ func (qp *quickPanel) view(c *mgo.Context) {
 		qp.bar(c)
 	case quickPanelRunning:
 		qp.running(c)
-	default:
+	case quickPanelCompose:
 		qp.compose(c)
+	}
+	// Popovers consume Escape first. Hiding a running panel leaves its task alive.
+	if c.Shortcut(0, mgo.KeyEscape) && !c.ShortcutRepeated() {
+		qp.hide()
 	}
 }
 
 // panelFrame paints the floating surface the window draws over transparency.
 func (qp *quickPanel) panelFrame(c *mgo.Context) mgo.Element {
 	k := mcore.Tokens(c)
-	return mgo.Column(c).Fill().
+	return mgo.Column(c).Key(fmt.Sprintf("quick:%d:%d", qp.seq, qp.mode)).Fill().
 		Background(k.Background).
 		Radius(12).
 		Border(mtheme.BorderWidth, k.Border)
@@ -50,9 +56,8 @@ func (qp *quickPanel) bar(c *mgo.Context) {
 	root := qp.panelFrame(c).Padding(u*1.5, u*2.5).Children(func() {
 		mgo.Row(c).Fill().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
 			mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent).Shrink(0)
-			count := utf8.RuneCountInString(strings.TrimSpace(qp.selection.Text))
-			mgo.Text(c, fmt.Sprintf("%d 字", count)).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-			mgo.Box(c).Grow(1)
+			mgo.Text(c, qp.quoteCount()).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+			mgo.Text(c, quotePreview(qp.selection.Text)).FontSize(caption).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if kit.Button(c, "提问", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
 				qp.showCompose()
 			}
@@ -70,47 +75,36 @@ func (qp *quickPanel) compose(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	qp.panelFrame(c).Padding(u*2, u*3).Gap(u * 2).Children(func() {
+	qp.panelFrame(c).Padding(u*2, u*3).Gap(u * 2).Justify(mgo.SpaceBetween).Children(func() {
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent).Shrink(0)
-			mgo.Text(c, qp.contextLabel()).FontSize(caption).TextColor(k.TextMuted).
-				Grow(1).SingleLine().Ellipsis("…")
-			if mcore.IconAction(c, icons.Must("maximize"), "进入主程序").Clicked() {
+			qp.agentPicker(c)
+			if mcore.IconAction(c, icons.Must("maximize"), "进入主程序").Tooltip("进入主程序").Clicked() {
 				qp.enterMain()
 			}
-			if mcore.IconAction(c, icons.Must("x"), "关闭").Clicked() {
+			if mcore.IconAction(c, icons.Must("x"), "关闭").Tooltip("关闭 (Esc)").Clicked() {
 				qp.hide()
 			}
 		})
 
-		// The agent chips scroll sideways, so a long list does not widen the
-		// panel; the selected chip is the agent this task runs with.
-		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-			mgo.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
-				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					for _, a := range qp.agents() {
-						ref := a.Ref
-						variant := kit.Ghost
-						if ref == qp.agent {
-							variant = kit.Secondary
-						}
-						if kit.Button(c, a.Name, kit.ButtonOptions{
-							Variant: variant,
-							Leading: qp.cw.agentChipLeading(c, a),
-						}).Clicked() {
-							qp.setAgent(ref)
-						}
-					}
-				})
-			})
-		})
-
+		_, height := c.Size()
+		// Reserve the header, composer toolbar, footer and their padding.
+		control := mcore.Density(c).ControlHeight()
+		editorHeight := height - control - 2*min(control, 34) - 14*u - 4
+		if qp.hasSelection {
+			qp.quoteRow(c)
+			editorHeight -= mtheme.MinHitSize + 2*u
+		}
+		editorHeight = max(32, editorHeight)
+		attached := qp.hasSelection && strings.TrimSpace(qp.selection.Text) != ""
 		in := composer(c, &qp.draft, composerOptions{
-			Placeholder: qp.placeholder(),
-			MaxHeight:   110,
+			Placeholder:    qp.placeholder(),
+			HasAttachments: attached,
+			MaxHeight:      editorHeight,
+			Tools:          func() { qp.modelPicker(c) },
 			Actions: func() {
 				r := kit.SendButton(c, kit.SendButtonOptions{
-					Disabled: strings.TrimSpace(qp.draft) == "",
+					Disabled: !attached && strings.TrimSpace(qp.draft) == "",
 					Shortcut: "Enter",
 				})
 				if r.Sent() {
@@ -119,6 +113,7 @@ func (qp *quickPanel) compose(c *mgo.Context) {
 			},
 		})
 		in.Element.FillWidth().Shrink(0)
+		in.Input.MinHeight(editorHeight)
 		if qp.focusInput {
 			in.Input.Focus()
 			qp.focusInput = false
@@ -128,21 +123,155 @@ func (qp *quickPanel) compose(c *mgo.Context) {
 		}
 
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-			label := "选择项目"
-			if qp.workspace != "" {
-				label = "项目 · " + middleEllipsis(qp.workspace, 30)
+			qp.workspacePicker(c)
+			if qp.workspace != "" && mcore.IconAction(c, icons.Must("x"), "清除项目").Tooltip("清除项目").Clicked() {
+				qp.setWorkspace("")
 			}
-			b := kit.Button(c, label, kit.ButtonOptions{
-				Variant: kit.Ghost,
-				Icon:    icons.Must("folder"),
-			})
-			b.MaxWidth(230).MinWidth(0)
-			if b.Clicked() {
+			if mcore.IconAction(c, icons.Must("plus"), "选择项目").Tooltip("浏览其他目录").Clicked() {
 				qp.pickWorkspace()
 			}
-			qp.modelPicker(c)
+			mgo.Spacer(c)
+			if qp.problem != "" {
+				mgo.Text(c, qp.problem).FontSize(caption).TextColor(k.Danger).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(qp.problem)
+			} else {
+				mgo.Text(c, "Enter 发送 · Shift+Enter 换行").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+			}
 		})
 	})
+}
+
+func (qp *quickPanel) agentPicker(c *mgo.Context) {
+	u, k := mcore.Unit(c), mcore.Tokens(c)
+	agents := qp.agents()
+	mgo.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
+		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+			for _, a := range agents {
+				selected := a.Ref == qp.agent
+				fg := k.TextMuted
+				if selected {
+					fg = k.Accent
+				}
+				chip := kit.Button(c, a.Name, kit.ButtonOptions{
+					Variant: kit.Ghost, Foreground: fg, Leading: qp.cw.agentChipLeading(c, a),
+				}).MaxWidth(210).Selected(selected).Tooltip(a.Name)
+				if selected {
+					chip.Background(k.Accent.Alpha(0.12))
+					if qp.revealAgent {
+						chip.ScrollIntoView()
+						qp.revealAgent = false
+					}
+				}
+				if chip.Clicked() {
+					qp.setAgent(a.Ref)
+				}
+			}
+		})
+	})
+	if len(agents) < 3 {
+		return
+	}
+	opts := make([]kit.SearchSelectOption[string], 0, len(agents))
+	for _, a := range agents {
+		opts = append(opts, kit.SearchSelectOption[string]{Value: a.Ref, Label: a.Name, Leading: qp.cw.agentChipLeading(c, a)})
+	}
+	current := qp.agent
+	pick := kit.SearchSelect(c, &current, opts, kit.SearchSelectOptions[string]{
+		Label: "搜索 Agent", SearchPlaceholder: "搜索 Agent", IconOnly: true, Icon: icons.Must("search"), EnterSelectsChoice: true,
+	})
+	if pick.Changed() {
+		qp.setAgent(current)
+	} else if pick.Closed {
+		qp.focusInput = true
+	}
+}
+
+func (qp *quickPanel) quoteCount() string {
+	n := utf8.RuneCountInString(qp.selection.Text)
+	if n > quickQuoteLimit {
+		return fmt.Sprintf("截取前 %d 字", quickQuoteLimit)
+	}
+	return fmt.Sprintf("%d 字", n)
+}
+
+func quotePreview(text string) string {
+	// A single line in the strip or composer only fits a short excerpt.
+	for i := range text {
+		if i >= 160 {
+			text = text[:i] + "…"
+			break
+		}
+	}
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func (qp *quickPanel) quoteRow(c *mgo.Context) {
+	u, k := mcore.Unit(c), mcore.Tokens(c)
+	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	mgo.Row(c).FillWidth().Height(mtheme.MinHitSize).AlignItems(mgo.Center).Gap(u).
+		Background(k.Surface).Radius(mtheme.ControlRadius).Children(func() {
+		anchor := mgo.ButtonBase(c).Label("编辑引用").Tooltip("查看或编辑引用").Grow(1).MinWidth(0).
+			Height(mtheme.MinHitSize).Padding(0, 2*u).Gap(2 * u).AlignItems(mgo.Center)
+		anchor.Children(func() {
+			label, count := qp.contextLabel(), qp.quoteCount()
+			mgo.Text(c, label).FontSize(caption).TextColor(k.Accent).SingleLine().MaxWidth(130).Ellipsis("…").Tooltip(label)
+			mgo.Text(c, count).FontSize(caption).TextColor(k.TextMuted).Shrink(0).SingleLine()
+			mgo.Text(c, quotePreview(qp.selection.Text)).FontSize(caption).TextColor(k.TextMuted).SingleLine().MinWidth(0).Grow(1).Ellipsis("…")
+			mgo.Icon(c, icons.Must("chevron-down")).Size(12, 12).TextColor(k.TextMuted).Shrink(0)
+		})
+		wasOpen := qp.quoteOpen
+		if anchor.Clicked() {
+			qp.quoteOpen = !qp.quoteOpen
+		}
+		if mcore.IconAction(c, icons.Must("x"), "移除引用").Tooltip("移除引用").Clicked() {
+			qp.clearSelection()
+		}
+		if !wasOpen && !qp.quoteOpen {
+			return
+		}
+		kit.Popover(c, anchor, &qp.quoteOpen, kit.PopoverOptions{Label: "编辑引用", Width: quickPanelWidth - 32}, func() {
+			in := kit.TextArea(c, &qp.selection.Text, kit.TextAreaOptions{Label: "引用原文", MinHeight: 96, MaxHeight: 96})
+			in.Element.FillWidth()
+			mcore.AutoFocus(c, in.Input)
+			if kit.Button(c, "完成", kit.ButtonOptions{Variant: kit.Secondary}).AlignSelf(mgo.End).Clicked() || in.Submitted() {
+				qp.quoteOpen = false
+			}
+		})
+		if !qp.quoteOpen {
+			qp.setSelection(qp.selection)
+			qp.focusInput = true
+		}
+	})
+}
+
+// Keep linked worktrees distinct and include a captured directory even when
+// it hasn't been used in the main window yet.
+func (qp *quickPanel) workspacePicker(c *mgo.Context) {
+	choices := []kit.SearchSelectOption[string]{{Label: "无项目"}}
+	workspaces := qp.cw.workspaces()
+	if qp.workspace != "" && !containsStr(workspaces, qp.workspace) {
+		workspaces = append([]string{qp.workspace}, workspaces...)
+	}
+	for _, dir := range workspaces {
+		choices = append(choices, kit.SearchSelectOption[string]{Value: dir, Label: workspaceTitle(dir), Note: dir})
+	}
+	current := qp.workspace
+	sel := kit.SearchSelect(c, &current, choices, kit.SearchSelectOptions[string]{
+		Label: "项目", SearchPlaceholder: "搜索项目或路径", NoSearch: len(choices) < 4, EnterSelectsChoice: true,
+		Up: true, Ghost: true, Icon: icons.Must("folder"), Chevron: true, Foreground: mcore.Tokens(c).Text,
+	})
+	sel.Element.MaxWidth(200).MinWidth(0)
+	if qp.problem != "" {
+		sel.Element.MaxWidth(140)
+	}
+	if qp.workspace != "" {
+		sel.Element.Tooltip(qp.workspace)
+	}
+	if sel.Changed() {
+		qp.setWorkspace(current)
+	} else if sel.Closed {
+		qp.focusInput = true
+		c.Invalidate()
+	}
 }
 
 // modelPicker chooses the model this task runs with. It lists the models the
@@ -162,16 +291,19 @@ func (qp *quickPanel) modelPicker(c *mgo.Context) {
 	for _, ref := range refs {
 		opts = append(opts, kit.SearchSelectOption[string]{
 			Value:   ref,
-			Label:   middleEllipsis(qp.cw.refLabel(ref), 30),
+			Label:   qp.cw.refLabel(ref),
 			Leading: qp.cw.providerLeading(c, ref),
 		})
 	}
 	r := kit.SearchSelect(c, &cur, opts, kit.SearchSelectOptions[string]{
-		Label: "模型", Placeholder: "选择模型", SearchPlaceholder: "搜索模型", Up: true,
+		Label: "模型", Placeholder: "选择模型", SearchPlaceholder: "搜索模型", Up: true, EnterSelectsChoice: true,
+		Ghost: true, Chevron: true, Foreground: mcore.Tokens(c).Text,
 	})
-	r.Element.MaxWidth(190).MinWidth(0)
+	r.Element.MaxWidth(300).MinWidth(0).Tooltip(qp.cw.refLabel(cur))
 	if r.Changed() {
 		qp.setModel(cur)
+	} else if r.Closed {
+		qp.focusInput = true
 	}
 }
 
@@ -185,41 +317,85 @@ func (qp *quickPanel) running(c *mgo.Context) {
 		qp.compose(c)
 		return
 	}
-	body := quickTaskProgress(task)
 	busy := task.running(qp.cw)
-	qp.panelFrame(c).Padding(u*2, u*3).Gap(u * 2).Children(func() {
+	body, hasReply := quickTaskProgress(task, busy)
+	frame := qp.panelFrame(c).Padding(u*2, u*3).Gap(u * 2)
+	frame.Children(func() {
 		mgo.Row(c).FillWidth().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
 			qp.cw.agentChipLeading(c, quickAgentOption{Ref: task.Agent, Name: authorNameOf(task.Agent)})()
 			mgo.Text(c, quickTaskSummary(task.Prompt)).FontSize(caption).
-				Grow(1).SingleLine().Ellipsis("…")
+				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if busy {
 				mcore.Spinner(c, mcore.SpinnerOptions{Size: 12})
 			}
-			if task.Conv != nil {
-				if mcore.IconAction(c, icons.Must("maximize"), "在主窗口打开").Clicked() {
+			if hasReply {
+				until := mgo.Local(frame, "copied", func() time.Time { return time.Time{} })
+				icon, label := "copy", "复制回复"
+				if left := until.Sub(c.Now()); left > 0 {
+					icon, label = "check", "已复制"
+					c.After(left)
+				}
+				if mcore.IconAction(c, icons.Must(icon), label).Tooltip(label).Clicked() {
+					c.WriteClipboard(body)
+					*until = c.Now().Add(1500 * time.Millisecond)
+					c.Invalidate()
+				}
+			}
+			if !busy {
+				if mcore.IconAction(c, icons.Must("pencil"), "重新编辑").Tooltip("重新编辑任务").Clicked() {
+					qp.editTask()
+				}
+			} else if task.Conv != nil {
+				if mcore.IconAction(c, icons.Must("maximize"), "在主窗口打开").Tooltip("在主窗口打开").Clicked() {
 					qp.openInMain()
 				}
 			}
-			if mcore.IconAction(c, icons.Must("plus"), "新建任务").Clicked() {
+			if mcore.IconAction(c, icons.Must("plus"), "新建任务").Tooltip("新建任务").Clicked() {
 				qp.newTask()
 			}
-			if mcore.IconAction(c, icons.Must("x"), "关闭").Clicked() {
+			if mcore.IconAction(c, icons.Must("x"), "关闭").Tooltip("关闭 (Esc)").Clicked() {
 				qp.hide()
 			}
 		})
 
-		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			mgo.Text(c, body).Selectable().
-				FontSize(mcore.FontSize(c, mtheme.BodySize)).
-				TextColor(k.Text)
+		// Follow a streaming answer until the reader scrolls up. Reasoning
+		// and the answer have independent positions when one replaces the other.
+		scroll := mgo.Local(frame, hasReply, func() mgo.ScrollState { return mgo.ScrollState{} })
+		away := scroll.Y < scroll.MaxY-1
+		if busy && !away {
+			scroll.Y = math.MaxFloat32
+		}
+		mgo.Scroll(c).FillWidth().Grow(1).MinHeight(0).TrackScroll(scroll).Children(func() {
+			if hasReply {
+				kit.MarkdownView(c, body, kit.MarkdownViewOptions{WrapCode: true}).FillWidth()
+			} else {
+				mgo.Text(c, body).Selectable().FillWidth().FontSize(mcore.FontSize(c, mtheme.BodySize)).TextColor(k.TextMuted)
+			}
 		})
 
+		status := quickTaskStatus(qp.cw, task)
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-			mgo.Text(c, quickTaskStatus(qp.cw, task)).FontSize(caption).
-				TextColor(k.TextMuted).Grow(1).SingleLine().Ellipsis("…")
+			color := k.TextMuted
+			if busy {
+				color = k.Accent
+			} else if status == "已失败" {
+				color = k.Danger
+			}
+			mgo.Text(c, status).FontSize(caption).TextColor(color).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(status)
+			if away && mcore.IconAction(c, icons.Must("arrow-down"), "滚动到底部").Tooltip("滚动到底部").Clicked() {
+				scroll.Y = math.MaxFloat32
+				c.Invalidate()
+			}
 			if busy {
 				if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
 					task.stop(qp.cw)
+				}
+			} else if quickTaskRetryable(qp.cw, task) {
+				if task.Conv != nil && kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					qp.openInMain()
+				}
+				if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+					qp.retryTask()
 				}
 			} else if task.Conv != nil {
 				if kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {

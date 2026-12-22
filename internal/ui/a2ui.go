@@ -318,8 +318,7 @@ func (cw *ChatWindow) sendA2UIEnvelope(conv *models.Conversation, envelope map[s
 		cw.a2uiParts[conv.ID] = []any{envelope}
 	}
 	cw.a2uiMu.Unlock()
-	cw.draft = text
-	cw.sendDraft()
+	cw.sendTurn(text, false)
 }
 
 // onA2UIRendererMessage forwards a renderer-initiated message back to the

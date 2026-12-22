@@ -8,7 +8,6 @@ package ui
 import (
 	"fmt"
 	"log"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -183,7 +182,7 @@ type ChatWindow struct {
 	wsCollapsed map[string]bool
 
 	homeList  mgo.ListState
-	msgList   kit.MessageListState
+	msgList   chatListState
 	knowledge kbState
 	imp       importState
 	modelRef  modelRefreshState
@@ -192,6 +191,7 @@ type ChatWindow struct {
 	// drafts holds each conversation's half-written message, so switching
 	// tabs keeps every conversation's composer to itself.
 	drafts       map[string]string
+	draftQuotes  map[string]chatQuote
 	mentionRoot  string
 	mentionFiles []kit.ContextItem
 	provider     string
@@ -199,8 +199,6 @@ type ChatWindow struct {
 	agentMode    bool
 
 	searchQuery string
-	editingIdx  int
-	editDraft   string
 
 	llmClient   *llm.Client
 	reactClient *llm.ReactClient
@@ -399,7 +397,6 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		colorTheme:      mtheme.ByName(cfg.ColorTheme),
 		density:         mtheme.Compact,
 		locale:          mcore.ParseLocale(cfg.Locale),
-		editingIdx:      -1,
 		agentSecModels:  true,
 		agentSecTools:   true,
 		agentSecMCP:     true,
@@ -415,9 +412,6 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		grabber:         capture.New(),
 		quickReplyIDs:   map[string]bool{},
 		acpUpd:          map[string]*acpUpdState{},
-	}
-	if wd, err := os.Getwd(); err == nil {
-		cw.workspace = wd
 	}
 	cw.settings.prov.editing = -1
 	cw.settings.mcp.editing = -1
@@ -700,6 +694,7 @@ func (cw *ChatWindow) quickBar(c *mgo.Context) {
 		mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent)
 		mgo.Text(c, cw.windowTitle()).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).
 			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		cw.msgList.findButton(c)
 		if mcore.IconAction(c, icons.Must("maximize"), "切换到常规界面").Clicked() {
 			cw.toggleQuickMode()
 		}

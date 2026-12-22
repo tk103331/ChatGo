@@ -76,20 +76,15 @@ func applyA2AReply(m *models.Message, res *a2a.Result) {
 // runA2AChat runs one turn against a remote Agent2Agent agent. It follows the
 // ACP path: text streams into the reply placeholder, and the task/context the
 // agent returns is kept on the conversation for the next turn.
-func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation, connName string, idx int, text string) {
-	if conv == nil || idx < 0 || idx >= len(conv.Messages) {
-		return
-	}
-	replyID := conv.Messages[idx].ID
-
+func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation, connName, replyID, text string) {
 	conn, ok := cw.findA2AConn(connName)
 	if !ok {
-		cw.finishA2ATurn(ctx, conv, idx, replyID, nil, fmt.Errorf("未找到可用的 A2A 连接：%s", connName))
+		cw.finishA2ATurn(conv, replyID, nil, fmt.Errorf("未找到可用的 A2A 连接：%s", connName))
 		return
 	}
 	cli, err := a2a.New(ctx, conn)
 	if err != nil {
-		cw.finishA2ATurn(ctx, conv, idx, replyID, nil, err)
+		cw.finishA2ATurn(conv, replyID, nil, err)
 		return
 	}
 
@@ -101,10 +96,10 @@ func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation,
 		A2UI:      cw.takeA2UIParts(conv.ID),
 		OnA2UI: func(raw json.RawMessage) {
 			cw.postMain(func() {
-				if idx < 0 || idx >= len(conv.Messages) {
+				m := cw.activeReply(replyID)
+				if m == nil {
 					return
 				}
-				m := &conv.Messages[idx]
 				m.A2UI = append(m.A2UI, raw)
 				cw.syncLocalRun(conv)
 				cw.invalidate()
@@ -112,7 +107,10 @@ func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation,
 		},
 	}, func(chunk string) {
 		cw.postMain(func() {
-			m := &conv.Messages[idx]
+			m := cw.activeReply(replyID)
+			if m == nil {
+				return
+			}
 			m.Content += chunk
 			appendSegmentText(m, "text", chunk)
 			cw.syncLocalRun(conv)
@@ -134,41 +132,23 @@ func (cw *ChatWindow) runA2AChat(ctx context.Context, conv *models.Conversation,
 			}(cancelID)
 		}
 	}
-	cw.finishA2ATurn(ctx, conv, idx, replyID, &res, err)
+	cw.finishA2ATurn(conv, replyID, &res, err)
 }
 
 // finishA2ATurn persists the reply and the task identity the next turn
 // continues. It runs on the UI goroutine and tolerates res being nil when the
 // turn failed before reaching the agent.
-func (cw *ChatWindow) finishA2ATurn(ctx context.Context, conv *models.Conversation, idx int, replyID string, res *a2a.Result, err error) {
+func (cw *ChatWindow) finishA2ATurn(conv *models.Conversation, replyID string, res *a2a.Result, err error) {
 	cw.postMain(func() {
-		if idx < 0 || idx >= len(conv.Messages) {
-			cw.endStream(replyID)
+		m := cw.activeReply(replyID)
+		if m == nil {
 			return
 		}
-		m := &conv.Messages[idx]
 		if res != nil {
 			applyA2AReply(m, res)
 			applyA2AResult(conv, res)
 			a2aResultA2UI(m, res)
 		}
-		if err != nil && ctx.Err() == nil {
-			if strings.TrimSpace(m.Content) == "" {
-				m.Content = "⚠️ " + err.Error()
-			} else {
-				m.Content += "\n\n⚠️ " + err.Error()
-			}
-		}
-		if t := turnOf(conv, replyID); t != nil {
-			t.Assistant = m.Content
-			t.EndedAt = time.Now()
-		}
-		cw.syncLocalRun(conv)
-		cw.endStream(replyID)
-		conv.UpdatedAt = time.Now()
-		_ = cw.convManager.SaveConversation(conv)
-		cw.reloadConvs()
-		cw.invalidate()
-		cw.notifySessionComplete(conv, m.Content)
+		cw.finishReply(conv, m, err, false)
 	})
 }

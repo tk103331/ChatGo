@@ -513,7 +513,7 @@ func (a *app) newSessionPage(c *ui.Context) {
 }
 func (a *app) workspaceCard(c *ui.Context) {
 	t := c.Theme()
-	label := "不选项目"
+	label := "无项目"
 	if a.newWorkspace != "" {
 		label = filepath.Base(a.newWorkspace)
 	}
@@ -1060,8 +1060,12 @@ func (a *app) workspaceSheet(c *ui.Context) {
 					a.workspaceOpen = false
 					a.openProjectForm()
 				}
+				emptyTitle, emptyHint := "不指定工作区", "在当前目录外开始"
+				if target == &a.newWorkspace {
+					emptyTitle, emptyHint = "无项目", "直接开始对话"
+				}
 				row = mobile.ListRow(c, mobile.RowOptions{
-					Title: "不指定工作区", Subtitle: "在当前目录外开始",
+					Title: emptyTitle, Subtitle: emptyHint,
 					Trailing: func() {
 						if *target == "" {
 							ui.Text(c, "当前").FontSize(11).TextColor(t.Accent)
@@ -2132,9 +2136,6 @@ func (a *app) chatTools(c *ui.Context, anchor ui.Element) {
 	dir := ""
 	if a.conv != nil {
 		dir = strings.TrimSpace(a.conv.Workspace)
-	}
-	if dir == "" && len(a.workspaces) == 1 {
-		dir = a.workspaces[0]
 	}
 	available := dir != "" && !a.offline()
 	ui.PopoverBase(c, anchor, &a.chatToolsOpen, func(panel ui.Element) {

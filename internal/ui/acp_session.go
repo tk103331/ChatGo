@@ -87,6 +87,10 @@ type acpStart struct {
 }
 
 type acpConv struct {
+	// ACP notifications identify a session, not a prompt. Serialize retries
+	// and capture the originating reply ID while receiving each update.
+	promptMu  sync.Mutex
+	replyID   string // guarded by acpState.mu
 	cmd       *exec.Cmd
 	conn      *acp.ClientSideConnection
 	sessionID acp.SessionId
@@ -141,21 +145,6 @@ func (cw *ChatWindow) acpRuntimeFor(convID string) *acpConv {
 	cw.acp.mu.Lock()
 	defer cw.acp.mu.Unlock()
 	return cw.acp.convs[convID]
-}
-
-// acpCancelConv asks the coding CLI to stop the turn running in a
-// conversation. The agent answers the prompt as cancelled, so the ordinary
-// completion path saves whatever it had produced.
-func (cw *ChatWindow) acpCancelConv(convID string) {
-	rt := cw.acpRuntimeFor(convID)
-	if rt == nil || rt.sessionID == "" || rt.conn == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = rt.conn.Cancel(ctx, acp.CancelNotification{SessionId: rt.sessionID})
-	}()
 }
 
 func (cw *ChatWindow) acpInitializing(convID string) bool {
@@ -344,23 +333,28 @@ func (cw *ChatWindow) acpApplyUsage(conv *models.Conversation, replyID string, r
 
 // acpChatStart runs one turn of a conversation through its ACP coding CLI.
 
-func (cw *ChatWindow) acpChatStart(conv *models.Conversation, connName string, idx int, text string) {
-	replyID := conv.Messages[idx].ID
+func (cw *ChatWindow) acpChatStart(ctx context.Context, conv *models.Conversation, connName, replyID, text string) {
 	conn, ok := cw.findACPConn(connName)
 	if !ok {
-		conv.Messages[idx].Content = "⚠️ 未找到 ACP 连接：" + connName
-		cw.endStream(replyID)
+		cw.finishReply(conv, cw.activeReply(replyID), fmt.Errorf("未找到 ACP 连接：%s", connName), false)
 		return
 	}
+	cw.acp.mu.Lock()
 	cw.acp.convObj[conv.ID] = conv
+	cw.acp.mu.Unlock()
 	go func() {
 		rt, err := cw.acpEnsureSession(conv, conn)
 		if err != nil {
 			cw.postMain(func() {
-				conv.Messages[idx].Content = "⚠️ " + err.Error()
-				cw.endStream(replyID)
-				_ = cw.convManager.SaveConversation(conv)
+				if m := cw.activeReply(replyID); m != nil {
+					cw.finishReply(conv, m, err, false)
+				}
 			})
+			return
+		}
+		rt.promptMu.Lock()
+		defer rt.promptMu.Unlock()
+		if ctx.Err() != nil {
 			return
 		}
 		// The greeting window closes as the first prompt is sent, not when it
@@ -369,29 +363,36 @@ func (cw *ChatWindow) acpChatStart(conv *models.Conversation, connName string, i
 		// turn as a greeting.
 		cw.acp.mu.Lock()
 		delete(cw.acp.greeting, rt.sessionID)
+		rt.replyID = replyID
 		cw.acp.mu.Unlock()
+		// Cancel belongs to this prompt. Finish sending it before the next
+		// prompt can acquire this session, even on an immediate retry.
+		canceled := make(chan struct{})
+		stopCancel := context.AfterFunc(ctx, func() {
+			defer close(canceled)
+			cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = rt.conn.Cancel(cctx, acp.CancelNotification{SessionId: rt.sessionID})
+		})
 		resp, perr := rt.conn.Prompt(context.Background(), acp.PromptRequest{
 			SessionId: rt.sessionID,
 			Prompt:    []acp.ContentBlock{acp.TextBlock(text)},
 		})
+		if !stopCancel() {
+			<-canceled
+		}
+		cw.acp.mu.Lock()
+		rt.replyID = ""
+		cw.acp.mu.Unlock()
 		cw.postMain(func() {
-			if perr != nil && conv.Messages[idx].Content == "" {
-				conv.Messages[idx].Content = "⚠️ " + perr.Error()
+			if m := cw.activeReply(replyID); m != nil {
+				cw.acpApplyUsage(conv, replyID, resp)
+				cw.finishReply(conv, m, perr, resp.StopReason == acp.StopReasonCancelled)
 			}
-			cw.acpApplyUsage(conv, conv.Messages[idx].ID, resp)
-			if t := turnOf(conv, conv.Messages[idx].ID); t != nil {
-				t.Assistant = conv.Messages[idx].Content
-				t.EndedAt = time.Now()
-			}
-			cw.endStream(replyID)
-			conv.UpdatedAt = time.Now()
-			_ = cw.convManager.SaveConversation(conv)
-			cw.reloadConvs()
-			cw.notifySessionComplete(conv, conv.Messages[idx].Content)
 			// The turn is over: under "turn" this is the checkpoint; under
 			// "batch" it flushes a batch no tool finished, so a reply that
 			// hung on a tool never loses its changes.
-			cw.acpFlushTurn(conv, conv.Messages[idx].ID)
+			cw.acpFlushTurn(conv, replyID)
 		})
 	}()
 }
@@ -481,12 +482,14 @@ func (cw *ChatWindow) acpEnsureSessionAt(conv *models.Conversation, conn config.
 
 	cmd := exec.Command(conn.Command, conn.Args...)
 	cwd := conv.Workspace
-	if conn.Cwd != "" {
+	if conn.Cwd != "" && (cwd != "" || conv.IsRoom() || conv.TaskID != "") {
 		cwd = conn.Cwd
 	}
-	if cwd != "" {
-		cmd.Dir = cwd
+	cwd, err = conversationToolDir(cwd, conv)
+	if err != nil {
+		return nil, err
 	}
+	cmd.Dir = cwd
 	env := os.Environ()
 	for k, v := range conn.Env {
 		env = append(env, k+"="+v)
@@ -609,8 +612,9 @@ func (cw *ChatWindow) acpFailDeadTurns(convID string, conv *models.Conversation)
 		}
 		if conv != nil {
 			for i := range conv.Messages {
-				if conv.Messages[i].ID == msgID && strings.TrimSpace(conv.Messages[i].Content) == "" {
-					conv.Messages[i].Content = "⚠️ ACP 进程意外退出，请重试"
+				if conv.Messages[i].ID == msgID {
+					recordReplyEnd(conv, &conv.Messages[i], fmt.Errorf("ACP 进程意外退出，请重试"), false)
+					break
 				}
 			}
 		}
@@ -795,7 +799,9 @@ func (cw *ChatWindow) acpWarmup(conv *models.Conversation) {
 	if !ok || cw.acpRuntimeFor(conv.ID) != nil {
 		return
 	}
+	cw.acp.mu.Lock()
 	cw.acp.convObj[conv.ID] = conv
+	cw.acp.mu.Unlock()
 	go func() {
 		if _, err := cw.acpEnsureSession(conv, conn); err != nil {
 			cw.postMain(func() {

@@ -33,7 +33,6 @@ func testWindow() *ChatWindow {
 		mcpManager: NewMCPManagerWrapper(),
 		provider:   "OpenAI",
 		toolOn:     map[string]bool{},
-		editingIdx: -1,
 		acp:        newACPState(),
 		center:     newCenterState(),
 	}

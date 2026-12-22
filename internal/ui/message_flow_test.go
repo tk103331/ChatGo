@@ -92,6 +92,116 @@ func TestMessageProcessFoldAggregatesTheTurn(t *testing.T) {
 	}
 }
 
+func TestMessageCopyTextUsesFinalVisibleSegment(t *testing.T) {
+	msg := models.Message{
+		Content: "中间说明最终答案",
+		Segments: []models.Segment{
+			{Kind: "reasoning", Text: "想一下"},
+			{Kind: "tool", ToolCall: &models.ToolCall{ID: "tc", Name: "read_file"}},
+			{Kind: "text", Text: "中间说明"},
+			{Kind: "text", Text: "最终答案"},
+		},
+	}
+	if got := messageCopyText(msg); got != "最终答案" {
+		t.Fatalf("copy text = %q, want the final visible segment", got)
+	}
+	if got := messageCopyText(models.Message{Content: "旧消息"}); got != "旧消息" {
+		t.Fatalf("legacy copy text = %q", got)
+	}
+}
+
+func TestChatMessageHeaderActionsAndName(t *testing.T) {
+	cw := testWindow()
+	cw.mode = modeChat
+	now := time.Now()
+	cw.cur = &models.Conversation{
+		ID: "c1", Title: "t",
+		Turns: []models.Turn{{ID: "t1", ReplyMsgID: "a1", Input: 1200, Output: 300, Total: 1500}},
+		Messages: []models.Message{
+			{ID: "u1", Role: "user", Content: "帮我看看", Timestamp: now},
+			{ID: "a1", Role: "assistant", AuthorName: "Review", Timestamp: now, Content: "中间说明最终答案",
+				Segments: []models.Segment{
+					{Kind: "text", Text: "中间说明"},
+					{Kind: "text", Text: "最终答案"},
+				}},
+		},
+	}
+	cw.convs = []models.Conversation{*cw.cur}
+	cw.focusConvTab(cw.cur)
+	tr := mgo.NewTester(cw.view, 1000, 760)
+	for range 4 {
+		tr.Frame()
+	}
+	user := models.Message{Role: "user", AuthorName: "user"}
+	if got := cw.messageNameLabel(user, roleOf(user)); got != "我" {
+		t.Fatalf("user header name = %q, want 我", got)
+	}
+	if got := cw.messageNameLabel(models.Message{Role: "user", AuthorName: "张三"}, roleOf(user)); got != "张三" {
+		t.Fatalf("named user header = %q", got)
+	}
+	if name, ok := tr.Find("我"); !ok || name.W <= 0 {
+		t.Fatalf("the user header lacks 我: %v", tr.Texts())
+	}
+	if _, ok := tr.Find("复制"); ok {
+		t.Fatalf("actions should wait for hover: %v", tr.Texts())
+	}
+	body, ok := tr.Find("最终答案")
+	if !ok {
+		t.Fatalf("message body is missing: %v", tr.Texts())
+	}
+	tr.Move(body.X+body.W/2, body.Y+body.H/2)
+	tr.Advance(700 * time.Millisecond)
+	tr.Frame()
+	copyRect, ok := tr.Find("复制")
+	if !ok {
+		t.Fatalf("hovering the reply should reveal copy: %v", tr.Texts())
+	}
+	if copyRect.Y >= body.Y {
+		t.Fatalf("copy should sit in the header above the body: copy=%+v body=%+v", copyRect, body)
+	}
+	if !tr.HasText("tokens") {
+		t.Fatalf("hovering should show usage beside the header actions: %v", tr.Texts())
+	}
+	if err := tr.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tr.Clipboard(); got != "最终答案" {
+		t.Fatalf("clipboard = %q, want the visible final answer only", got)
+	}
+}
+
+func TestEmptyConversationShowsGuidance(t *testing.T) {
+	cw := testWindow()
+	cw.mode = modeChat
+	cw.quickMode = true
+	cw.cur = &models.Conversation{ID: "empty", Title: "新会话"}
+	cw.convs = []models.Conversation{*cw.cur}
+	cw.focusConvTab(cw.cur)
+	tr := mgo.NewTester(cw.view, 720, 760)
+	for range 4 {
+		tr.Frame()
+	}
+	if !tr.HasText("开始新的对话") || !tr.HasText("直接描述任务") {
+		t.Fatalf("empty conversation guidance missing: %v", tr.Texts())
+	}
+
+	cw.cur.Agent = "agent:Review"
+	cw.cur.Workspace = t.TempDir()
+	tr.Frame()
+	if !tr.HasText("和 Review 开始对话") || !tr.HasText("中描述任务") {
+		t.Fatalf("agent or project guidance missing: %v", tr.Texts())
+	}
+
+	cw.cur.Messages = append(cw.cur.Messages, models.Message{ID: "u1", Role: "user", Content: "开始工作", Timestamp: time.Now()})
+	tr.Frame()
+	if tr.HasText("开始新的对话") {
+		t.Fatalf("empty state remained after a message arrived: %v", tr.Texts())
+	}
+	if !tr.HasText("开始工作") {
+		t.Fatalf("new message missing: %v", tr.Texts())
+	}
+}
+
 // While the turn runs the process timeline opens on its own and lists the
 // entries as they happen; when the stream ends it folds to the counts,
 // leaving the answer as the only message body.

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
@@ -98,6 +99,9 @@ func (cw *ChatWindow) sidebarSearch(c *mgo.Context) {
 		}
 		if v.Chosen != "" {
 			cw.selectConversation(v.Chosen)
+			if tab := cw.center.activeTab(); v.BodyMatch && tab != nil && tab.ConvID == v.Chosen {
+				tab.msgList.find = chatFind{open: true, focus: true, query: strings.TrimSpace(cw.searchQuery)}
+			}
 			cw.searchQuery = ""
 		}
 	})
@@ -116,8 +120,8 @@ func (cw *ChatWindow) searchHits() []kit.ConversationSearchHit {
 			continue
 		}
 		for _, m := range conv.Messages {
-			if strings.Contains(strings.ToLower(m.Content), q) {
-				hits = append(hits, kit.ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: snippet(m.Content, q)})
+			if text := messageCopyText(m); strings.Contains(strings.ToLower(text), q) {
+				hits = append(hits, kit.ConversationSearchHit{ID: conv.ID, Title: conv.Title, Snippet: snippet(text, q)})
 				break
 			}
 		}
@@ -127,13 +131,19 @@ func (cw *ChatWindow) searchHits() []kit.ConversationSearchHit {
 
 func snippet(text, q string) string {
 	lower := strings.ToLower(text)
-	if i := strings.Index(lower, q); i > 40 {
-		text = "…" + text[i-40:]
+	// Byte offsets can change with case conversion and can split a rune.
+	if i := strings.Index(lower, q); i > 0 {
+		if skip := utf8.RuneCountInString(lower[:i]) - 10; skip > 0 {
+			for pos := range text {
+				if skip == 0 {
+					text = "…" + text[pos:]
+					break
+				}
+				skip--
+			}
+		}
 	}
-	if len(text) > 120 {
-		text = text[:120] + "…"
-	}
-	return text
+	return quotePreview(text)
 }
 
 type convRow struct {
@@ -172,8 +182,12 @@ func (cw *ChatWindow) conversationList(c *mgo.Context) {
 		for _, g := range groups {
 			open := !cw.wsCollapsed[g.key]
 			was := open
+			icon := "folder"
+			if g.ws == "" {
+				icon = "message-square"
+			}
 			cw.convDisclosure(c, convDisclosureOptions{
-				key: g.key, title: workspaceTitle(g.ws), icon: "folder",
+				key: g.key, title: workspaceTitle(g.ws), icon: icon,
 				indent: u * 3, iconColor: k.Accent, textColor: k.Text, weight: 600,
 				open: &open,
 				content: func() {
@@ -342,8 +356,9 @@ func (cw *ChatWindow) buildConvRows(collapsed map[string]bool) []convRow {
 		// header toggles cw.wsCollapsed[key], so the same key must be what the
 		// row below checks, or clicking the chevron writes one key and the
 		// list reads another and nothing folds.
-		rows = append(rows, convRow{header: true, ws: g, key: g})
-		if collapsed[g] {
+		key := centerStateKey(g)
+		rows = append(rows, convRow{header: true, ws: g, key: key})
+		if collapsed[key] {
 			continue
 		}
 		// A project's working trees are its own directories, so each tree
@@ -469,7 +484,7 @@ func (cw *ChatWindow) worktreeHeaderLabel(ws string) string {
 
 func workspaceTitle(ws string) string {
 	if ws == "" {
-		return "（未指定工作区）"
+		return "无项目"
 	}
 	if base := filepath.Base(ws); base != "" && base != "." && base != string(filepath.Separator) {
 		return base
@@ -605,7 +620,7 @@ func (cw *ChatWindow) convStatusOf(convID string) kit.ConversationStatus {
 
 // exportConversation copies the conversation as Markdown to the clipboard.
 func (cw *ChatWindow) exportConversation(c *mgo.Context, id string) {
-	conv, err := cw.convManager.LoadConversation(id)
+	conv, err := cw.loadChatConversation(id)
 	if err != nil {
 		cw.toast("导出失败："+err.Error(), mcore.SeverityError)
 		return

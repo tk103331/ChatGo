@@ -11,8 +11,6 @@ import (
 
 	"chatgo/internal/llm"
 	"chatgo/pkg/models"
-
-	mcore "chatgo/internal/ui/uikit"
 )
 
 // quickMaxRunning caps the background tasks the panel starts at once, so a
@@ -60,19 +58,20 @@ type quickTask struct {
 	// ReplyIdx is the index of the reply message in Conv.Messages.
 	ReplyIdx int
 	ReplyID  string
-	cancel   context.CancelFunc
 	// preparing is set while a worktree is being created; note says what
 	// the panel should show meanwhile.
 	preparing bool
 	note      string
-	// canceled keeps a task whose worktree was still being created from
-	// starting after the user stopped it.
-	canceled bool
+	// Stop takes effect immediately, even if the client is still unwinding.
+	canceled    bool
+	stoppedText string
+	// failed marks a run that ended with an error, including a partial reply.
+	failed bool
 }
 
 // running reports whether the reply is still being generated.
 func (t *quickTask) running(cw *ChatWindow) bool {
-	if t == nil {
+	if t == nil || t.canceled {
 		return false
 	}
 	if t.preparing {
@@ -86,24 +85,27 @@ func (t *quickTask) reply() *models.Message {
 	if t == nil || t.Conv == nil || t.ReplyIdx < 0 || t.ReplyIdx >= len(t.Conv.Messages) {
 		return nil
 	}
+	if t.ReplyID != "" && t.Conv.Messages[t.ReplyIdx].ID != t.ReplyID {
+		return nil
+	}
 	return &t.Conv.Messages[t.ReplyIdx]
 }
 
 // stop cancels the reply, when its client supports cancellation, or keeps a
 // task still preparing its worktree from starting.
 func (t *quickTask) stop(cw *ChatWindow) {
-	if t == nil {
+	if !t.running(cw) {
 		return
 	}
+	t.canceled = true
+	if m := t.reply(); m != nil {
+		t.stoppedText = m.Content
+	}
 	if t.preparing {
-		t.canceled = true
 		t.preparing = false
 		t.note = "已取消"
 		cw.invalidate()
 		return
-	}
-	if t.cancel != nil {
-		t.cancel()
 	}
 	if t.Conv != nil {
 		cw.cancelConvStreams(t.Conv.ID)
@@ -114,21 +116,19 @@ func (t *quickTask) stop(cw *ChatWindow) {
 // quickStartTask creates a conversation and runs its first turn. It runs on
 // the main thread; the reply itself runs off it. With worktree set, an
 // isolated working tree is created first.
-func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, worktree bool) *quickTask {
+func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, worktree bool) (*quickTask, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return nil
+		return nil, fmt.Errorf("请输入任务内容")
 	}
 	if models.ExternalAgent(agent) {
-		cw.fail("快捷任务不支持该远程 Agent")
-		return nil
+		return nil, fmt.Errorf("快捷任务不支持该远程 Agent")
 	}
 	if cw.quickRunning >= quickMaxRunning {
-		cw.toast(fmt.Sprintf("最多同时运行 %d 个快捷任务，请等一个完成", quickMaxRunning), mcore.SeverityError)
-		return nil
+		return nil, fmt.Errorf("最多同时运行 %d 个快捷任务，请等一个完成", quickMaxRunning)
 	}
-	if workspace == "" {
-		workspace = cw.fileRoot()
+	if worktree && workspace == "" {
+		return nil, fmt.Errorf("创建工作树需要先选择项目")
 	}
 	task := &quickTask{Prompt: prompt, Agent: agent, Model: model, Workspace: workspace}
 
@@ -152,11 +152,11 @@ func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, wor
 				cw.quickLaunchTask(task)
 			})
 		}()
-		return task
+		return task, nil
 	}
 
 	cw.quickLaunchTask(task)
-	return task
+	return task, nil
 }
 
 // quickLaunchTask writes the conversation and starts the turn.
@@ -176,11 +176,10 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 	if strings.HasPrefix(agent, "acp:") {
 		// ACP sessions are keyed by conversation, so this runs without the
 		// main window having to show the conversation.
-		cw.beginStream(conv.ID, replyID, nil)
-		cw.syncLocalRun(conv)
-		cw.releaseLocalRun(conv.ID)
+		ctx, cancel := context.WithCancel(context.Background())
+		cw.beginReply(conv, idx, cancel)
 		cw.markQuickRunning(replyID)
-		cw.acpChatStart(conv, strings.TrimPrefix(agent, "acp:"), idx, task.Prompt)
+		cw.acpChatStart(ctx, conv, strings.TrimPrefix(agent, "acp:"), replyID, task.Prompt)
 		cw.invalidate()
 		return
 	}
@@ -192,13 +191,10 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 
 	cw.openConversation(conv)
 	ctx, cancel := context.WithCancel(context.Background())
-	task.cancel = cancel
-	cw.beginStream(conv.ID, replyID, cancel)
-	cw.syncLocalRun(conv)
-	cw.releaseLocalRun(conv.ID)
+	cw.beginReply(conv, idx, cancel)
 	cw.markQuickRunning(replyID)
 	cw.invalidate()
-	go cw.runStream(ctx, conv, idx, cw.chatMessages(conv, idx))
+	cw.runStream(ctx, conv, replyID, cw.chatMessages(conv, idx))
 }
 
 // quickWorktree creates an isolated working tree of repo for one task. It
@@ -288,10 +284,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 		msgs = append([]llm.ChatMessage{{Role: "system", Content: sys}}, msgs...)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	task.cancel = cancel
-	cw.beginStream(task.Conv.ID, task.ReplyID, cancel)
-	cw.syncLocalRun(task.Conv)
-	cw.releaseLocalRun(task.Conv.ID)
+	cw.beginReply(task.Conv, task.ReplyIdx, cancel)
 	cw.markQuickRunning(task.ReplyID)
 	cw.invalidate()
 
@@ -300,13 +293,17 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 		// it stays off the thread that draws the panel.
 		client, react, groupClient, groupReact, err := cw.taskClientFor(task.Agent, task.Workspace, task.Model, task.Conv)
 		if err != nil {
-			cw.postMain(func() { cw.quickTaskFail(task, err) })
+			cw.postMain(func() {
+				if cw.activeReply(task.ReplyID) != nil {
+					cw.quickTaskFail(task, err)
+				}
+			})
 			return
 		}
 
 		onChunk := func(chunk string) {
 			cw.postMain(func() {
-				m := task.reply()
+				m := cw.activeReply(task.ReplyID)
 				if m == nil {
 					return
 				}
@@ -318,7 +315,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 		}
 		onReasoning := func(chunk string) {
 			cw.postMain(func() {
-				m := task.reply()
+				m := cw.activeReply(task.ReplyID)
 				if m == nil {
 					return
 				}
@@ -330,7 +327,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 		}
 		onTool := func(info llm.ToolCallInfo) {
 			cw.postMain(func() {
-				m := task.reply()
+				m := cw.activeReply(task.ReplyID)
 				if m == nil {
 					return
 				}
@@ -343,7 +340,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 
 		ctx = withA2UISink(ctx, func(raws []json.RawMessage) {
 			cw.postMain(func() {
-				if m := task.reply(); m != nil {
+				if m := cw.activeReply(task.ReplyID); m != nil {
 					m.A2UI = append(m.A2UI, raws...)
 					cw.syncLocalRun(task.Conv)
 					cw.invalidate()
@@ -358,35 +355,24 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 		resp, runErr = chatLocal(ctx, client, react, groupClient, groupReact, msgs, onChunk, onTool, onReasoning)
 
 		cw.postMain(func() {
-			m := task.reply()
+			m := cw.activeReply(task.ReplyID)
 			if m == nil {
-				cw.endStream(task.ReplyID)
 				return
 			}
-			switch {
-			case runErr != nil && m.Content == "":
-				m.Content = "⚠️ " + runErr.Error()
-			case resp != nil && m.Content == "":
+			task.failed = runErr != nil
+			if resp != nil && m.Content == "" {
 				m.Content = resp.Content
 			}
 			if resp != nil && m.Reasoning == "" {
 				m.Reasoning = resp.Reasoning
 			}
-			if t := turnOf(task.Conv, m.ID); t != nil {
-				t.Assistant = m.Content
-				t.EndedAt = time.Now()
-				if resp != nil && resp.TotalTokens > 0 {
+			if resp != nil && resp.TotalTokens > 0 {
+				if t := turnOf(task.Conv, m.ID); t != nil {
 					t.Input, t.Output, t.Total = resp.PromptTokens, resp.CompletionTokens, resp.TotalTokens
 				}
 			}
-			cw.syncLocalRun(task.Conv)
-			cw.endStream(m.ID)
-			task.Conv.UpdatedAt = time.Now()
-			_ = cw.convManager.SaveConversation(task.Conv)
-			cw.reloadConvs()
+			cw.finishReply(task.Conv, m, runErr, false)
 			cw.generateTitle(task.Conv)
-			cw.notifySessionComplete(task.Conv, m.Content)
-			cw.invalidate()
 		})
 	}()
 }
@@ -394,10 +380,14 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 // quickTaskFail marks a task that could not start.
 func (cw *ChatWindow) quickTaskFail(task *quickTask, err error) {
 	if task != nil {
+		if task.canceled {
+			return
+		}
+		task.failed = true
 		task.preparing = false
 		task.note = "⚠️ " + err.Error()
 		if m := task.reply(); m != nil {
-			m.Content = "⚠️ " + err.Error()
+			recordReplyEnd(task.Conv, m, err, false)
 			_ = cw.convManager.SaveConversation(task.Conv)
 		}
 		cw.endStream(task.ReplyID)
@@ -415,31 +405,37 @@ func quickTaskSummary(prompt string) string {
 	return prompt
 }
 
-// quickTaskProgress is what the panel draws for a task: its reply text once
-// there is any, otherwise the model's reasoning or the tool it is running. A
-// panel that only showed the reply looked frozen while a reasoning model
-// thought or an agent worked through tools.
-func quickTaskProgress(task *quickTask) string {
-	if task == nil {
-		return ""
-	}
+// quickTaskProgress distinguishes a copyable answer from transient progress.
+// A canceled client can still report a final error after the user stops it.
+func quickTaskProgress(task *quickTask, busy bool) (body string, hasReply bool) {
 	if task.preparing || task.Conv == nil {
-		return task.note
+		return task.note, false
+	}
+	if task.canceled {
+		if strings.TrimSpace(task.stoppedText) != "" {
+			return task.stoppedText, true
+		}
+		return "任务已停止，尚未生成回复。", false
 	}
 	m := task.reply()
-	if m == nil {
-		return "正在思考…"
+	if m != nil && strings.TrimSpace(m.Content) != "" {
+		return m.Content, true
 	}
-	if s := strings.TrimSpace(m.Content); s != "" {
-		return m.Content
+	if m != nil && m.Stopped {
+		return "任务已停止，尚未生成回复。", false
 	}
-	if s := strings.TrimSpace(m.Reasoning); s != "" {
-		return s
+	if !busy {
+		return "任务已结束，没有文本回复。", false
 	}
-	if tc := lastQuickTool(m); tc != nil {
-		return "正在使用工具 · " + tc.Name
+	if m != nil {
+		if s := strings.TrimSpace(m.Reasoning); s != "" {
+			return s, false
+		}
+		if tc := lastQuickTool(m); tc != nil {
+			return "正在使用工具 · " + tc.Name, false
+		}
 	}
-	return "正在思考…"
+	return "正在思考…", false
 }
 
 // lastQuickTool returns the newest tool call of a reply, if any.
@@ -463,6 +459,9 @@ func quickTaskStatus(cw *ChatWindow, task *quickTask) string {
 	if task.preparing {
 		return task.note
 	}
+	if task.canceled {
+		return "已停止"
+	}
 	if task.running(cw) {
 		if m := task.reply(); m != nil {
 			if tc := lastQuickTool(m); tc != nil && tc.Result == "" && tc.Error == "" {
@@ -474,14 +473,33 @@ func quickTaskStatus(cw *ChatWindow, task *quickTask) string {
 		}
 		return "正在执行…"
 	}
+	if task.failed {
+		return "已失败"
+	}
 	if task.Conv == nil {
 		if task.note != "" {
 			return task.note
 		}
 		return "已取消"
 	}
-	if m := task.reply(); m != nil && strings.HasPrefix(m.Content, "⚠️") {
+	m := task.reply()
+	if m != nil && m.Stopped {
+		return "已停止"
+	}
+	if m != nil && (m.ReplyError != "" || roomIsError(*m)) {
 		return "已失败"
 	}
-	return fmt.Sprintf("完成 · %s", task.Conv.Title)
+	return "已完成 · " + authorNameOf(task.Agent)
+}
+
+// quickTaskRetryable offers a fresh run for a stopped, failed or empty task.
+func quickTaskRetryable(cw *ChatWindow, task *quickTask) bool {
+	if task == nil || task.running(cw) {
+		return false
+	}
+	if task.failed || task.canceled || task.Conv == nil {
+		return true
+	}
+	m := task.reply()
+	return m == nil || m.Stopped || m.ReplyError != "" || strings.TrimSpace(m.Content) == "" || roomIsError(*m)
 }

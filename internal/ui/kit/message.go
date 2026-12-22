@@ -22,6 +22,12 @@ type MessageListState struct {
 // ScrollToEnd shows the newest message and follows new ones again.
 func (s *MessageListState) ScrollToEnd() { s.list.ScrollToEnd() }
 
+// ScrollToMessage shows the beginning of a message, including a long reply.
+func (s *MessageListState) ScrollToMessage(i int) { s.list.ScrollTo(i, mgo.Start) }
+
+// HoldPlace keeps a clicked disclosure in view as the message grows.
+func (s *MessageListState) HoldPlace() { s.list.HoldPlace() }
+
 // AtEnd reports whether the newest message is in view.
 func (s *MessageListState) AtEnd() bool { return s.list.AtEnd() }
 
@@ -34,6 +40,8 @@ type MessageListOptions struct {
 	// Label returns message i's text for assistive technology and for
 	// typing to find a message.
 	Label func(i int) string
+	// Empty draws an empty state over the list while there are no messages.
+	Empty func()
 }
 
 // MessageListResult is a MessageList's element and its unread count.
@@ -65,16 +73,20 @@ func MessageList(c *mgo.Context, s *MessageListState, n int, opts MessageListOpt
 	}
 	s.started = true
 	r := MessageListResult{unread: n - s.seen}
-	r.Element = mgo.Box(c).Grow(1).MinHeight(0)
+	r.Element = mgo.Box(c).Key(s).Grow(1).MinHeight(0)
 	r.Element.Children(func() {
 		mgo.List(c, &s.list, n, func(i int) {
 			mgo.Column(c).Padding(u*2, u*4).Gap(u * 2).Children(func() {
-				if opts.Date != nil && (i == 0 || !sameDay(opts.Date(i-1), opts.Date(i))) {
+				if opts.Date != nil && !opts.Date(i).IsZero() && (i == 0 || !sameDay(opts.Date(i-1), opts.Date(i))) {
 					messageListDay(c, opts.Date(i))
 				}
 				row(i)
 			})
 		}).Fill().Justify(mgo.End).Label("消息")
+		if n == 0 && opts.Empty != nil {
+			mgo.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Center().PassThrough().Children(opts.Empty)
+		}
 		jump := ScrollToBottomButton(c, !at, r.unread)
 		if jump.Clicked() && !r.Element.IsDisabled() {
 			s.list.ScrollToEnd()
@@ -330,6 +342,7 @@ func MessageEditor(c *mgo.Context, draft *string, opts MessageEditorOptions) Mes
 	disabled := r.Element.IsDisabled()
 	r.Element.Children(func() {
 		area := TextArea(c, draft, TextAreaOptions{Label: "编辑消息", MaxHeight: 240})
+		area.Input.AutoFocus()
 		ok := strings.TrimSpace(*draft) != "" && *draft != opts.Original
 		escape := area.Input.Shortcut(0, mgo.KeyEscape)
 		mgo.Row(c).Gap(u * 2).Justify(mgo.End).Children(func() {

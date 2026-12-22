@@ -57,6 +57,10 @@ type Message struct {
 	Segments  []Segment  `json:"segments,omitempty"`  // Ordered blocks for multi-step replies
 	Timestamp time.Time  `json:"timestamp"`
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"` // Tool calls made by this message
+	// Keep interruption details separate from a partial answer so copying,
+	// quoting and continuing the conversation use the original text.
+	Stopped    bool   `json:"stopped,omitempty"`
+	ReplyError string `json:"reply_error,omitempty"`
 
 	// A2UI holds the A2UI 1.0 envelopes a remote agent sent for this reply.
 	// The UI replays them into its renderer and keeps updating the surface

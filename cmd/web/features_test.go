@@ -98,7 +98,7 @@ func TestToolTabStaysInRange(t *testing.T) {
 
 // The create form resolves the directory a session opens in: a picked
 // worktree wins, then the project's main tree, then a typed directory, then
-// the server's default workspace.
+// no project.
 func TestWorkspaceForCreate(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -107,6 +107,7 @@ func TestWorkspaceForCreate(t *testing.T) {
 		want          string
 	}{
 		{"default", "", "", "", ""},
+		{"cleared project", "", "/tmp/wt/feat", "", ""},
 		{"project main", "/tmp/p", "/tmp/p", "", "/tmp/p"},
 		{"worktree", "/tmp/p", "/tmp/wt/feat", "", "/tmp/wt/feat"},
 		{"pending new tree", "/tmp/p", newTreeCreate, "", "/tmp/p"},

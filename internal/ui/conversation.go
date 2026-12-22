@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"chatgo/internal/capture"
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
 	"chatgo/pkg/models"
@@ -58,15 +59,15 @@ func (cw *ChatWindow) newConversation() {
 
 // newConversationIn creates a conversation in ws, run by the chosen agent.
 
-func (cw *ChatWindow) newConversationIn(ws, agent string) {
-	if aw := cw.agentWorkspace(agent); aw != "" {
+func (cw *ChatWindow) newConversationIn(ws, agent string) bool {
+	if aw := cw.agentWorkspace(agent); ws != "" && aw != "" {
 		ws = aw
 	}
 	name, model := cw.defaultTarget()
 	conv, err := cw.convManager.CreateConversation(defaultTitle, name, model)
 	if err != nil {
 		cw.toastErrorDetail("创建会话失败", err.Error())
-		return
+		return false
 	}
 	conv.Workspace = ws
 	conv.Agent = agent
@@ -82,13 +83,20 @@ func (cw *ChatWindow) newConversationIn(ws, agent string) {
 	cw.emit("conversation.created", map[string]any{
 		"conversationId": conv.ID, "agent": conv.Agent, "workspace": conv.Workspace,
 	})
+	return true
 }
 
-// selectConversation loads a conversation and shows it in chat mode. The
-// center switches to the conversation's own working tree, so its tab joins
-// that tree's group; another tree keeps the tabs it had.
+// The on-disk placeholder does not contain chunks received since sending.
+func (cw *ChatWindow) loadChatConversation(id string) (*models.Conversation, error) {
+	if live := cw.liveConversation(id); live != nil {
+		return live, nil
+	}
+	return cw.convManager.LoadConversation(id)
+}
+
+// selectConversation opens the conversation in its working tree's tab group.
 func (cw *ChatWindow) selectConversation(id string) {
-	conv, err := cw.convManager.LoadConversation(id)
+	conv, err := cw.loadChatConversation(id)
 	if err != nil {
 		return
 	}
@@ -108,8 +116,9 @@ func (cw *ChatWindow) openConversation(conv *models.Conversation) {
 	cw.pointAtWorkspace(conv.Workspace)
 	cw.applyConversationAgent(conv)
 	cw.applyConversationModel(conv)
+	// A new list follows its end automatically. Reopening an existing tab
+	// should preserve the previous search result or reading position.
 	cw.focusConvTab(conv)
-	cw.scrollChatToEnd()
 	// Refreshing the summary when a conversation is opened keeps its row
 	// current with commits and checkouts made since the list was drawn.
 	cw.bumpConvGit(conv.Workspace)
@@ -152,12 +161,17 @@ func (cw *ChatWindow) switchDraft(from, to string) {
 // sendDraft appends the draft as a user turn and streams the assistant reply.
 
 func (cw *ChatWindow) sendDraft() {
+	cw.sendTurn(cw.draft, true)
+}
+
+// Renderer actions send their own text and leave the pending draft alone.
+func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 	// One conversation answers one turn at a time: while a reply streams,
 	// the composer keeps editing but Enter starts nothing.
 	if cw.streamingCur() {
 		return
 	}
-	text := strings.TrimSpace(cw.draft)
+	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
@@ -174,6 +188,14 @@ func (cw *ChatWindow) sendDraft() {
 	if !cw.retainLocalRun(conv.ID) {
 		return
 	}
+	if fromComposer {
+		if q, ok := cw.draftQuote(); ok {
+			// Append after expanding mentions so quoted @names stay literal.
+			text += "\n\n" + capture.Quote(q.text, 0)
+			delete(cw.draftQuotes, conv.ID)
+		}
+		cw.draft = ""
+	}
 	cw.closeDonePlan(conv)
 	now := time.Now()
 	user := conv.NewHumanMessage(cw.newID(), text, now)
@@ -182,25 +204,8 @@ func (cw *ChatWindow) sendDraft() {
 	idx := len(conv.Messages)
 	reply := conv.NewAgentMessage(cw.newID(), conv.Agent, authorNameOf(conv.Agent), now)
 	conv.Messages = append(conv.Messages, reply)
-	turn := models.Turn{
-		ID:         cw.newID(),
-		UserMsgID:  user.ID,
-		ReplyMsgID: reply.ID,
-		User:       text,
-		StartedAt:  now,
-	}
-	if strings.HasPrefix(conv.Agent, "acp:") {
-		turn.Provider = strings.TrimPrefix(conv.Agent, "acp:")
-	} else if strings.HasPrefix(conv.Agent, "a2a:") {
-		turn.Provider = "a2a"
-	} else if strings.HasPrefix(conv.Agent, "agui:") {
-		turn.Provider = "agui"
-	} else {
-		turn.Provider = cw.provider
-		turn.Model = cw.model
-	}
-	conv.Turns = append(conv.Turns, turn)
-	cw.draft = ""
+	cw.appendTurn(conv, user, reply)
+	turn := conv.Turns[len(conv.Turns)-1]
 	cw.emit("message.received", map[string]any{
 		"conversationId": conv.ID, "agent": conv.Agent, "text": shorten(text, 4000),
 	})
@@ -210,42 +215,34 @@ func (cw *ChatWindow) sendDraft() {
 	if isRemoteAgentRef(conv.Agent) && conv.Title == defaultTitle {
 		conv.Title = titleFromText(text)
 	}
+	cw.streamFrom(conv, idx)
+}
+
+// New turns, edited prompts and retries use the same runtime and tools.
+func (cw *ChatWindow) streamFrom(conv *models.Conversation, idx int) {
+	replyID := conv.Messages[idx].ID
 	_ = cw.convManager.SaveConversation(conv)
-	cw.syncLocalRun(conv)
 	cw.scrollChatToEnd()
-	if strings.HasPrefix(conv.Agent, "acp:") {
-		cw.beginStream(conv.ID, reply.ID, nil)
-		cw.releaseLocalRun(conv.ID)
-		cw.invalidate()
+	ctx, cancel := context.WithCancel(context.Background())
+	cw.beginReply(conv, idx, cancel)
+	cw.invalidate()
+	if isRemoteAgentRef(conv.Agent) {
 		cw.reloadConvs()
-		cw.acpChatStart(conv, strings.TrimPrefix(conv.Agent, "acp:"), idx, text)
-		return
-	}
-	if strings.HasPrefix(conv.Agent, "a2a:") {
-		ctx, cancel := context.WithCancel(context.Background())
-		cw.beginStream(conv.ID, reply.ID, cancel)
-		cw.releaseLocalRun(conv.ID)
-		cw.invalidate()
-		cw.reloadConvs()
-		go cw.runA2AChat(ctx, conv, strings.TrimPrefix(conv.Agent, "a2a:"), idx, text)
-		return
-	}
-	if strings.HasPrefix(conv.Agent, "agui:") {
-		ctx, cancel := context.WithCancel(context.Background())
-		cw.beginStream(conv.ID, reply.ID, cancel)
-		cw.releaseLocalRun(conv.ID)
-		cw.invalidate()
-		cw.reloadConvs()
-		go cw.runAGUIChat(ctx, conv, strings.TrimPrefix(conv.Agent, "agui:"), idx, text)
+		text := lastUserText(conv, idx)
+		kind, name, _ := strings.Cut(conv.Agent, ":")
+		switch kind {
+		case "acp":
+			cw.acpChatStart(ctx, conv, name, replyID, text)
+		case "a2a":
+			go cw.runA2AChat(ctx, conv, name, replyID, text)
+		case "agui":
+			go cw.runAGUIChat(ctx, conv, name, replyID, text)
+		}
 		return
 	}
 	msgs := cw.chatMessages(conv, idx)
-	ctx, cancel := context.WithCancel(context.Background())
 	ctx = llm.WithToolResultHook(ctx, cw.toolResultHook())
-	cw.beginStream(conv.ID, reply.ID, cancel)
-	cw.releaseLocalRun(conv.ID)
-	cw.invalidate()
-	go cw.runStream(ctx, conv, idx, msgs)
+	cw.runStream(ctx, conv, replyID, msgs)
 }
 
 // applyConversationAgent restores the client state for a conversation's agent.
@@ -277,7 +274,7 @@ func (cw *ChatWindow) applyConversationAgent(conv *models.Conversation) {
 func (cw *ChatWindow) startAppSession(id string) {
 	cw.ensureAppState()
 	if convID := cw.appConv[id]; convID != "" {
-		if conv, err := cw.convManager.LoadConversation(convID); err == nil {
+		if conv, err := cw.loadChatConversation(convID); err == nil {
 			from := ""
 			if cw.cur != nil {
 				from = cw.cur.ID
@@ -335,23 +332,21 @@ func (cw *ChatWindow) applyApp(id string) {
 
 // runStream drives one assistant reply, updating state on the main thread.
 
-func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, idx int, msgs []llm.ChatMessage) {
+func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, replyID string, msgs []llm.ChatMessage) {
 	ctx = withA2UISink(ctx, func(raws []json.RawMessage) {
 		cw.postMain(func() {
-			if idx < 0 || idx >= len(conv.Messages) {
-				return
+			if m := cw.activeReply(replyID); m != nil {
+				m.A2UI = append(m.A2UI, raws...)
+				cw.invalidate()
 			}
-			conv.Messages[idx].A2UI = append(conv.Messages[idx].A2UI, raws...)
-			cw.invalidate()
 		})
 	})
-	var (
-		resp *llm.ChatResponse
-		err  error
-	)
 	onChunk := func(chunk string) {
 		cw.postMain(func() {
-			m := &conv.Messages[idx]
+			m := cw.activeReply(replyID)
+			if m == nil {
+				return
+			}
 			m.Content += chunk
 			appendSegmentText(m, "text", chunk)
 			cw.syncLocalRun(conv)
@@ -359,7 +354,10 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 	}
 	onReasoning := func(chunk string) {
 		cw.postMain(func() {
-			m := &conv.Messages[idx]
+			m := cw.activeReply(replyID)
+			if m == nil {
+				return
+			}
 			m.Reasoning += chunk
 			appendSegmentText(m, "reasoning", chunk)
 			cw.syncLocalRun(conv)
@@ -367,7 +365,10 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 	}
 	onTool := func(info llm.ToolCallInfo) {
 		cw.postMain(func() {
-			m := &conv.Messages[idx]
+			m := cw.activeReply(replyID)
+			if m == nil {
+				return
+			}
 			applyToolCall(m, info)
 			appendSegmentTool(m, info)
 			cw.syncLocalRun(conv)
@@ -382,53 +383,49 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 		}
 		cw.emit("tool.afterCall", payload)
 	}
-	resp, err = chatLocal(ctx, cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact, msgs, onChunk, onTool, onReasoning)
-	cw.postMain(func() {
-		switch {
-		case err != nil && conv.Messages[idx].Content == "":
-			conv.Messages[idx].Content = "⚠️ " + err.Error()
-		case resp != nil && conv.Messages[idx].Content == "":
-			conv.Messages[idx].Content = resp.Content
-		}
-		if resp != nil && conv.Messages[idx].Reasoning == "" {
-			conv.Messages[idx].Reasoning = resp.Reasoning
-		}
-		if resp != nil && resp.TotalTokens > 0 {
-			if t := turnOf(conv, conv.Messages[idx].ID); t != nil {
-				t.Input = resp.PromptTokens
-				t.Output = resp.CompletionTokens
-				t.Total = resp.TotalTokens
+	// Capture the clients before a tab switch can replace them.
+	client, react, group, groupReact := cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact
+	go func() {
+		resp, err := chatLocal(ctx, client, react, group, groupReact, msgs, onChunk, onTool, onReasoning)
+		cw.postMain(func() {
+			m := cw.activeReply(replyID)
+			if m == nil {
+				return
 			}
-		}
-		if t := turnOf(conv, conv.Messages[idx].ID); t != nil {
-			t.Assistant = conv.Messages[idx].Content
-			t.EndedAt = time.Now()
-		}
-		cw.syncLocalRun(conv)
-		cw.endStream(conv.Messages[idx].ID)
-		conv.UpdatedAt = time.Now()
-		_ = cw.convManager.SaveConversation(conv)
-		cw.reloadConvs()
-		cw.generateTitle(conv)
-		cw.notifySessionComplete(conv, conv.Messages[idx].Content)
-		if err != nil {
-			cw.emit("turn.failed", map[string]any{"conversationId": conv.ID, "error": err.Error()})
-		} else {
-			duration := int64(0)
-			if t := turnOf(conv, conv.Messages[idx].ID); t != nil && !t.EndedAt.IsZero() {
-				duration = t.EndedAt.Sub(t.StartedAt).Milliseconds()
+			if resp != nil && m.Content == "" {
+				m.Content = resp.Content
 			}
-			payload := map[string]any{
-				"conversationId": conv.ID, "reply": shorten(conv.Messages[idx].Content, 4000),
-				"durationMs": duration,
+			if resp != nil && m.Reasoning == "" {
+				m.Reasoning = resp.Reasoning
 			}
-			if resp != nil {
-				payload["promptTokens"] = resp.PromptTokens
-				payload["completionTokens"] = resp.CompletionTokens
+			if resp != nil && resp.TotalTokens > 0 {
+				if t := turnOf(conv, replyID); t != nil {
+					t.Input = resp.PromptTokens
+					t.Output = resp.CompletionTokens
+					t.Total = resp.TotalTokens
+				}
 			}
-			cw.emit("turn.completed", payload)
-		}
-	})
+			cw.finishReply(conv, m, err, false)
+			cw.generateTitle(conv)
+			if err != nil {
+				cw.emit("turn.failed", map[string]any{"conversationId": conv.ID, "error": err.Error()})
+			} else {
+				duration := int64(0)
+				if t := turnOf(conv, replyID); t != nil && !t.EndedAt.IsZero() {
+					duration = t.EndedAt.Sub(t.StartedAt).Milliseconds()
+				}
+				payload := map[string]any{
+					"conversationId": conv.ID, "reply": shorten(m.Content, 4000),
+					"durationMs": duration,
+				}
+				if resp != nil {
+					payload["promptTokens"] = resp.PromptTokens
+					payload["completionTokens"] = resp.CompletionTokens
+				}
+				cw.emit("turn.completed", payload)
+			}
+		})
+	}()
 }
 
 // turnProvider returns the provider of the conversation's last turn, falling

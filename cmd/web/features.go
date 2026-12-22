@@ -574,7 +574,7 @@ func (a *app) setNewACPConfig(id, value string) {
 // plain workspace list when the runtime offers no project grouping.
 func (a *app) newSessionProject(c *ui.Context, t *ui.Theme) {
 	if len(a.projects) == 0 {
-		wsOpts := []kit.SelectOption[string]{{Value: "", Label: "默认工作区"}}
+		wsOpts := []kit.SelectOption[string]{{Value: "", Label: "无项目"}}
 		for _, ws := range sortedWorkspaces(a.workspaces) {
 			wsOpts = append(wsOpts, kit.SelectOption[string]{Value: ws, Label: ws})
 		}
@@ -586,7 +586,7 @@ func (a *app) newSessionProject(c *ui.Context, t *ui.Theme) {
 		})
 		return
 	}
-	opts := []kit.SelectOption[string]{{Value: "", Label: "默认工作区"}}
+	opts := []kit.SelectOption[string]{{Value: "", Label: "无项目"}}
 	var chosen *projectInfo
 	for i := range a.projects {
 		p := a.projects[i]
@@ -609,6 +609,7 @@ func (a *app) newSessionProject(c *ui.Context, t *ui.Theme) {
 			a.newTree = ""
 			a.newBranch = ""
 			a.newNewBranch = false
+			chosen = nil
 		}
 	})
 	if a.newProject == newProjectCustom {
@@ -702,7 +703,7 @@ func (a *app) createFromForm() {
 	if !a.newSessionOpen || a.newCreating {
 		return
 	}
-	if a.newTree == newTreeCreate {
+	if a.newProject != "" && a.newTree == newTreeCreate {
 		a.newCreating = true
 		a.status = "创建工作树…"
 		a.win.Update(func() {})
@@ -779,8 +780,11 @@ func (a *app) startSession() {
 
 // workspaceForCreate resolves the directory the form creates the session in:
 // a picked worktree, the project's main tree, a typed directory, or empty for
-// the default workspace.
+// a session without a project.
 func (a *app) workspaceForCreate() string {
+	if a.newProject == "" {
+		return ""
+	}
 	if a.newTree != "" && a.newTree != newTreeCreate {
 		return a.newTree
 	}

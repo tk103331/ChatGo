@@ -133,6 +133,7 @@ func (cw *ChatWindow) toolRow(c *mgo.Context, tc models.ToolCall, kind, label, s
 	})
 	if b.Clicked() {
 		*open = !*open
+		cw.holdChatPlace()
 	}
 	if cw.mcpAppReady(tc) && cw.expandedApps[cw.mcpAppKey(tc)] {
 		cw.mcpAppInline(c, tc)
@@ -259,7 +260,13 @@ func (cw *ChatWindow) toolReadPath(tc models.ToolCall, kind string) string {
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}
-	return filepath.Join(cw.fileRoot(), path)
+	root := cw.fileRoot()
+	if cw.workspace == "" && cw.cur != nil && cw.cur.TaskID == "" && cw.cur.RoomID == "" {
+		if dir, err := conversationToolDir("", cw.cur); err == nil {
+			root = dir
+		}
+	}
+	return filepath.Join(root, path)
 }
 
 func toolArgPath(args string) string {

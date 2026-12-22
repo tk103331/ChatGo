@@ -292,6 +292,8 @@ func (cw *ChatWindow) askDeleteConversation(id, title string) {
 	cw.askConfirm("删除会话", "确定删除「"+title+"」？此操作不可撤销。", func() {
 		cw.acpConvClose(id)
 		_ = cw.convManager.DeleteConversation(id)
+		delete(cw.drafts, id)
+		delete(cw.draftQuotes, id)
 		cw.closeConvTabs(id)
 		if cw.cur != nil && cw.cur.ID == id {
 			cw.cur = nil

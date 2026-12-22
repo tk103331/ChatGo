@@ -50,7 +50,7 @@ type centerTab struct {
 	view    kit.CodeViewerState
 	dview   kit.DiffViewerState
 	bview   kit.BlameViewState
-	msgList kit.MessageListState
+	msgList chatListState
 
 	// Commit is the commit a commit tab shows.
 	Commit *commitInfo
@@ -179,6 +179,9 @@ func (cw *ChatWindow) centerTabStrip(c *mgo.Context, idx int) {
 				}
 			})
 		})
+		if tab := p.active(); tab != nil && tab.Kind == centerChat && tab.msgList.findButton(c) {
+			cw.center.focus = idx
+		}
 		cw.newTabMenu(c, idx)
 		cw.splitButtons(c, idx)
 		cw.paneCloseButton(c, idx)
@@ -409,6 +412,12 @@ func (cw *ChatWindow) newTabChoices(c *mgo.Context, anchor mgo.Element, open *bo
 
 // centerTabBody draws the active tab's content.
 func (cw *ChatWindow) centerTabBody(c *mgo.Context, tab *centerTab) {
+	if cw.workspace == "" && (tab.Kind == centerGitGraph || tab.Kind == centerWorktree || tab.Kind == centerCodeSearch) {
+		mgo.Column(c).Fill().Center().Children(func() {
+			mgo.Text(c, "选择项目后即可使用此功能").TextColor(mcore.Tokens(c).TextMuted)
+		})
+		return
+	}
 	switch tab.Kind {
 	case centerChat:
 		cw.attachConvTab(tab)
@@ -757,7 +766,7 @@ func (cw *ChatWindow) attachConvTab(tab *centerTab) {
 	if tab.ConvID == "" || cw.cur != nil && cw.cur.ID == tab.ConvID {
 		return
 	}
-	conv, err := cw.convManager.LoadConversation(tab.ConvID)
+	conv, err := cw.loadChatConversation(tab.ConvID)
 	if err != nil {
 		return
 	}
@@ -768,9 +777,7 @@ func (cw *ChatWindow) attachConvTab(tab *centerTab) {
 	cw.cur = conv
 	cw.mode = modeChat
 	cw.switchDraft(from, conv.ID)
-	if conv.Workspace != "" {
-		cw.pointAtWorkspace(conv.Workspace)
-	}
+	cw.pointAtWorkspace(conv.Workspace)
 	cw.applyConversationAgent(conv)
 	cw.applyConversationModel(conv)
 }

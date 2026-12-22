@@ -174,7 +174,7 @@ func TestReasoningBlockShowsSummaryAndTime(t *testing.T) {
 		models.Turn{ID: "t1", ReplyMsgID: "a1", StartedAt: start, EndedAt: start.Add(5 * time.Second)},
 		[]models.Segment{
 			{Kind: "reasoning", Text: "先看看这段代码\n最后决定用简单方案", At: start},
-			{Kind: "text", Text: "这是答案", At: start.Add(5 * time.Second)},
+			{Kind: "text", Text: "这是答案", At: start.Add(3 * time.Second)},
 		})
 	cw.focusConvTab(cw.cur)
 
@@ -195,7 +195,7 @@ func TestReasoningBlockShowsSummaryAndTime(t *testing.T) {
 	if !tr.HasText("最后决定用简单方案") {
 		t.Fatalf("the summary line is missing; texts: %v", tr.Texts())
 	}
-	if !tr.HasText("5.0 s") {
-		t.Fatalf("the thinking time is missing; texts: %v", tr.Texts())
+	if !tr.HasText("3.0 s") || !tr.HasText("用时 5.0 s") {
+		t.Fatalf("thinking should end when the answer starts, before the turn finishes: %v", tr.Texts())
 	}
 }

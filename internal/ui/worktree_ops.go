@@ -199,9 +199,6 @@ func worktreeError(out string, err error) string {
 // workspace, choosing a working tree, picking a project from home — routes
 // through it, so no surface is left pointing at the previous directory.
 func (cw *ChatWindow) pointAtWorkspace(ws string) {
-	if ws == "" {
-		return
-	}
 	// The center always binds, even when ws already is the workspace: the
 	// window's first center is unbound, and leaving it that way means the
 	// window's pointer is not in centerStates, so a later switch stores it
@@ -210,12 +207,16 @@ func (cw *ChatWindow) pointAtWorkspace(ws string) {
 	if ws == cw.workspace && ws == cw.gitFor {
 		return
 	}
+	if cw.workspace != ws {
+		cw.create.ws, cw.create.workspacePicked = "", false
+		cw.create.wt, cw.create.branch, cw.create.newBranch = "", "", false
+	}
 	cw.workspace = ws
 	// The Git panel is declared to follow the workspace on the very next
 	// frame, so the mark is set here too; otherwise a panel left pointing at
 	// another directory could be taken for one already showing this one.
 	cw.gitFor = ws
-	if cw.window != nil || cw.dispatch != nil {
+	if ws == "" || cw.window != nil || cw.dispatch != nil {
 		// Before the first Show no frame can receive their results, so the
 		// loads would mark their dir fields done with nothing ever landing;
 		// the panels then reload by themselves on the first visible frame.

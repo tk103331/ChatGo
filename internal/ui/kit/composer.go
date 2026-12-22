@@ -22,6 +22,8 @@ type PromptComposerOptions struct {
 	MaxHeight float32
 	// Attachments builds the row above the field.
 	Attachments func()
+	// HasAttachments allows sending just the attached content.
+	HasAttachments bool
 	// Tools and Actions build opposite ends of the toolbar.
 	Tools, Actions func()
 	Disabled       bool
@@ -35,8 +37,7 @@ type promptHooks struct{ list []func(mgo.InputEvent) bool }
 
 type promptHooksKey struct{}
 
-// PromptComposer edits prompts with configurable send shortcuts. Submitted
-// never fires for blank text.
+// PromptComposer edits prompts with configurable send shortcuts.
 func PromptComposer(c *mgo.Context, value *string, opts PromptComposerOptions) InputResult {
 	if value == nil {
 		panic("kit: PromptComposer needs a value")
@@ -86,7 +87,7 @@ func PromptComposer(c *mgo.Context, value *string, opts PromptComposerOptions) I
 		}
 		area := TextArea(c, value, ta)
 		r = NewInputResult(r.Element, area.Input, area.Changed(),
-			area.Submitted() && !opts.Composing && strings.TrimSpace(*value) != "")
+			area.Submitted() && !opts.Composing && (opts.HasAttachments || strings.TrimSpace(*value) != ""))
 		if opts.Tools != nil || opts.Actions != nil {
 			mgo.Row(c).FillWidth().MinWidth(0).Gap(u * 2).AlignItems(mgo.End).Children(func() {
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Grow(1).MinWidth(0).Wrap().Children(func() {

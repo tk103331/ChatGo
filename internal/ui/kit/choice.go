@@ -174,6 +174,10 @@ type SearchSelectOptions[T comparable] struct {
 	Ghost bool
 	// Icon is the trigger's leading mark when no option supplies its own.
 	Icon *mgo.SVG
+	// IconOnly uses Icon as a compact trigger when the value is shown nearby.
+	IconOnly bool
+	// EnterSelectsChoice lets Enter choose the highlighted result.
+	EnterSelectsChoice bool
 	// Foreground overrides the trigger's text color, for a ghost control that
 	// should read as body text rather than a link.
 	Foreground mgo.Color
@@ -184,6 +188,8 @@ type SearchSelectOptions[T comparable] struct {
 // SearchSelectResult is a built SearchSelect and its events.
 type SearchSelectResult[T comparable] struct {
 	Element mgo.Element
+	// Closed reports that the picker closed this frame.
+	Closed  bool
 	changed bool
 	created T
 	hasNew  bool
@@ -209,9 +215,10 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 		label = "请选择…"
 	}
 	var leading func()
-	for _, opt := range opts {
+	selectedIndex := 0
+	for i, opt := range opts {
 		if opt.Value == *value {
-			label, leading = opt.Label, opt.Leading
+			label, leading, selectedIndex = opt.Label, opt.Leading, i
 			break
 		}
 	}
@@ -223,13 +230,20 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 	if o.Ghost {
 		variant = Ghost
 	}
-	trigger := Button(c, label, ButtonOptions{
-		Variant: variant, Disabled: o.Disabled, Leading: leading,
-		Foreground: o.Foreground, Chevron: o.Chevron,
-	})
+	var trigger mgo.Element
+	if o.IconOnly {
+		trigger = uikit.IconAction(c, o.Icon, o.Label).Disabled(o.Disabled).Tooltip(o.Label)
+	} else {
+		trigger = Button(c, label, ButtonOptions{
+			Variant: variant, Disabled: o.Disabled, Leading: leading,
+			Foreground: o.Foreground, Chevron: o.Chevron,
+		})
+	}
 	openKey, queryKey := searchSelectKeys(o.Key + ":" + o.Label)
+	highlightKey := openKey + ".highlight"
 	open := mgo.Local(trigger, openKey, func() bool { return false })
 	query := mgo.Local(trigger, queryKey, func() string { return "" })
+	highlight := mgo.Local(trigger, highlightKey, func() int { return 0 })
 	if o.Label != "" {
 		// The trigger shows the chosen value, so the control's own name has
 		// to come from Label or assistive technology hears only the value.
@@ -244,7 +258,9 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 	r.Element = trigger
 	if trigger.Clicked() {
 		*open = !*open
+		r.Closed = !*open
 		*query = ""
+		*highlight = selectedIndex
 	}
 	if o.Disabled {
 		*open = false
@@ -254,10 +270,6 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 	}
 	u := uikit.Unit(c)
 	k := uikit.Tokens(c)
-	q := strings.ToLower(strings.TrimSpace(*query))
-	if o.NoSearch {
-		q = ""
-	}
 	placeholder := o.SearchPlaceholder
 	if placeholder == "" {
 		placeholder = "搜索…"
@@ -267,36 +279,76 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 		empty = "无匹配项"
 	}
 	var header func()
+	var submitted, up, down bool
 	if !o.NoSearch {
 		header = func() {
 			in := SearchInput(c, query, SearchInputOptions{Placeholder: placeholder, Label: placeholder})
 			in.Element.FillWidth()
 			uikit.AutoFocus(c, in.Input)
+			if in.Changed() {
+				*highlight = 0
+				if strings.TrimSpace(*query) == "" {
+					*highlight = selectedIndex
+				}
+			}
+			up = in.Input.Shortcut(0, mgo.KeyUp)
+			down = in.Input.Shortcut(0, mgo.KeyDown)
+			submitted = o.EnterSelectsChoice && in.Submitted()
 		}
 	}
 	Popover(c, trigger, open, PopoverOptions{
 		Label: o.Label, Up: o.Up, Header: header, MaxHeight: u * 90,
 	}, func() {
-		shown := 0
-		hasAny := false
+		q := strings.ToLower(strings.TrimSpace(*query))
+		if o.NoSearch {
+			q = ""
+		}
+		matches := make([]SearchSelectOption[T], 0, len(opts))
+		for _, opt := range opts {
+			if q != "" && !strings.Contains(strings.ToLower(opt.Label), q) &&
+				!strings.Contains(strings.ToLower(opt.Note), q) {
+				continue
+			}
+			matches = append(matches, opt)
+		}
+		if len(matches) > 0 {
+			if *highlight < 0 || *highlight >= len(matches) {
+				*highlight = 0
+			}
+			if down {
+				*highlight = (*highlight + 1) % len(matches)
+			} else if up {
+				*highlight = (*highlight + len(matches) - 1) % len(matches)
+			}
+			if submitted {
+				chosen := matches[*highlight].Value
+				r.changed = chosen != *value
+				*value, *open = chosen, false
+			}
+		}
 		mgo.Column(c).FillWidth().Gap(1).Children(func() {
-			for _, opt := range opts {
-				hasAny = true
-				if q != "" && !strings.Contains(strings.ToLower(opt.Label), q) &&
-					!strings.Contains(strings.ToLower(opt.Note), q) {
-					continue
-				}
-				shown++
+			for i, opt := range matches {
 				selected := opt.Value == *value
+				active := !o.NoSearch && i == *highlight
 				row := mgo.ButtonBase(c).FillWidth().MinHeight(uikit.Density(c).ControlHeight()).
 					Padding(u, u*2).Gap(u).AlignItems(mgo.Center).
 					Justify(mgo.Start).Radius(theme.ControlRadius).
 					Cursor(mgo.CursorPointer).Selected(selected)
 				switch {
+				case active && selected:
+					row.Background(k.Accent.Alpha(0.18))
+				case active:
+					row.Background(k.Accent.Alpha(0.14))
 				case selected:
-					row.Background(k.Selection)
+					row.Background(k.Accent.Alpha(0.06))
 				case row.Hovered():
 					row.Background(k.SurfaceHover)
+				}
+				if active {
+					row.Border(theme.BorderWidth, k.Accent)
+				}
+				if (up || down) && active {
+					row.ScrollIntoView()
 				}
 				if row.Clicked() {
 					r.changed = opt.Value != *value
@@ -326,9 +378,9 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 		})
 		name := strings.TrimSpace(*query)
 		switch {
-		case !hasAny:
+		case len(matches) == 0 && len(opts) == 0:
 			gitCaption(c, "没有可选项").Padding(u * 2)
-		case shown == 0 && o.CreateLabel != "" && name != "":
+		case len(matches) == 0 && o.CreateLabel != "" && name != "":
 			if Button(c, o.CreateLabel+" "+name, ButtonOptions{
 				Variant: Ghost, Icon: icons.Must("plus"),
 			}).AlignSelf(mgo.Start).Clicked() {
@@ -340,10 +392,11 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 					r.created, r.hasNew, *open = typed, true, false
 				}
 			}
-		case shown == 0:
+		case len(matches) == 0:
 			gitCaption(c, empty).Padding(u * 2)
 		}
 	})
+	r.Closed = !*open
 	return r
 }
 

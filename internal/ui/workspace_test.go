@@ -1,12 +1,45 @@
 package ui
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"chatgo/internal/config"
 	"chatgo/pkg/models"
 )
+
+func TestProjectlessFileToolKeepsSeparateSessionFiles(t *testing.T) {
+	isolateHome(t)
+	cw := testWindow()
+	cw.workspace = t.TempDir()
+	tool := &config.BuiltinTool{Type: "filesystem"}
+	conv := &models.Conversation{ID: "one"}
+	write := cw.builtinToolHandler(tool, "", nil, conv)
+	if _, err := write(context.Background(), `{"action":"write","path":"memo","content":"hello"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cw.workspace, "memo")); !os.IsNotExist(err) {
+		t.Fatal("file landed in the active project")
+	}
+	read := func(id string) (string, error) {
+		h := cw.builtinToolHandler(tool, "", nil, &models.Conversation{ID: id})
+		return h(context.Background(), `{"action":"read","path":"memo"}`)
+	}
+	if got, err := read("one"); err != nil || got != "hello" || conv.Workspace != "" {
+		t.Fatalf("reopen: %q, %v, workspace %q", got, err, conv.Workspace)
+	}
+	if _, err := read("two"); !os.IsNotExist(err) {
+		t.Fatalf("second session read the first session's file: %v", err)
+	}
+	cw.workspace = ""
+	cw.cur = conv
+	script := models.ToolCall{Name: "read_file", Arguments: `{"path":"memo"}`}
+	if got := cw.toolReadPath(script, ""); filepath.Base(got) != "memo" || filepath.Dir(got) == cw.fileRoot() {
+		t.Fatalf("tool path resolved to %q instead of the session directory", got)
+	}
+}
 
 // Picking a conversation of another project moves every workspace-bound
 // surface at once: the file root, the Git panel, the Worktree tab and the

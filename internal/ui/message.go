@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -18,10 +17,10 @@ import (
 
 // messageRow renders one message as a flat, frameless row - the same
 // immersive layout the rooms use - with the human on the right and the
-// assistant on the left, actions appearing under the body on hover.
-func (cw *ChatWindow) messageRow(c *mgo.Context, i int, msg models.Message) {
-	if cw.editingIdx == i {
-		cw.editMessage(c, i, msg)
+// assistant on the left, actions appearing in the header on hover.
+func (cw *ChatWindow) messageRow(c *mgo.Context, list *chatListState, i int, msg models.Message) {
+	if e := list.edit; e != nil && e.index == i && e.id == msg.ID {
+		cw.editMessage(c, list, i, msg)
 		return
 	}
 	streaming := cw.streamingMsg(msg.ID)
@@ -39,6 +38,9 @@ func (cw *ChatWindow) messageRow(c *mgo.Context, i int, msg models.Message) {
 	}
 	row := mgo.Row(c).FillWidth().Gap(u*2).AlignItems(mgo.Start).
 		Padding(u, u*2).Role(mgo.RoleGroup).Label(msg.Role)
+	if list.find.selected() == i || (list.jumpID != "" && list.jumpID == msg.ID && c.Now().Before(list.jumpUntil)) {
+		row.Radius(mtheme.ControlRadius).Background(mcore.Tokens(c).Selection)
+	}
 	if user {
 		row.Justify(mgo.End)
 	}
@@ -53,30 +55,28 @@ func (cw *ChatWindow) messageRow(c *mgo.Context, i int, msg models.Message) {
 			col.Grow(1)
 		}
 		col.Children(func() {
-			mgo.Row(c).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, cw.messageNameLabel(msg, role)).FontWeight(600).SingleLine().
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-				if user {
-					mgo.Text(c, "我").FontWeight(600).SingleLine().
-						FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			messageHeader(c, cw.messageNameLabel(msg, role), msg.Timestamp, user, func(width float32) {
+				if !streaming && (row.Hovered() || row.FocusWithin()) {
+					cw.messageActions(c, list, i, msg, width)
 				}
-				mgo.Text(c, msg.Timestamp.Format("15:04")).SingleLine().
-					FontFeatures("tnum").TextColor(mcore.Tokens(c).TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
 			})
+			failed := msg.Role == "assistant" && !msg.Stopped && msg.ReplyError == "" && roomIsError(msg)
 			switch {
-			case roomIsError(msg):
+			case failed:
 				cw.roomErrorBlock(c, msg)
 			case len(msg.Segments) > 0:
 				cw.messageSegments(c, msg, streaming)
 			default:
 				cw.messageLegacy(c, msg, streaming)
 			}
-			// The actions row stands at a fixed height so the message never
-			// jumps when the icons appear on hover. Rewinding to a
-			// checkpoint stays visible without hover, because it is a
-			// destructive action users must be able to find.
-			cw.messageActions(c, i, msg, streaming, row.Hovered())
+			if msg.Role == "assistant" && !streaming {
+				if msg.ReplyError != "" {
+					cw.roomErrorBlock(c, models.Message{ID: msg.ID, Content: msg.ReplyError})
+				}
+				_, height := c.Size()
+				long := col.Bounds().H > height/2 && !failed && strings.TrimSpace(messageCopyText(msg)) != ""
+				cw.replyFooter(c, list, i, msg, long, failed || msg.ReplyError != "" || msg.Stopped)
+			}
 		})
 		if user {
 			avatar()
@@ -84,18 +84,101 @@ func (cw *ChatWindow) messageRow(c *mgo.Context, i int, msg models.Message) {
 	})
 }
 
-// messageNameLabel names the speaker of an assistant or system message.
-func (cw *ChatWindow) messageNameLabel(msg models.Message, role kit.MessageRole) string {
-	if msg.AuthorName != "" {
-		return msg.AuthorName
+// Keep copy and quote within reach at the end of a long answer. Retrying
+// an earlier turn would discard later messages, so only offer it at the end.
+func (cw *ChatWindow) replyFooter(c *mgo.Context, list *chatListState, i int, msg models.Message, long, interrupted bool) {
+	retry := interrupted && i > 0 && i == len(cw.messages())-1 && !cw.streamingCur()
+	if !long && !msg.Stopped && !retry {
+		return
 	}
-	if role == kit.MessageAssistant {
-		if m := cw.turnModelLabel(msg); m != "" {
-			return m
+	k, u := mcore.Tokens(c), mcore.Unit(c)
+	mgo.Row(c).Key("reply-footer").FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+		if msg.Stopped {
+			mgo.Icon(c, icons.Must("square")).Size(12, 12).TextColor(k.TextMuted)
+			mgo.Text(c, "已停止").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
 		}
-		return "助手"
+		if retry {
+			if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
+				cw.regenerate(i)
+			}
+		}
+		if long {
+			mgo.Spacer(c)
+			cw.copyQuoteActions(c, list, i, msg)
+			if mcore.IconAction(c, icons.Must("arrow-up"), "回到回复开头").Tooltip("回到回复开头").Clicked() {
+				list.jumpTo(c, i, msg.ID)
+			}
+		}
+	})
+}
+
+// Keep the time next to the user's avatar when the actions appear. A long
+// name gives up space before any buttons do, including in split panes.
+func messageHeader(c *mgo.Context, name string, at time.Time, user bool, actions func(float32)) {
+	u, k := mcore.Unit(c), mcore.Tokens(c)
+	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	header := mgo.Row(c).Gap(2 * u).AlignItems(mgo.Center).MinHeight(mtheme.MinHitSize).MinWidth(0)
+	if !user {
+		header.FillWidth()
 	}
-	return msg.Role
+	header.Children(func() {
+		if user {
+			actions(header.Bounds().W)
+		}
+		mgo.Text(c, name).FontWeight(600).SingleLine().MinWidth(0).Shrink(1).
+			Ellipsis("…").Tooltip(name).FontSize(caption)
+		if !at.IsZero() {
+			mgo.Text(c, at.Format("15:04")).SingleLine().Shrink(0).FontFeatures("tnum").
+				TextColor(k.TextMuted).FontSize(caption).Tooltip(at.Format("2006-01-02 15:04:05"))
+		}
+		if !user {
+			mgo.Spacer(c)
+			actions(header.Bounds().W)
+		}
+	})
+}
+
+// messageNameLabel names the speaker shown above a message's body.
+func (cw *ChatWindow) messageNameLabel(msg models.Message, role kit.MessageRole) string {
+	name := strings.TrimSpace(msg.AuthorName)
+	switch role {
+	case kit.MessageUser:
+		if name != "" && !strings.EqualFold(name, "user") && !strings.EqualFold(name, "human") {
+			return name
+		}
+		return "我"
+	case kit.MessageSystem:
+		if name != "" {
+			return name
+		}
+		return "系统"
+	}
+	if name != "" {
+		return name
+	}
+	if m := cw.turnModelLabel(msg); m != "" {
+		return m
+	}
+	return "助手"
+}
+
+// messageCopyText is the body a message shows, without hidden intermediate
+// steps: the last visible text segment when there is one, else Content.
+func messageCopyText(msg models.Message) string {
+	if i := finalTextIndex(msg.Segments); i >= 0 {
+		return msg.Segments[i].Text
+	}
+	return msg.Content
+}
+
+func finalTextIndex(segs []models.Segment) int {
+	for i := len(segs) - 1; i >= 0; i-- {
+		seg := segs[i]
+		if seg.Kind == "text" && strings.TrimSpace(seg.Text) != "" {
+			return i
+		}
+	}
+	return -1
 }
 
 // messageSegments renders an assistant reply as one foldable execution
@@ -106,20 +189,9 @@ func (cw *ChatWindow) messageNameLabel(msg models.Message, role kit.MessageRole)
 // — leaving the last text as the only message body.
 func (cw *ChatWindow) messageSegments(c *mgo.Context, msg models.Message, streaming bool) {
 	segs := msg.Segments
-	final := -1
-	for i := len(segs) - 1; i >= 0; i-- {
-		if segs[i].Kind == "text" && strings.TrimSpace(segs[i].Text) != "" {
-			final = i
-			break
-		}
-	}
-	// The process holds every segment except the final text: the thinking,
-	// the tool calls and the intermediate messages, in the order they ran.
-	procSegs := segs
-	if final >= 0 {
-		procSegs = append(append([]models.Segment(nil), segs[:final]...), segs[final+1:]...)
-	}
-	proc := segmentRound{segments: procSegs}
+	final := finalTextIndex(segs)
+	// Keep the answer's timestamp for timing the preceding thinking block.
+	proc := segmentRound{segments: segs, final: final}
 	thinking, tools := proc.counts()
 	duration := cw.turnDuration(msg, streaming)
 	if thinking > 0 || tools > 0 {
@@ -135,20 +207,24 @@ func (cw *ChatWindow) messageSegments(c *mgo.Context, msg models.Message, stream
 		mgo.Text(c, "用时 "+duration).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
 			TextColor(mcore.Tokens(c).TextMuted)
 	}
+	text := msg.Content
 	if final >= 0 {
-		kit.MarkdownView(c, segs[final].Text)
+		text = segs[final].Text
+	}
+	if strings.TrimSpace(text) != "" {
+		kit.MarkdownView(c, text, kit.MarkdownViewOptions{WrapCode: true})
 	}
 	cw.a2uiMessage(c, msg)
-	if cw.emptySegments(msg) && streaming {
+	if streaming && strings.TrimSpace(text) == "" && cw.emptySegments(msg) {
 		kit.TypingIndicator(c, "Assistant")
 	}
 }
 
-// segmentRound is the ordered run of segments an execution process holds:
-// thinking blocks, tool calls and intermediate messages, everything except
-// the reply's final text.
+// segmentRound keeps the original sequence, skipping the final answer only
+// when drawing timeline entries.
 type segmentRound struct {
 	segments []models.Segment
+	final    int
 }
 
 func (r segmentRound) counts() (thinking, tools int) {
@@ -231,6 +307,7 @@ func (cw *ChatWindow) processTimeline(c *mgo.Context, open *bool, msg models.Mes
 	})
 	if b.Clicked() {
 		*open = !*open
+		cw.holdChatPlace()
 	}
 	if !*open {
 		return
@@ -238,6 +315,9 @@ func (cw *ChatWindow) processTimeline(c *mgo.Context, open *bool, msg models.Mes
 	mgo.Column(c).FillWidth().Children(func() {
 		last := proc.lastProcessIndex()
 		for j, seg := range proc.segments {
+			if j == proc.final {
+				continue
+			}
 			// One timeline entry: a rail holding this entry's stretch of
 			// the vertical thread, and the row itself beside it. Entries
 			// stack without gaps, so the thread reads as one line running
@@ -264,7 +344,7 @@ func (cw *ChatWindow) processTimeline(c *mgo.Context, open *bool, msg models.Mes
 						// An intermediate message: shown in place while the
 						// turn runs, and kept inside the fold once it ends.
 						mgo.Box(c).FillWidth().Padding(u/2, 0).Children(func() {
-							kit.MarkdownView(c, seg.Text)
+							kit.MarkdownView(c, seg.Text, kit.MarkdownViewOptions{WrapCode: true})
 						})
 					}
 				})
@@ -286,7 +366,7 @@ func (cw *ChatWindow) messageLegacy(c *mgo.Context, msg models.Message, streamin
 	}
 	switch {
 	case strings.TrimSpace(msg.Content) != "":
-		kit.MarkdownView(c, msg.Content)
+		kit.MarkdownView(c, msg.Content, kit.MarkdownViewOptions{WrapCode: true})
 	case streaming:
 		kit.TypingIndicator(c, "Assistant")
 	}
@@ -404,6 +484,7 @@ func (cw *ChatWindow) reasoningBlock(c *mgo.Context, open *bool, reasoning strin
 	})
 	if b.Clicked() {
 		*open = !*open
+		cw.holdChatPlace()
 	}
 	if *open {
 		// A framed body sets the thinking apart from the reply itself; the
@@ -415,7 +496,7 @@ func (cw *ChatWindow) reasoningBlock(c *mgo.Context, open *bool, reasoning strin
 				Children(func() {
 					mgo.Column(c).FillWidth().Padding(u).Radius(mtheme.ControlRadius).
 						Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Children(func() {
-						kit.MarkdownView(c, reasoning)
+						kit.MarkdownView(c, reasoning, kit.MarkdownViewOptions{WrapCode: true})
 					})
 				})
 			if body.Hovered() {
@@ -431,29 +512,40 @@ func (cw *ChatWindow) reasoningBlock(c *mgo.Context, open *bool, reasoning strin
 	}
 }
 
-func (cw *ChatWindow) messageActions(c *mgo.Context, i int, msg models.Message, streaming, reveal bool) {
-	if streaming {
+func (cw *ChatWindow) copyQuoteActions(c *mgo.Context, list *chatListState, i int, msg models.Message) {
+	text := messageCopyText(msg)
+	if strings.TrimSpace(text) == "" {
 		return
 	}
+	if mcore.IconAction(c, icons.Must("copy"), "复制").Tooltip("复制").Clicked() {
+		c.WriteClipboard(text)
+		cw.toast("已复制到剪贴板", mcore.SeveritySuccess)
+	}
+	if msg.Role != "system" && mcore.IconAction(c, icons.Must("reply"), "引用回复").Tooltip("引用回复").Clicked() {
+		cw.quoteMessage(i, msg)
+		list.focusComposer = true
+	}
+}
+
+func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int, msg models.Message, width float32) {
 	u := mcore.Density(c).Unit()
-	mgo.Row(c).Gap(u).MinHeight(mcore.Density(c).ControlHeight()).AlignItems(mgo.Center).Children(func() {
-		// All actions wait for the hover, so a finished reply reads as just
-		// its text until the pointer enters the row.
-		if !reveal {
-			return
+	mgo.Row(c).Shrink(0).Gap(u).AlignItems(mgo.Center).Children(func() {
+		if t, ok := cw.turnFor(msg); ok && t.Total > 0 && width >= 350 {
+			label := tokenLabel(t)
+			if width < 460 {
+				label = formatCount(t.Total) + " tokens"
+			}
+			mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+				TextColor(mcore.Tokens(c).TextMuted).SingleLine().MaxWidth(180).Ellipsis("…").Tooltip(tokenLabel(t))
 		}
-		if mcore.IconAction(c, icons.Must("copy"), "复制").Tooltip("复制").Clicked() {
-			c.WriteClipboard(msg.Content)
-			cw.toast("已复制到剪贴板", mcore.SeveritySuccess)
-		}
+		cw.copyQuoteActions(c, list, i, msg)
 		if msg.Role == "user" {
 			if mcore.IconAction(c, icons.Must("pencil"), "编辑").Tooltip("编辑").Clicked() {
-				cw.editingIdx = i
-				cw.editDraft = msg.Content
+				list.edit = &chatEdit{index: i, id: msg.ID, draft: msg.Content}
 			}
 			return
 		}
-		if mcore.IconAction(c, icons.Must("refresh-cw"), "重新生成").Tooltip("重新生成").Clicked() {
+		if msg.Role == "assistant" && i > 0 && mcore.IconAction(c, icons.Must("refresh-cw"), "重新生成").Tooltip("重新生成").Clicked() {
 			cw.regenerate(i)
 		}
 		if cw.checkpointEnabled() && msg.Role == "assistant" && msg.ID != "" {
@@ -463,16 +555,9 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, i int, msg models.Message, 
 					"回退", func() { cw.revertToMessage(msg.ID) })
 			}
 		}
-		if t, ok := cw.turnFor(msg); ok {
-			if t.Total > 0 {
-				mgo.Text(c, tokenLabel(t)).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
-					TextColor(mcore.Tokens(c).TextMuted).SingleLine()
-			}
-		}
 	})
 }
 
-// turnFor returns the turn whose reply is msg.
 // revertToMessage resets the conversation workspace to the checkpoint of the
 // reply with the given message ID, discarding every change after it.
 func (cw *ChatWindow) revertToMessage(msgID string) {
@@ -497,6 +582,7 @@ func (cw *ChatWindow) revertToMessage(msgID string) {
 	cw.invalidate()
 }
 
+// turnFor returns the turn whose reply is msg.
 func (cw *ChatWindow) turnFor(msg models.Message) (models.Turn, bool) {
 	if cw.cur == nil {
 		return models.Turn{}, false
@@ -547,40 +633,41 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+type chatEdit struct {
+	index     int
+	id, draft string
+}
+
 // editMessage edits a sent user message in place.
-func (cw *ChatWindow) editMessage(c *mgo.Context, i int, msg models.Message) {
-	r := kit.MessageEditor(c, &cw.editDraft, kit.MessageEditorOptions{Original: msg.Content})
+func (cw *ChatWindow) editMessage(c *mgo.Context, list *chatListState, i int, msg models.Message) {
+	r := kit.MessageEditor(c, &list.edit.draft, kit.MessageEditorOptions{Original: msg.Content})
 	switch {
 	case r.Saved():
-		cw.applyEdit(i)
+		if cw.applyEdit(i, list.edit.draft) {
+			list.edit = nil
+		}
 	case r.Canceled():
-		cw.editingIdx = -1
+		list.edit = nil
 	}
 }
 
 // applyEdit replaces an edited message, drops what followed and re-answers.
-func (cw *ChatWindow) applyEdit(i int) {
-	if cw.cur == nil {
-		cw.editingIdx = -1
-		return
-	}
+func (cw *ChatWindow) applyEdit(i int, draft string) bool {
 	conv := cw.cur
 	if cw.streamingCur() || !cw.retainLocalRun(conv.ID) {
 		cw.toast("会话正在运行，请先等待当前回复完成", mcore.SeverityInfo)
-		cw.editingIdx = -1
-		return
+		return false
 	}
 	cw.dropA2UIMessages(conv.Messages[i+1:])
-	conv.Messages[i].Content = cw.editDraft
+	conv.Messages[i].Content = draft
 	conv.Messages = conv.Messages[:i+1]
-	cw.editingIdx = -1
-	_ = cw.convManager.SaveConversation(conv)
 	cw.resendFromReserved(conv, i+1)
+	return true
 }
 
 // regenerate drops an assistant reply and asks for a new one.
 func (cw *ChatWindow) regenerate(i int) {
-	if cw.cur == nil || i <= 0 {
+	if cw.cur == nil || i <= 0 || i >= len(cw.cur.Messages) || cw.cur.Messages[i].Role != "assistant" {
 		return
 	}
 	conv := cw.cur
@@ -601,11 +688,14 @@ func (cw *ChatWindow) regenerate(i int) {
 	conv.Messages = append(conv.Messages, reply)
 	if t != nil {
 		t.ReplyMsgID = reply.ID
+		t.StartedAt = reply.Timestamp
 		t.Assistant = ""
 		t.Input, t.Output, t.Total = 0, 0, 0
 		t.EndedAt = time.Time{}
 	}
-	_ = cw.convManager.SaveConversation(conv)
+	if !isRemoteAgentRef(conv.Agent) {
+		cw.applyTurnModelFor(conv, reply.ID)
+	}
 	cw.streamFrom(conv, i)
 }
 
@@ -644,7 +734,7 @@ func (cw *ChatWindow) resendFromReserved(conv *models.Conversation, i int) {
 	cw.streamFrom(conv, i)
 }
 
-// appendTurn records a turn for an edited message's new reply.
+// appendTurn records a new or edited prompt and its reply.
 func (cw *ChatWindow) appendTurn(conv *models.Conversation, userMsg, reply models.Message) {
 	turn := models.Turn{
 		ID:         cw.newID(),
@@ -653,46 +743,16 @@ func (cw *ChatWindow) appendTurn(conv *models.Conversation, userMsg, reply model
 		User:       userMsg.Content,
 		Provider:   cw.provider,
 		Model:      cw.model,
-		StartedAt:  time.Now(),
+		StartedAt:  reply.Timestamp,
 	}
 	if strings.HasPrefix(conv.Agent, "acp:") {
 		turn.Provider, turn.Model = strings.TrimPrefix(conv.Agent, "acp:"), ""
 	} else if strings.HasPrefix(conv.Agent, "a2a:") {
 		turn.Provider, turn.Model = "a2a", ""
+	} else if strings.HasPrefix(conv.Agent, "agui:") {
+		turn.Provider, turn.Model = "agui", ""
 	}
 	conv.Turns = append(conv.Turns, turn)
-}
-
-func (cw *ChatWindow) streamFrom(conv *models.Conversation, i int) {
-	replyID := conv.Messages[i].ID
-	cw.scrollChatToEnd()
-	if strings.HasPrefix(conv.Agent, "acp:") {
-		cw.beginStream(conv.ID, replyID, nil)
-		cw.syncLocalRun(conv)
-		cw.releaseLocalRun(conv.ID)
-		cw.invalidate()
-		_ = cw.convManager.SaveConversation(conv)
-		cw.acpChatStart(conv, strings.TrimPrefix(conv.Agent, "acp:"), i, lastUserText(conv, i))
-		return
-	}
-	if strings.HasPrefix(conv.Agent, "a2a:") {
-		ctx, cancel := context.WithCancel(context.Background())
-		cw.beginStream(conv.ID, replyID, cancel)
-		cw.syncLocalRun(conv)
-		cw.releaseLocalRun(conv.ID)
-		cw.invalidate()
-		_ = cw.convManager.SaveConversation(conv)
-		go cw.runA2AChat(ctx, conv, strings.TrimPrefix(conv.Agent, "a2a:"), i, lastUserText(conv, i))
-		return
-	}
-	cw.applyTurnModelFor(conv, replyID)
-	msgs := cw.chatMessages(conv, i)
-	ctx, cancel := context.WithCancel(context.Background())
-	cw.beginStream(conv.ID, replyID, cancel)
-	cw.syncLocalRun(conv)
-	cw.releaseLocalRun(conv.ID)
-	cw.invalidate()
-	go cw.runStream(ctx, conv, i, msgs)
 }
 
 // applyTurnModelFor rebuilds the client for the model a turn was recorded with.

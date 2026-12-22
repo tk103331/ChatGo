@@ -41,15 +41,9 @@ type commitFile struct {
 func (cw *ChatWindow) sourcePanel(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	// The Git tab follows the selected session's directory. When the window
-	// stands in one project but a session of another stays selected — a
-	// conversation saved without a workspace, opened while the list still
-	// shows the previous one — the panel must show that session's repository,
-	// not the directory the window happens to stand in.
+	// The Git tab follows the selected session's directory.
 	if dir := cw.selectedDir(); cw.gitFor != dir {
-		cw.gitFor = dir
-		cw.gitLoaded = false
-		cw.loadGit(dir)
+		cw.refreshGitPanel(dir)
 	}
 	if cw.treeW == 0 {
 		cw.treeW = 300
@@ -81,6 +75,10 @@ func (cw *ChatWindow) sourceView(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
+		if cw.workspace == "" {
+			mgo.Text(c, "此会话没有关联项目").FontSize(caption).TextColor(k.TextMuted)
+			return
+		}
 		if cw.rightTab == 1 && cw.gitRepo {
 			cw.gitPanel(c)
 			return
@@ -457,6 +455,12 @@ func langOfExt(ext string) string {
 
 // loadGit reads the workspace repository state in the background.
 func (cw *ChatWindow) loadGit(dir string) {
+	if dir == "" {
+		cw.gitRepo, cw.gitBranch, cw.gitBranches = false, "", nil
+		cw.gitChanges, cw.gitCommits, cw.gitStat, cw.gitLoaded = nil, nil, [2]int{}, true
+		cw.rightTab = 0
+		return
+	}
 	cw.gitLoaded = false
 	go func() {
 		repo := gitOut(dir, "rev-parse", "--is-inside-work-tree") == "true"
@@ -475,6 +479,9 @@ func (cw *ChatWindow) loadGit(dir string) {
 			stat = gitDiffStat(dir)
 		}
 		cw.postMain(func() {
+			if cw.gitFor != dir {
+				return
+			}
 			cw.gitRepo, cw.gitBranch, cw.gitBranches = repo, branch, branches
 			cw.gitChanges, cw.gitCommits, cw.gitStat, cw.gitLoaded = changes, commits, stat, true
 			cw.invalidate()

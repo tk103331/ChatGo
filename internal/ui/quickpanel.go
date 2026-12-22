@@ -17,17 +17,14 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 )
 
-// The quick panel's two shapes. The bar is a small, inactive strip next to a
-// selection; the compose panel takes the keyboard and runs a task.
-//
-// quickPanelHeight fits the compose panel's context header, agent chips,
-// composer, and the project and model row.
+// The selection strip, composer and result share one floating window.
 const (
 	quickBarWidth      = 380
 	quickBarHeight     = 52
 	quickPanelWidth    = 480
 	quickPanelHeight   = 280
 	quickRunningHeight = 300
+	quickQuoteLimit    = 6000
 )
 
 // quickBarLifetime hides the bar after the user ignores it.
@@ -62,14 +59,14 @@ type quickPanel struct {
 
 	selection    capture.Selection
 	hasSelection bool
+	quoteOpen    bool
 
-	draft     string
-	agent     string
-	model     string
-	workspace string
-	// selectionInDraft records that the draft already carries the quoted
-	// selection, so submit does not attach the same text twice.
-	selectionInDraft bool
+	draft       string
+	agent       string
+	model       string
+	workspace   string
+	problem     string
+	revealAgent bool
 
 	focusInput   bool
 	suppressBlur bool
@@ -283,10 +280,8 @@ func (qp *quickPanel) openSelection(sel capture.Selection) {
 // alone so the state can be checked without one.
 func (qp *quickPanel) showSelection(sel capture.Selection) {
 	qp.reset()
-	qp.selection = sel
-	qp.hasSelection = true
+	qp.setSelection(sel)
 	qp.seq++
-	qp.prefillSelection()
 }
 
 // openAt shows the panel with a directory and a prompt already filled, as a
@@ -310,17 +305,15 @@ func (qp *quickPanel) openAt(dir, prompt string) {
 // reset clears the panel for a new task.
 func (qp *quickPanel) reset() {
 	cfg := qp.cw.cfg.QuickPanel
-	qp.selection = capture.Selection{}
-	qp.hasSelection = false
-	qp.selectionInDraft = false
+	qp.clearSelection()
 	qp.draft = ""
 	qp.task = nil
 	qp.agent = cfg.DefaultAgent
+	qp.revealAgent = true
 	qp.model = qp.keepModel(qp.agent)
 	qp.workspace = qp.cw.workspace
-	if qp.workspace == "" {
-		qp.workspace = qp.cw.fileRoot()
-	}
+	qp.problem = ""
+	qp.suppressBlur = false
 	qp.focusInput = true
 }
 
@@ -328,6 +321,7 @@ func (qp *quickPanel) reset() {
 // thread, then shows the compose panel with what it found.
 func (qp *quickPanel) prepare() {
 	grabber := qp.cw.grabber
+	cfg := qp.cw.cfg.QuickPanel
 	qp.seq++
 	seq := qp.seq
 	if grabber == nil {
@@ -338,7 +332,7 @@ func (qp *quickPanel) prepare() {
 		sel, selErr := grabber.Selection()
 		// Windows has no readable selection API here; the optional copy makes
 		// one by asking the app to copy its selection.
-		if selErr != nil && qp.cw.cfg.QuickPanel.AutoCopySelection {
+		if selErr != nil && cfg.AutoCopySelection {
 			if text, ok := grabber.CopySelection(); ok {
 				sel = capture.Selection{Text: text, Source: capture.SourceClipboard}
 				selErr = nil
@@ -353,7 +347,7 @@ func (qp *quickPanel) prepare() {
 			dir, dirErr = grabber.Directory()
 		}
 		clip := ""
-		if qp.cw.cfg.QuickPanel.IsClipboardFallback() {
+		if cfg.IsClipboardFallback() && dirErr != nil && (selErr != nil || !capture.AcceptText(sel.Text, cfg.MinSelection())) {
 			clip = grabber.ClipboardText()
 		}
 		qp.cw.postMain(func() {
@@ -369,21 +363,17 @@ func (qp *quickPanel) prepare() {
 func (qp *quickPanel) applyCapture(sel capture.Selection, selErr error, dir string, dirErr error, clip string) {
 	min := qp.cw.cfg.QuickPanel.MinSelection()
 	if selErr == nil && capture.AcceptText(sel.Text, min) {
-		qp.selection = sel
-		qp.hasSelection = true
-	}
-	if !qp.hasSelection && qp.cw.cfg.QuickPanel.IsClipboardFallback() && capture.AcceptText(clip, min) {
-		qp.selection = capture.Selection{Text: clip, Source: capture.SourceClipboard}
-		qp.hasSelection = true
+		qp.setSelection(sel)
 	}
 	if dirErr == nil && capture.ExistingDir(dir) {
 		qp.workspace = dir
 		// A file name Finder happens to expose as selected text is not the
 		// context the user means; the folder they picked is.
 		if qp.hasSelection && qp.selection.BundleID == "com.apple.finder" {
-			qp.hasSelection = false
-			qp.selection = capture.Selection{}
+			qp.clearSelection()
 		}
+	} else if !qp.hasSelection && qp.cw.cfg.QuickPanel.IsClipboardFallback() && capture.AcceptText(clip, min) {
+		qp.setSelection(capture.Selection{Text: clip, Source: capture.SourceClipboard})
 	}
 	qp.showCompose()
 }
@@ -411,9 +401,7 @@ func (qp *quickPanel) onSelection(sel capture.Selection) {
 		p := mygo.Screen.CursorScreenPoint()
 		sel.Rect = capture.Rect{X: p.X, Y: p.Y, Width: 1, Height: 1}
 	}
-	qp.reset()
-	qp.selection = sel
-	qp.hasSelection = true
+	qp.showSelection(sel)
 	qp.showBar()
 }
 
@@ -434,9 +422,10 @@ func (qp *quickPanel) showBar() {
 // scheduleBarHide hides the bar after it is ignored, but waits again while the
 // pointer rests on it.
 func (qp *quickPanel) scheduleBarHide() {
+	seq := qp.seq
 	time.AfterFunc(quickBarLifetime, func() {
 		qp.cw.postMain(func() {
-			if qp.mode != quickPanelBar {
+			if qp.mode != quickPanelBar || qp.seq != seq {
 				return
 			}
 			if qp.barHovered {
@@ -449,26 +438,25 @@ func (qp *quickPanel) scheduleBarHide() {
 }
 
 func (qp *quickPanel) showCompose() {
+	qp.mode = quickPanelCompose
+	qp.focusInput = true
 	if qp.win == nil {
 		return
 	}
 	qp.cw.hideMainForQuickPanel()
-	qp.prefillSelection()
 	qp.stopDismiss()
-	qp.mode = quickPanelCompose
-	qp.focusInput = true
 	qp.resizeAndPlace(quickPanelWidth, quickPanelHeight)
 	qp.showWindow(false)
 	qp.win.Invalidate()
 }
 
 func (qp *quickPanel) showRunning() {
+	qp.mode = quickPanelRunning
 	if qp.win == nil {
 		return
 	}
 	qp.cw.hideMainForQuickPanel()
 	qp.stopDismiss()
-	qp.mode = quickPanelRunning
 	qp.resizeAndPlace(quickPanelWidth, quickRunningHeight)
 	qp.showWindow(false)
 	qp.win.Invalidate()
@@ -623,6 +611,13 @@ func (qp *quickPanel) agents() []quickAgentOption {
 	all := allQuickAgents(qp.cw.cfg)
 	favorites := qp.cw.cfg.QuickPanel.Favorites
 	if len(favorites) == 0 {
+		for i, a := range all {
+			if a.Ref == qp.cw.cfg.QuickPanel.DefaultAgent {
+				copy(all[1:i+1], all[:i])
+				all[0] = a
+				break
+			}
+		}
 		return all
 	}
 	byRef := make(map[string]quickAgentOption, len(all))
@@ -731,39 +726,47 @@ func (qp *quickPanel) setModel(ref string) {
 		return
 	}
 	qp.model = ref
+	qp.focusInput = true
 }
 
 // setAgent switches the agent and follows its default model.
 func (qp *quickPanel) setAgent(ref string) {
-	if qp.agent == ref {
-		return
+	if qp.agent != ref {
+		qp.agent = ref
+		qp.model = qp.defaultModelRef(ref)
 	}
-	qp.agent = ref
-	qp.model = qp.defaultModelRef(ref)
+	qp.revealAgent = true
+	qp.focusInput = true
 }
 
-// prefillSelection puts the captured selection into an empty draft as a
-// quote block, so the user sees the context and can type the instruction
-// around it. The bar and the shortcut both come through here.
-func (qp *quickPanel) prefillSelection() {
-	if !qp.hasSelection || strings.TrimSpace(qp.draft) != "" {
-		return
-	}
-	if q := capture.Quote(qp.selection.Text, 6000); q != "" {
-		qp.draft = q
-		qp.selectionInDraft = true
-	}
+func (qp *quickPanel) setWorkspace(dir string) {
+	qp.workspace = dir
+	qp.problem = ""
+	qp.focusInput = true
 }
 
-// prompt combines the draft with the selection, unless the draft already
-// carries the quoted selection.
+// Keep the quote independent of the instruction, including while editing it.
+func (qp *quickPanel) setSelection(sel capture.Selection) {
+	text := strings.TrimSpace(sel.Text)
+	sel.Text = capture.ClipText(text, quickQuoteLimit)
+	qp.selection = sel
+	qp.hasSelection = sel.Text != ""
+	qp.quoteOpen = false
+}
+
+func (qp *quickPanel) clearSelection() {
+	qp.setSelection(capture.Selection{})
+	qp.focusInput = true
+}
+
+// Lead with the instruction so it also identifies the task in the sidebar.
 func (qp *quickPanel) prompt() string {
 	text := strings.TrimSpace(qp.draft)
-	if text == "" {
-		return ""
-	}
-	if qp.hasSelection && !qp.selectionInDraft {
-		if q := capture.Quote(qp.selection.Text, 6000); q != "" {
+	if qp.hasSelection {
+		if q := capture.Quote(qp.selection.Text, quickQuoteLimit); q != "" {
+			if text == "" {
+				return q
+			}
 			return text + "\n\n" + q
 		}
 	}
@@ -772,22 +775,47 @@ func (qp *quickPanel) prompt() string {
 
 // submit turns the draft and the captured context into a task.
 func (qp *quickPanel) submit() {
+	if qp.task != nil {
+		return
+	}
 	prompt := qp.prompt()
 	if prompt == "" {
 		return
 	}
+	qp.problem = ""
 	if qp.workspace != "" && !capture.ExistingDir(qp.workspace) {
-		qp.cw.toast("工作目录不存在："+qp.workspace, mcore.SeverityError)
+		qp.problem = "工作目录不存在，请清除或重新选择项目"
 		return
 	}
-	task := qp.cw.quickStartTask(prompt, qp.agent, qp.workspace, qp.model, false)
-	if task == nil {
+	task, err := qp.cw.quickStartTask(prompt, qp.agent, qp.workspace, qp.model, false)
+	if err != nil {
+		qp.problem = err.Error()
 		return
 	}
 	qp.task = task
-	qp.draft = ""
-	qp.selectionInDraft = false
 	qp.showRunning()
+}
+
+// Editing a finished prompt starts a separate task on the next submit. Keep
+// both fields and the original choices instead of capturing the clipboard again.
+func (qp *quickPanel) editTask() {
+	if qp.task == nil || qp.task.running(qp.cw) {
+		return
+	}
+	qp.task = nil
+	qp.seq++
+	qp.revealAgent = true
+	qp.showCompose()
+}
+
+// retryTask starts the same prompt again with the choices kept from the
+// previous run. Invalid projects stay in the composer with their error shown.
+func (qp *quickPanel) retryTask() {
+	if qp.task == nil || qp.task.running(qp.cw) {
+		return
+	}
+	qp.editTask()
+	qp.submit()
 }
 
 // newTask starts a fresh capture without waiting for the running reply, which
@@ -808,20 +836,33 @@ func (qp *quickPanel) newTask() {
 // dialog. The dialog is app-modal rather than parented to the main window,
 // which may be hidden while the panel runs.
 func (qp *quickPanel) pickWorkspace() {
+	seq := qp.seq
 	qp.suppressBlur = true
-	time.AfterFunc(2*time.Minute, func() { qp.cw.postMain(func() { qp.suppressBlur = false }) })
+	time.AfterFunc(2*time.Minute, func() {
+		qp.cw.postMain(func() {
+			if qp.seq == seq && qp.mode == quickPanelCompose {
+				qp.suppressBlur = false
+			}
+		})
+	})
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Title:     "选择项目",
 			Directory: true,
 		})
 		qp.cw.postMain(func() {
-			qp.suppressBlur = false
-			if err != nil || len(paths) == 0 {
+			if qp.seq != seq || qp.mode != quickPanelCompose {
 				return
 			}
-			qp.workspace = paths[0]
-			qp.showCompose()
+			qp.suppressBlur = false
+			if err != nil {
+				qp.problem = err.Error()
+			} else if len(paths) > 0 {
+				qp.setWorkspace(paths[0])
+			}
+			qp.focusInput = true
+			qp.showWindow(false)
+			qp.invalidate()
 		})
 	}()
 }
@@ -853,11 +894,11 @@ func (qp *quickPanel) openInMain() {
 func (qp *quickPanel) placeholder() string {
 	switch {
 	case qp.hasSelection:
-		return "让 Agent 对选中的内容做什么？Enter 运行"
+		return "想对选中的内容做什么？"
 	case qp.workspace != "":
-		return "在这份代码里做什么？Enter 运行"
+		return "想在这个项目里做什么？"
 	default:
-		return "让 Agent 做什么？Enter 运行"
+		return "问点什么，或描述一个任务…"
 	}
 }
 

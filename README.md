@@ -25,7 +25,7 @@ A simple cross-platform AI chat client built with Go and [MyGo](https://github.c
 - 📱 **Native Mobile App** - MyGo-native iOS/Android app connects through a self-hosted relay: Chat, Rooms, scheduled tasks, live tool calls, approvals, attachments, push notifications and end-to-end encrypted API/event traffic, without opening an inbound port on the desktop
 - 🪄 **Quick Task Panel** - Select text or a folder in any app and hand it to an agent from a floating panel, running in the background, with clipboard fallback and command-line / URL launch
 - ⌨️ **Terminal** - Multi-tab bottom terminal (Ghostty VT)
-- 💬 **Streaming Output** - Real-time streaming responses with Markdown rendering
+- 💬 **Streaming Output** - Real-time streaming responses with Markdown rendering, wrapped long code lines, and message actions in the header
 - 💾 **Persistence** - Config and chat history live under `~/.chatgo`
 
 ## 📸 Screenshots
@@ -65,7 +65,7 @@ go install github.com/tk103331/ChatGo@latest
 ### First Use
 
 1. Launch the app; the home page shows a centered composer
-2. Optionally pick a project and an Agent, type a message, press Enter
+2. Type a message and press Enter to start without a project, or choose a project and an Agent first. Use the project menu to clear a previous selection.
 3. Configure providers, tools and Agents from the Settings page
 
 ## ⚙️ Configuration
@@ -252,8 +252,17 @@ mobile signing.
 
 - **Enter**: send
 - **Shift + Enter**: new line
+- **Cmd/Ctrl + F** opens your recent questions. Use **↑ / ↓** to select a question and **Enter** to jump to it. Once you type a search term, **Enter** moves to the next match and **Shift + Enter** to the previous one. Press **Esc** to return to the composer.
 - **Cmd/Ctrl + Shift + Space**: open the compact chat window (unchanged)
 - **Cmd/Ctrl + Shift + K**: open the quick task panel (change it in Settings → Shortcuts)
+
+### Find and quote messages
+
+Click a message excerpt in sidebar search to jump to that message. Search counts matching messages and uses the Markdown source of user messages and final replies. Each chat tab keeps its own search and reading position.
+
+Hover over a message and click the reply arrow to quote it above your draft. Click the preview to jump to the original or `×` to remove the quote. ChatGo appends the Markdown quote after your question when you send it. The preview indicates when a quote is clipped to the first 6,000 characters.
+
+At the end of a long reply you can also copy it, quote it, or jump back to its start. If you stop generation or the connection fails, ChatGo keeps the text received so far. Click Retry under the latest interrupted reply to replace it while keeping your draft.
 
 ### Quick Task Panel
 
@@ -261,8 +270,11 @@ mobile signing.
 
 A panel floating over every app that hands the current context to an agent:
 
-- **Selected text**: select text in Safari, Chrome, VS Code and the like, press the shortcut, and the panel quotes it into the composer. Pick an agent, type the instruction and press Enter.
-- **A folder**: select a folder in Finder (or copy one) and press the shortcut to use it as the working directory, pick another project in the panel, or run `chatgo .`.
+- **Selected text** appears in a preview above the input when you press the shortcut. Click the preview to edit the quote or `×` to remove it and keep your instructions. The panel indicates when it clips a quote to the first 6,000 characters. Press Enter to send or Shift+Enter for a new line.
+- The panel starts with the active project. Select or copy a folder in Finder before pressing the shortcut, or run `chatgo .` to use that folder. Click the project name to search known projects, `+` to browse folders, or `×` beside the project to clear it.
+- Conversations without a project have their own sidebar group. Built-in file and command tools and ACP use `~/.chatgo/session-files/<conversation ID>/` when they need a working directory. Generated files remain available across turns.
+- Click the magnifying glass to search when the panel lists three or more agents. In any agent, project or model search, use Up/Down to move the highlight and Enter to choose it. Esc closes the open popup first, then hides the panel. Active tasks keep running.
+- Scroll up to pause automatic scrolling and click the down arrow to return to the latest text. Copy preserves the original Markdown. After a task ends, click the pencil to edit the original instruction and quote; sending again creates a new task. A failed, stopped or empty task offers Retry with the same choices, while Open in main window still opens its conversation.
 - **Auto popup** (experimental): turn on "show the panel after selecting text" in Settings → Quick task to get a small ask strip next to the selection. It needs the macOS Accessibility permission; without it the shortcut and clipboard fallback still work.
 - **Background**: tasks run without switching the main window, notify when done, and can be opened in the main window at any time.
 - The panel offers agent, project and model pickers; the model list follows the selected agent, and it has no preset or worktree controls. Choose which agents the panel shows under **Settings → Quick task → Agents in the panel**; leaving none chosen shows every agent.

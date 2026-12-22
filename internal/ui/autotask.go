@@ -902,11 +902,13 @@ func (cw *ChatWindow) taskClientWithEnvModel(agent, workspace, modelRef string, 
 		}
 	}
 	root := workspace
-	if root == "" {
+	// Interactive sessions keep an empty project selection, even while the
+	// desktop is displaying a different conversation.
+	if root == "" && (conv == nil || conv.TaskID != "" || conv.RoomID != "" || (env != nil && env.channel != nil)) {
 		root = ws
-	}
-	if root == "" {
-		root = cw.fileRoot()
+		if root == "" {
+			root = cw.fileRoot()
+		}
 	}
 	if g, ok := cw.cfg.FindProviderGroup(provName); ok {
 		if model == "" {

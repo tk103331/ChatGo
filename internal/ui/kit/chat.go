@@ -538,6 +538,8 @@ type ConversationSearchView struct {
 	QueryChanged bool
 	// Chosen is the hit opened this frame, or empty.
 	Chosen string
+	// BodyMatch indicates that the chosen hit came from a message snippet.
+	BodyMatch bool
 }
 
 // ConversationSearch edits a query and lists the hits the caller found.
@@ -584,6 +586,7 @@ func ConversationSearch(c *mgo.Context, query *string, hits []ConversationSearch
 				}
 				if row.Clicked() && !row.IsDisabled() {
 					v.Chosen = hit.ID
+					v.BodyMatch = hit.Snippet != ""
 				}
 				row.Children(func() {
 					mgo.Column(c).Grow(1).MinWidth(0).Children(func() {

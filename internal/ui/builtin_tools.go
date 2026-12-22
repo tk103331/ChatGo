@@ -135,7 +135,11 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 				}
 			}
 			log.Printf("[builtin] commandline command=%q rewritten=%q", in.Command, cmd)
-			out, err := runCommand(ctx, cmd, nil, root)
+			dir, err := conversationToolDir(root, conv...)
+			if err != nil {
+				return "", err
+			}
+			out, err := runCommand(ctx, cmd, nil, dir)
 			log.Printf("[builtin] commandline command=%q out=%q err=%v", in.Command, out, err)
 			return out, err
 		}
@@ -150,7 +154,11 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 			if path == "" {
 				return "", fmt.Errorf("缺少必填参数 path")
 			}
-			abs, err := withinDir(root, path)
+			dir, err := conversationToolDir(root, conv...)
+			if err != nil {
+				return "", err
+			}
+			abs, err := withinDir(dir, path)
 			if err != nil {
 				return "", err
 			}
@@ -242,8 +250,25 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 	}
 }
 
-// fileRoot is the directory file tools are confined to: the active workspace,
-// or the process working directory when none is set.
+// Projectless sessions only need a directory when a tool or ACP process runs.
+// Keep its files across turns without registering the directory as a project.
+func conversationToolDir(root string, conv ...*models.Conversation) (string, error) {
+	if root != "" || len(conv) == 0 || conv[0] == nil {
+		return root, nil
+	}
+	id := conv[0].ID
+	if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+		return "", fmt.Errorf("无效的会话 ID")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".chatgo", "session-files", id)
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
+// fileRoot is the default directory for standalone file operations.
 func (cw *ChatWindow) fileRoot() string {
 	if cw.workspace != "" {
 		return cw.workspace

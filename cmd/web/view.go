@@ -206,6 +206,9 @@ func groupSessions(sessions []sessionSummary) []sessionGroup {
 }
 
 func projectName(workspace string) string {
+	if workspace == "" {
+		return "无项目"
+	}
 	w := strings.TrimRight(strings.TrimSpace(workspace), "/\\")
 	if w == "" {
 		return "未分组"

@@ -269,7 +269,16 @@ func (cw *ChatWindow) contextItems() ([]kit.ContextItem, bool) {
 }
 
 func (cw *ChatWindow) contextItemsMatching(query string) []kit.ContextItem {
-	root := cw.fileRoot()
+	root := cw.workspace
+	if tab := cw.center.activeTab(); cw.mode == modeHome || (tab != nil && tab.Kind == centerCreate) {
+		root = cw.create.ws
+		if root != "" && cw.create.wt != "" && cw.create.wt != createNewWorktree {
+			root = cw.create.wt
+		}
+	}
+	if root == "" {
+		return nil
+	}
 	if cw.mentionRoot != root {
 		cw.mentionRoot = root
 		cw.mentionFiles = listWorkspaceFiles(root)

@@ -823,7 +823,7 @@ func (cw *ChatWindow) webRunACP(ctx context.Context, conv *models.Conversation, 
 	}
 	replyID := conv.Messages[replyIdx].ID
 	workspace := req.Workspace
-	if conn.Cwd != "" {
+	if workspace != "" && conn.Cwd != "" {
 		workspace = conn.Cwd
 	}
 	live.Update(func(c *models.Conversation) {

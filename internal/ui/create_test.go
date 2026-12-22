@@ -108,6 +108,61 @@ func TestCreateTabPreselectsProject(t *testing.T) {
 	}
 }
 
+func TestCreateWithoutProjectFromHomeAndTab(t *testing.T) {
+	for _, home := range []bool{true, false} {
+		dir := t.TempDir()
+		cw := worktreeWindow(t, dir)
+		cm, err := models.NewConversationManagerAt(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cw.convManager = cm
+		project := workspaceConv(t, cm, "project chat", dir)
+		cw.selectConversation(project.ID)
+		cw.cfg.Agents = []config.AgentDef{{Name: "Helper", Workspace: dir}}
+		cw.create.agent = "agent:Helper"
+		cw.leftHidden = true
+		cw.convGit.info[dir] = &convGitInfo{Project: &Project{Main: dir}}
+		cw.create.wt, cw.create.branch, cw.create.newBranch = createNewWorktree, "stale", true
+		if home {
+			cw.mode = modeHome
+		} else {
+			cw.openCreateTab()
+		}
+		tr := cw.tester(1100, 750, "新建 worktree…")
+		if err := tr.Click(filepath.Base(dir)); err != nil {
+			t.Fatal(err)
+		}
+		tr.Frame()
+		if err := tr.Click("无项目"); err != nil {
+			t.Fatalf("select no project (home=%v): %v, %v", home, err, tr.Texts())
+		}
+		tr.Frame()
+		tr.Frame()
+		if cw.create.ws != "" || cw.create.wt != "" || cw.create.branch != "" || cw.create.newBranch || tr.HasText("选择分支") {
+			t.Fatalf("project selection survived clearing (home=%v): %+v", home, cw.create)
+		}
+		cw.draft = "hello"
+		cw.startFromCreate()
+		if cw.cur == nil || cw.cur.ID == project.ID || cw.cur.Workspace != "" || cw.cur.Agent != "agent:Helper" {
+			t.Fatalf("wrong session: %+v", cw.cur)
+		}
+		id := cw.cur.ID
+		cw.waitFor("first reply to finish", func() bool { return !cw.streamingCur() })
+		cw.selectConversation(project.ID)
+		if cw.workspace != dir || chatTabs(cw.center) != 1 {
+			t.Fatal("project lost its tab group")
+		}
+		cw.selectConversation(id)
+		if cw.workspace != "" || cw.gitFor != "" || cw.gitRepo || cw.wt.dir != "" || cw.gg.dir != "" || cw.center != cw.centerStates[centerStateKey("")] {
+			t.Fatal("reopened session inherited project state")
+		}
+		if cw.cur.Workspace != "" || len(cw.cur.Turns) != 1 || cw.cur.Turns[0].User != "hello" {
+			t.Fatalf("first turn not saved: %+v", cw.cur)
+		}
+	}
+}
+
 func TestProjectWorkspacesOnlyListsMainTrees(t *testing.T) {
 	dir := t.TempDir()
 	wt := filepath.Join(t.TempDir(), "linked")

@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"chatgo/internal/capture"
 	"chatgo/internal/config"
+	mtheme "chatgo/internal/ui/theme"
 	"chatgo/pkg/models"
 
 	mgo "github.com/egoist/mygo/ui"
@@ -24,29 +26,20 @@ func TestQuickTaskSummary(t *testing.T) {
 	}
 }
 
-// A captured selection lands in the field as a quote block, and submitting it
-// unchanged does not attach the same text a second time.
-func TestQuickPanelPrefillsSelection(t *testing.T) {
+// A quote can be sent alone or after an instruction. The editor always
+// contains just the user's instruction, even when it repeats the quote.
+func TestQuickPanelQuoteAndInstruction(t *testing.T) {
 	cw := testWindow()
 	qp := newQuickPanel(cw)
-	qp.hasSelection = true
-	qp.selection = capture.Selection{Text: "func main() {\n\tprintln(1)\n}"}
-	qp.prefillSelection()
+	qp.showSelection(capture.Selection{Text: "func main() {\n\tprintln(1)\n}"})
 	want := "> func main() {\n> \tprintln(1)\n> }"
-	if qp.draft != want {
-		t.Fatalf("draft = %q, want %q", qp.draft, want)
+	if got := qp.prompt(); got != want || qp.draft != "" {
+		t.Fatalf("prompt=%q, draft=%q", got, qp.draft)
 	}
-	if !qp.selectionInDraft {
-		t.Fatal("the draft is not marked as carrying the selection")
-	}
-	if got := qp.prompt(); got != want {
-		t.Fatalf("prompt duplicates the selection: %q", got)
-	}
-
-	// A draft the user already typed is left alone.
-	qp.draft = "解释一下"
-	if qp.prefillSelection(); qp.draft != "解释一下" {
-		t.Fatalf("prefill overwrote the draft: %q", qp.draft)
+	qp.draft = "解释一下\n" + want
+	qp.clearSelection()
+	if got := qp.prompt(); got != "解释一下\n"+want {
+		t.Fatalf("removing the quote changed the instruction: %q", got)
 	}
 }
 
@@ -56,24 +49,33 @@ func TestQuickPanelOpensServiceSelection(t *testing.T) {
 	cw := testWindow()
 	qp := newQuickPanel(cw)
 	qp.showSelection(capture.Selection{Text: "hello", Source: capture.SourceService})
-	if qp.draft != "> hello" {
-		t.Fatalf("draft = %q, want the quoted selection", qp.draft)
-	}
-	if !qp.hasSelection || !qp.selectionInDraft {
-		t.Fatalf("selection state: has=%v inDraft=%v", qp.hasSelection, qp.selectionInDraft)
+	if !qp.hasSelection || qp.prompt() != "> hello" || qp.contextLabel() != "来自服务" {
+		t.Fatalf("service selection: %q, prompt=%q", qp.contextLabel(), qp.prompt())
 	}
 }
 
-// A draft that replaces the quote block has the selection attached again on
-// submit.
-func TestQuickPanelReattachesSelection(t *testing.T) {
+func TestQuickPanelEditsQuoteSeparately(t *testing.T) {
 	cw := testWindow()
 	qp := newQuickPanel(cw)
-	qp.hasSelection = true
-	qp.selection = capture.Selection{Text: "hello"}
-	qp.prefillSelection()
-	qp.draft = "解释这段内容"
-	qp.selectionInDraft = false
+	qp.showSelection(capture.Selection{Text: strings.Repeat("字", quickQuoteLimit+50)})
+	qp.mode = quickPanelCompose
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	if !tr.HasText("截取前 6000 字") || qp.prompt() != "> "+strings.Repeat("字", quickQuoteLimit)+"…" {
+		t.Fatal("the preview and prompt must show the same truncation")
+	}
+	tr.Type("解释")
+	if err := tr.Click("编辑引用"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	tr.Key(mgo.Cmd, mgo.KeyA)
+	tr.Type("hello")
+	if err := tr.Click("完成"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	tr.Type("这段内容")
 	if got := qp.prompt(); got != "解释这段内容\n\n> hello" {
 		t.Fatalf("prompt = %q", got)
 	}
@@ -106,6 +108,362 @@ func TestQuickPanelReset(t *testing.T) {
 	}
 	if !qp.focusInput {
 		t.Errorf("reset did not ask for input focus")
+	}
+}
+
+func TestQuickPanelClearProjectAndSubmit(t *testing.T) {
+	cw := worktreeWindow(t, t.TempDir())
+	cm, err := models.NewConversationManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw.convManager = cm
+	cw.cfg.Providers = nil
+	qp := newQuickPanel(cw.ChatWindow)
+	qp.reset()
+	qp.mode = quickPanelCompose
+	qp.workspace = filepath.Join(cw.workspace, "gone")
+	qp.draft = "hello"
+	qp.submit()
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	if !tr.HasText("工作目录不存在") || qp.draft != "hello" {
+		t.Fatalf("invalid directory: %v, draft=%q", tr.Texts(), qp.draft)
+	}
+	if err := tr.Click("清除项目"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if !tr.HasText("无项目") || qp.problem != "" || qp.workspace != "" {
+		t.Fatalf("clear: %v, workspace=%q", tr.Texts(), qp.workspace)
+	}
+	qp.submit()
+	if qp.task == nil || qp.task.Conv == nil || qp.task.Workspace != "" || qp.task.Conv.Workspace != "" {
+		t.Fatalf("projectless task: %+v", qp.task)
+	}
+	cw.waitFor("quick task", func() bool { return !qp.task.running(cw.ChatWindow) })
+	if cw.workspace == "" || cw.cur.ID != "c" {
+		t.Fatal("background task changed the active conversation")
+	}
+}
+
+func TestQuickPanelProjectPickerAndQuote(t *testing.T) {
+	cw := testWindow()
+	qp := newQuickPanel(cw)
+	qp.showSelection(capture.Selection{Text: "a\nb"})
+	if qp.workspace != "" {
+		t.Fatalf("inherited a default directory: %s", qp.workspace)
+	}
+	qp.mode = quickPanelCompose
+	qp.draft += "\n\n翻译"
+	cw.cfg.Workspaces = []string{"/tmp/alpha", "/tmp/beta", "/tmp/gamma"}
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	for _, name := range []string{"无项目", "alpha", "移除引用"} {
+		if err := tr.Click(name); err != nil {
+			t.Fatalf("click %q: %v, %v", name, err, tr.Texts())
+		}
+		tr.Frame()
+	}
+	if qp.workspace != "/tmp/alpha" || qp.prompt() != "翻译" || qp.hasSelection {
+		t.Fatalf("workspace %q, prompt %q", qp.workspace, qp.prompt())
+	}
+	qp.reset()
+	qp.applyCapture(capture.Selection{}, capture.ErrNoSelection, t.TempDir(), nil, "unrelated clipboard text")
+	if qp.workspace == "" || qp.hasSelection {
+		t.Fatal("capturing a directory also included clipboard text")
+	}
+}
+
+func TestQuickPanelLongSelectionFits(t *testing.T) {
+	for _, density := range []mtheme.Density{mtheme.Compact, mtheme.DefaultDensity, mtheme.Comfortable} {
+		cw := testWindow()
+		cw.density = density
+		qp := newQuickPanel(cw)
+		qp.showSelection(capture.Selection{Text: strings.Repeat("long line\n", 200)})
+		qp.mode = quickPanelCompose
+		qp.draft = strings.Repeat("多行输入\n", 50)
+		qp.workspace = "/tmp/" + strings.Repeat("project", 10)
+		tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+		tr.Frame()
+		tr.Frame()
+		for _, name := range []string{"发送", "清除项目", "选择项目", "移除引用"} {
+			b, ok := tr.Find(name)
+			if !ok || b.Y < 0 || b.Y+b.H > quickPanelHeight || b.X+b.W > quickPanelWidth {
+				t.Errorf("%s %s out of bounds: %+v", density, name, b)
+			}
+		}
+	}
+}
+
+func TestQuickPanelRunningFitsDensities(t *testing.T) {
+	for _, density := range []mtheme.Density{mtheme.Compact, mtheme.DefaultDensity, mtheme.Comfortable} {
+		cw := testWindow()
+		cw.density = density
+		qp := newQuickPanel(cw)
+		conv := &models.Conversation{
+			ID: "failed", Title: "失败",
+			Messages: []models.Message{{ID: "u", Role: "user"}, {ID: "r", Role: "assistant", Content: "⚠️ 连接中断，请稍后重试"}},
+		}
+		qp.task = &quickTask{
+			Prompt: strings.Repeat("排查连接问题 ", 20), Agent: "agent:Review",
+			Conv: conv, ReplyIdx: 1, ReplyID: "r", failed: true,
+		}
+		qp.mode = quickPanelRunning
+		tr := mgo.NewTester(qp.view, quickPanelWidth, quickRunningHeight)
+		tr.Frame()
+		tr.Frame()
+		for _, name := range []string{"复制回复", "重新编辑", "新建任务", "在主窗口打开", "重试"} {
+			b, ok := tr.Find(name)
+			if !ok || b.Y < 0 || b.Y+b.H > quickRunningHeight || b.X < 0 || b.X+b.W > quickPanelWidth {
+				t.Errorf("%s: %s %+v (found=%v, texts=%v)", density, name, b, ok, tr.Texts())
+			}
+		}
+	}
+}
+
+func TestQuickPanelKeyboardAndAgentSearch(t *testing.T) {
+	cw := testWindow()
+	for _, name := range []string{"Research", "Code Review", "Agent 3", "Agent 4", "Agent 5", "分析助手"} {
+		cw.cfg.Agents = append(cw.cfg.Agents, config.AgentDef{Name: name})
+	}
+	cw.cfg.QuickPanel.DefaultAgent = "agent:分析助手"
+	cw.cfg.Workspaces = []string{"/alpha", "/beta", "/gamma"}
+	qp := newQuickPanel(cw)
+	qp.showSelection(capture.Selection{Text: "原文"})
+	qp.showCompose()
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	checkChip := func(name string) {
+		t.Helper()
+		b, ok := tr.Find(name)
+		search, _ := tr.Find("搜索 Agent")
+		if !ok || b.X < 0 || b.X+b.W > search.X {
+			t.Fatalf("selected chip %s out of view: %+v, search %+v", name, b, search)
+		}
+	}
+	checkChip("分析助手")
+	click := func(name string) {
+		t.Helper()
+		if err := tr.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tr.Frame()
+	}
+	tr.Type("first")
+	tr.Key(mgo.Shift, mgo.KeyEnter)
+	click("搜索 Agent")
+	tr.Type("Agent 5")
+	tr.Key(0, mgo.KeyEnter)
+	tr.Frame()
+	if qp.agent != "agent:Agent 5" || qp.task != nil {
+		t.Fatalf("agent=%q task=%+v texts=%v", qp.agent, qp.task, tr.Texts())
+	}
+	checkChip("Agent 5")
+	tr.Type("second")
+	for _, picker := range []string{"无项目", "OpenAI · gpt-4", "编辑引用", "搜索 Agent"} {
+		click(picker)
+		tr.Key(0, mgo.KeyEscape)
+		tr.Frame()
+		if qp.mode != quickPanelCompose || qp.quoteOpen {
+			t.Fatalf("Escape on %q closed the wrong layer", picker)
+		}
+		tr.Type("!")
+	}
+	if qp.draft != "first\nsecond!!!!" || qp.selection.Text != "原文" {
+		t.Fatalf("draft=%q, quote=%q", qp.draft, qp.selection.Text)
+	}
+	tr.Key(0, mgo.KeyEscape)
+	if qp.mode != quickPanelHidden {
+		t.Fatal("Escape did not hide the panel")
+	}
+}
+
+func TestQuickPanelSearchArrowNavigation(t *testing.T) {
+	cw := testWindow()
+	cw.cfg.Agents = []config.AgentDef{
+		{Name: "Agent One"}, {Name: "Agent Two"}, {Name: "Agent Three"},
+	}
+	qp := newQuickPanel(cw)
+	qp.showSelection(capture.Selection{Text: "原文"})
+	qp.showCompose()
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	if err := tr.Click("搜索 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	tr.Type("Agent")
+	tr.Frame()
+	tr.Key(0, mgo.KeyDown)
+	tr.Frame()
+	tr.Key(0, mgo.KeyDown)
+	tr.Frame()
+	tr.Key(0, mgo.KeyUp)
+	tr.Frame()
+	tr.Key(0, mgo.KeyEnter)
+	tr.Frame()
+	if qp.agent != "agent:Agent Two" || qp.task != nil {
+		t.Fatalf("agent=%q task=%+v texts=%v", qp.agent, qp.task, tr.Texts())
+	}
+}
+
+func TestQuickPanelQuoteOnlyAndReedit(t *testing.T) {
+	cw := worktreeWindow(t, t.TempDir())
+	cm, err := models.NewConversationManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw.convManager = cm
+	cw.cfg.Providers = nil
+	qp := newQuickPanel(cw.ChatWindow)
+	qp.showSelection(capture.Selection{Text: "a\nb"})
+	qp.showCompose()
+	qp.setWorkspace("")
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	tr.Key(0, mgo.KeyEnter)
+	if qp.task == nil || qp.task.Prompt != "> a\n> b" || qp.mode != quickPanelRunning {
+		t.Fatalf("quote-only submit: %+v", qp.task)
+	}
+	task := qp.task
+	cw.waitFor("quick task", func() bool { return !task.running(cw.ChatWindow) })
+	tr.Frame()
+	if !tr.HasText("已失败") {
+		t.Fatalf("missing failure state: %v", tr.Texts())
+	}
+	if err := tr.Click("重新编辑"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	tr.Type("explain")
+	if qp.task != nil || qp.workspace != "" || qp.prompt() != "explain\n\n> a\n> b" || task.Prompt != "> a\n> b" {
+		t.Fatalf("edited prompt=%q, original=%q workspace=%q", qp.prompt(), task.Prompt, qp.workspace)
+	}
+}
+
+func TestQuickPanelQuoteRowAndRetry(t *testing.T) {
+	cw := worktreeWindow(t, t.TempDir())
+	cm, err := models.NewConversationManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw.convManager = cm
+	cw.cfg.Providers = nil
+	qp := newQuickPanel(cw.ChatWindow)
+	qp.showSelection(capture.Selection{
+		Text: "原文", App: "Very Long Application Name For Testing",
+	})
+	qp.mode = quickPanelCompose
+	qp.setWorkspace("")
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	if !tr.HasText("2 字") || !tr.HasText("原文") {
+		t.Fatalf("quote count or preview missing: %v", tr.Texts())
+	}
+	// The quote count stays visible even when the app name is squeezed.
+	if b, ok := tr.Find("2 字"); !ok || b.X+b.W > quickPanelWidth {
+		t.Fatalf("quote count clipped: %+v", b)
+	}
+
+	// A conversation that could not be created shows the error and can retry.
+	conv, idx, replyID, err := cw.quickConversation(qp.agent, qp.model, "", qp.prompt())
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &quickTask{
+		Prompt: qp.prompt(), Agent: qp.agent, Model: qp.model,
+		Conv: conv, ReplyIdx: idx, ReplyID: replyID,
+	}
+	cw.quickTaskFail(task, os.ErrInvalid)
+	qp.task = task
+	qp.showRunning()
+	tr = mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
+	tr.Frame()
+	if !tr.HasText("已失败") || !tr.HasText("重试") || !tr.HasText("在主窗口打开") {
+		t.Fatalf("failed actions missing: %v", tr.Texts())
+	}
+	if err := tr.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if qp.task == task || qp.task == nil || qp.mode != quickPanelRunning {
+		t.Fatalf("retry did not start a new task: %+v mode=%v", qp.task, qp.mode)
+	}
+	if qp.task.Prompt != "> 原文" {
+		t.Fatalf("retry changed prompt: %q", qp.task.Prompt)
+	}
+	retried := qp.task
+	cw.waitFor("retry task", func() bool { return !retried.running(cw.ChatWindow) })
+}
+
+func TestQuickPanelStreamScrollStopAndCopy(t *testing.T) {
+	cw := testWindow()
+	qp := newQuickPanel(cw)
+	conv := &models.Conversation{ID: "quick", Messages: []models.Message{{ID: "r1", Content: strings.Repeat("一段很长的回复\n\n", 24)}}}
+	task := &quickTask{Conv: conv, ReplyID: "r1", Prompt: "test"}
+	cw.beginStream(conv.ID, task.ReplyID, nil)
+	qp.task = task
+	qp.showRunning()
+	tr := mgo.NewTester(qp.view, quickPanelWidth, quickRunningHeight)
+	tr.Frame()
+	tr.Scroll(200, 140, 0, -220)
+	conv.Messages[0].Content += "**新的内容**"
+	tr.Frame()
+	if err := tr.Click("滚动到底部"); err != nil {
+		t.Fatalf("stream interrupted reading: %v (%v)", err, tr.Texts())
+	}
+	tr.Frame()
+	if tr.HasText("滚动到底部") {
+		t.Fatal("did not return to bottom")
+	}
+	if err := tr.Click("停止"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if !tr.HasText("已停止") || tr.HasText("已完成") || cw.streamingMsg(task.ReplyID) || !tr.HasText("重试") {
+		t.Fatalf("incorrect stop status: %v", tr.Texts())
+	}
+	partial := task.reply().Content
+	task.reply().Content = "⚠️ context canceled"
+	tr.Frame()
+	if err := tr.Click("复制回复"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
+	if tr.Clipboard() != partial || !tr.HasText("已复制") {
+		t.Fatal("copy lost Markdown or feedback")
+	}
+	tr.Advance(2 * time.Second)
+	if !tr.HasText("复制回复") {
+		t.Fatal("copy indicator did not reset")
+	}
+}
+
+func TestQuickTaskPartialFailure(t *testing.T) {
+	cw := testWindow()
+	conv := &models.Conversation{
+		ID:       "partial",
+		Messages: []models.Message{{ID: "r", Role: "assistant", Content: "已生成部分内容"}},
+	}
+	task := &quickTask{Prompt: "继续生成", Conv: conv, ReplyIdx: 0, ReplyID: "r", failed: true}
+	body, hasReply := quickTaskProgress(task, false)
+	if body != "已生成部分内容" || !hasReply {
+		t.Fatalf("partial reply: %q hasReply=%v", body, hasReply)
+	}
+	if got := quickTaskStatus(cw, task); got != "已失败" {
+		t.Fatalf("status = %q, want 已失败", got)
+	}
+	if !quickTaskRetryable(cw, task) {
+		t.Fatal("a partial failure should be retryable")
+	}
+
+	beforeStart := &quickTask{Prompt: "执行", note: "⚠️ 创建工作目录失败", failed: true}
+	if got := quickTaskStatus(cw, beforeStart); got != "已失败" {
+		t.Fatalf("pre-start failure status = %q", got)
+	}
+	if quickTaskStatus(cw, &quickTask{Prompt: "完成", Conv: conv, ReplyIdx: 0, ReplyID: "r"}) != "已完成 · Chat" {
+		t.Fatal("success status changed")
 	}
 }
 
@@ -220,7 +578,7 @@ func TestQuickPanelFavoritesLimitAgents(t *testing.T) {
 	}
 
 	cw.cfg.QuickPanel.Favorites = nil
-	if got := refs(); len(got) != 3 {
+	if got := refs(); len(got) != 3 || got[0] != "agent:Review" {
 		t.Fatalf("all chips = %v", got)
 	}
 }
@@ -475,7 +833,7 @@ func TestQuickRunningCounter(t *testing.T) {
 func TestQuickStartTaskRefusesAtCap(t *testing.T) {
 	cw := testWindow()
 	cw.quickRunning = quickMaxRunning
-	if task := cw.quickStartTask("解释一下", "", "/tmp", "", false); task != nil {
+	if task, err := cw.quickStartTask("解释一下", "", "/tmp", "", false); task != nil || err == nil {
 		t.Fatalf("started a task at the cap: %+v", task)
 	}
 }

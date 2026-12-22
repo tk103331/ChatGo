@@ -396,7 +396,7 @@ func (cw *ChatWindow) agentToolsAndPrompt() ([]tool.BaseTool, string) {
 	if cw.currentApp != "" {
 		einoTools = cw.buildAppTools(cw.currentApp)
 	} else {
-		einoTools = cw.buildEinoTools(cw.selectedToolIDs(), cw.fileRoot(), cw.cur)
+		einoTools = cw.buildEinoTools(cw.selectedToolIDs(), cw.workspace, cw.cur)
 	}
 	systemPrompt := cw.systemPrompt
 	if systemPrompt == "" {

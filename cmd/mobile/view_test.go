@@ -1181,6 +1181,20 @@ func TestChatToolsMenuListsProjectTools(t *testing.T) {
 	}
 }
 
+func TestChatToolsWithoutProjectIgnoresSoleWorkspace(t *testing.T) {
+	a := testApp()
+	a.client = mobileapi.New("http://127.0.0.1:1", "t", "d1")
+	a.connected, a.eventsConnected = true, true
+	a.screen, a.chatToolsOpen = screenChat, true
+	a.workspaces = []string{"/work/alpha"}
+	a.conv.Workspace = ""
+	tr := ui.NewTester(a.view, 390, 844)
+	tr.Advance(20 * time.Millisecond)
+	if !tr.HasText("此会话没有工作目录") {
+		t.Fatalf("projectless session borrowed a directory: %v", tr.Texts())
+	}
+}
+
 // Tools opened from a conversation go back to it, not to the project list.
 func TestProjectToolsReturnToChat(t *testing.T) {
 	a := testApp()

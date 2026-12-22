@@ -40,6 +40,27 @@ func exampleAgentBin(t *testing.T) string {
 	return bin
 }
 
+func TestACPWithoutProjectUsesSessionDirectory(t *testing.T) {
+	bin := exampleAgentBin(t)
+	cw := testWindow()
+	installQueue(t, cw)
+	defer cw.acpShutdown()
+	cw.workspace = t.TempDir()
+	conv := &models.Conversation{ID: "projectless-acp", Agent: "acp:ExampleAgent"}
+	conn := config.ACPConnection{Name: "ExampleAgent", Command: bin, Cwd: cw.workspace}
+	rt, err := cw.acpEnsureSession(conv, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := rt.cmd.Dir
+	if dir == cw.workspace || !filepath.IsAbs(dir) || conv.Workspace != "" {
+		t.Fatalf("ACP dir=%q, active project=%q, conversation project=%q", dir, cw.workspace, conv.Workspace)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("missing ACP working directory %q: %v", dir, err)
+	}
+}
+
 // The first turn's streamed text must land on the reply: the greeting mark
 // has to clear before the Prompt request is sent, not after it returns.
 func TestACPFirstReplySurvivesTheGreetingWindow(t *testing.T) {
@@ -66,7 +87,9 @@ func TestACPFirstReplySurvivesTheGreetingWindow(t *testing.T) {
 	})
 	cw.cur = conv
 
-	cw.acpChatStart(conv, "ExampleAgent", 0, "hello")
+	cw.retainLocalRun(conv.ID)
+	cw.beginReply(conv, 0, nil)
+	cw.acpChatStart(t.Context(), conv, "ExampleAgent", "reply-1", "hello")
 
 	// The turn streams for a few seconds; wait for the reply to carry text.
 	// The greeting bug left Content empty forever, so the wait fails on

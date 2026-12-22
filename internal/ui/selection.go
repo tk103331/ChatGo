@@ -144,9 +144,7 @@ func (cw *ChatWindow) loadChatSelection() {
 func (cw *ChatWindow) saveChatSelection() {
 	cw.cfg.Chat.Provider = cw.provider
 	cw.cfg.Chat.Model = cw.model
-	if cw.workspace != "" {
-		cw.cfg.Chat.Workspace = cw.workspace
-	}
+	cw.cfg.Chat.Workspace = cw.workspace
 	cw.cfg.Chat.BuiltinTools = nil
 	for _, name := range cw.visibleBuiltinToolNames() {
 		if cw.toolEnabled("builtin:" + name) {
