@@ -87,13 +87,21 @@ func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 				active = tab != nil && &tab.msgList == list
 			}
 			list.findBar(c, msgs, active)
+			nav := list.nav.update(msgs)
 			res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
 				ID:    func(i int) string { return msgs[i].ID },
 				Date:  func(i int) time.Time { return msgs[i].Timestamp },
 				Label: func(i int) string { return msgs[i].Role },
 				Empty: func() { cw.emptyConversation(c) },
 			}, row)
-			res.Element.Grow(1).MinHeight(0)
+			if len(nav) >= 2 {
+				mgo.Row(c).Grow(1).MinHeight(0).AlignItems(mgo.Stretch).Children(func() {
+					cw.chatNavRail(c, list, nav)
+					res.Element.Grow(1).MinHeight(0)
+				})
+			} else {
+				res.Element.Grow(1).MinHeight(0)
+			}
 			cw.acpPermissionPanel(c)
 			cw.askQuestionPanel(c)
 			cw.planPanel(c)
@@ -187,14 +195,14 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 		Disabled:    initializing,
 		Tools: func() {
 			if cw.isACP() {
-				cw.contextButton(c, false)
+				cw.contextButton(c)
 				cw.acpControls(c)
 				return
 			}
 			if cw.isExternalAgent() {
 				return
 			}
-			cw.contextButton(c, true)
+			cw.contextButton(c)
 			cw.modelSelector(c)
 			cw.toolsMenu(c)
 		},

@@ -60,6 +60,9 @@ func (cw *ChatWindow) showMainWindow() {
 	cw.winMu.Lock()
 	w := cw.window
 	cw.winMu.Unlock()
+	if w != nil && w.IsDestroyed() {
+		w = cw.newMainWindow()
+	}
 	if w == nil || w.IsDestroyed() {
 		return
 	}

@@ -31,6 +31,9 @@ func (s *MessageListState) HoldPlace() { s.list.HoldPlace() }
 // AtEnd reports whether the newest message is in view.
 func (s *MessageListState) AtEnd() bool { return s.list.AtEnd() }
 
+// Visible returns the first and last message rows shown in the last frame.
+func (s *MessageListState) Visible() (first, last int) { return s.list.Visible() }
+
 // MessageListOptions configure a MessageList.
 type MessageListOptions struct {
 	// ID returns message i's stable identity; required.

@@ -20,6 +20,7 @@ type chatListState struct {
 	kit.MessageListState
 	convID        string
 	find          chatFind
+	nav           chatNav
 	edit          *chatEdit
 	focusComposer bool
 	jumpID        string

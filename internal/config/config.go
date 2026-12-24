@@ -13,6 +13,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	QuickChatContinue = "continue"
+	QuickChatNew      = "new"
+)
+
 // Config represents the application configuration
 type Config struct {
 	Providers         []Provider      `yaml:"providers"`
@@ -27,8 +32,11 @@ type Config struct {
 	Density           string          `yaml:"density,omitempty"`
 	Locale            string          `yaml:"locale,omitempty"`
 	QuickChatShortcut string          `yaml:"quick_chat_shortcut,omitempty"`
-	ShowTrayIcon      bool            `yaml:"show_tray_icon"`
-	RunInBackground   bool            `yaml:"run_in_background"`
+	// QuickChatAction is what the compact chat shortcut does when it opens:
+	// "continue" (default) resumes the last conversation, "new" starts one.
+	QuickChatAction string `yaml:"quick_chat_action,omitempty"`
+	ShowTrayIcon    bool   `yaml:"show_tray_icon"`
+	RunInBackground bool   `yaml:"run_in_background"`
 	// WebEnabled starts the local browser UI with the app. Off by default:
 	// enabling it is an explicit opt-in.
 	WebEnabled bool `yaml:"web_enabled,omitempty"`

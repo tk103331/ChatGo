@@ -11,7 +11,6 @@ import (
 
 	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
-	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -148,84 +147,19 @@ func (cw *ChatWindow) selectSkill(id string) {
 	cw.invalidate()
 }
 
-// contextButton opens the reference picker from the composer's leading +:
-// external files and directories, plus an open Webview when allowed.
-func (cw *ChatWindow) contextButton(c *mgo.Context, allowWebview bool) {
+// contextButton opens the system file picker from the composer's leading +.
+func (cw *ChatWindow) contextButton(c *mgo.Context) {
 	b := kit.IconButton(c, icons.Must("plus"), "添加引用", kit.IconButtonOptions{
 		Variant: kit.Ghost,
 	})
-	open := mgo.Local(b, "chatgo.contextbutton", func() bool { return false })
-	mode := mgo.Local(b, "chatgo.contextmode", func() string { return "" })
 	if b.Clicked() {
-		*open = !*open
-		if *open {
-			*mode = ""
-		}
+		cw.pickExternalFiles()
 	}
-	title := "添加引用"
-	if allowWebview && *mode == "webview" {
-		title = "选择 Webview"
-	}
-	kit.Popover(c, b, open, kit.PopoverOptions{
-		Title: title, Width: 360, Up: true,
-	}, func() {
-		u := mcore.Density(c).Unit()
-		k := mcore.Tokens(c)
-		caption := mcore.FontSize(c, mtheme.CaptionSize)
-		row := func(icon, label, detail string, onClick func()) {
-			b := mgo.ButtonBase(c).FillWidth().MinHeight(mcore.Density(c).ControlHeight()).
-				Padding(u, u*2).Gap(u).AlignItems(mgo.Center).Justify(mgo.Start).
-				Radius(mtheme.ControlRadius).Label(label)
-			if b.Hovered() {
-				b.Background(k.SurfaceHover)
-			}
-			b.Children(func() {
-				mgo.Icon(c, icons.Must(icon)).Size(14, 14).
-					TextColor(k.TextMuted).Shrink(0)
-				mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
-					mgo.Text(c, label).SingleLine().Ellipsis("…")
-					if detail != "" {
-						mgo.Text(c, detail).SingleLine().Ellipsis("…").
-							FontSize(caption).TextColor(k.TextMuted)
-					}
-				})
-			})
-			if b.Clicked() {
-				onClick()
-			}
-		}
-
-		if allowWebview && *mode == "webview" {
-			row("chevron-left", "返回", "", func() { *mode = "" })
-			for _, tab := range cw.userWebTabs() {
-				if tab.Web == nil {
-					continue
-				}
-				web := tab.Web
-				row("globe", "webview:"+web.ID, web.Title+" · "+web.URL, func() {
-					cw.insertContextMention(kit.ContextItem{
-						ID: "webview:" + web.ID, Label: "webview:" + web.ID,
-						Kind: kit.ContextWeb,
-					})
-					*open = false
-				})
-			}
-			return
-		}
-
-		row("file", "外部文件", "从系统文件浏览器选择文件", func() {
-			*open = false
-			cw.pickExternalFiles()
-		})
-		row("folder", "外部目录", "从系统文件浏览器选择目录", func() {
-			*open = false
-			cw.pickExternalDirectory()
-		})
-		if allowWebview && len(cw.userWebTabs()) > 0 {
-			row("globe", "Webview", "引用当前打开的网页", func() { *mode = "webview" })
-		}
-	})
 }
+
+// openFilesDialog opens the native file picker. Tests replace it to inspect
+// the request without showing a dialog.
+var openFilesDialog = mygo.Dialog.Open
 
 // pickExternalFiles opens the system file browser and adds every chosen file.
 func (cw *ChatWindow) pickExternalFiles() {
@@ -233,7 +167,7 @@ func (cw *ChatWindow) pickExternalFiles() {
 	w := cw.window
 	cw.winMu.Unlock()
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		paths, err := openFilesDialog(mygo.OpenDialogOptions{
 			Parent: w, Title: "选择外部文件", Multiple: true,
 		})
 		if err != nil || len(paths) == 0 {
@@ -247,25 +181,40 @@ func (cw *ChatWindow) pickExternalFiles() {
 	}()
 }
 
-// pickExternalDirectory opens the system directory browser and adds it.
-func (cw *ChatWindow) pickExternalDirectory() {
-	cw.pickDirectory("选择外部目录", func(path string) { cw.addExternalContext(path) })
-}
-
 func (cw *ChatWindow) addExternalContext(path string) {
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return
+	}
 	label := cw.workspaceRel(path)
 	kind := contextKindOf(filepath.Base(path))
-	if info, err := os.Stat(path); err == nil && info.IsDir() {
-		kind = kit.ContextDirectory
-	}
 	cw.insertContextMention(kit.ContextItem{ID: label, Label: label, Kind: kind})
 }
 
 func (cw *ChatWindow) contextItems() ([]kit.ContextItem, bool) {
-	items := cw.contextItemsMatching(mentionQuery(cw.draft))
-	pluginItems, loading := cw.pluginContextItems(mentionQuery(cw.draft))
-	out := append([]kit.ContextItem(nil), items...)
+	query := mentionQuery(cw.draft)
+	items := cw.contextItemsMatching(query)
+	web := cw.webContextItems(query)
+	pluginItems, loading := cw.pluginContextItems(query)
+	out := make([]kit.ContextItem, 0, len(items)+len(web)+len(pluginItems))
+	out = append(out, items...)
+	out = append(out, web...)
 	return append(out, pluginItems...), loading
+}
+
+// webContextItems keeps open pages reachable in the @ picker without a
+// separate popover on the attachment button.
+func (cw *ChatWindow) webContextItems(query string) []kit.ContextItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []kit.ContextItem
+	for _, tab := range cw.userWebTabs() {
+		web := tab.Web
+		label := "webview:" + web.ID
+		if q != "" && !strings.Contains(strings.ToLower(label+" "+web.Title+" "+web.URL), q) {
+			continue
+		}
+		out = append(out, kit.ContextItem{ID: label, Label: label, Kind: kit.ContextWeb})
+	}
+	return out
 }
 
 func (cw *ChatWindow) contextItemsMatching(query string) []kit.ContextItem {

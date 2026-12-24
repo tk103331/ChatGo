@@ -526,14 +526,14 @@ func (cw *ChatWindow) startComposer(c *mgo.Context, placeholder string, start fu
 		MaxHeight:   180,
 		Tools: func() {
 			if cw.createIsACP() {
-				cw.contextButton(c, false)
+				cw.contextButton(c)
 				cw.createACPControls(c)
 				return
 			}
 			if cw.createIsExternalAgent() {
 				return
 			}
-			cw.contextButton(c, true)
+			cw.contextButton(c)
 			cw.modelSelector(c)
 			cw.toolsMenu(c)
 		},

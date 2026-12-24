@@ -253,12 +253,14 @@ mobile signing.
 - **Enter**: send
 - **Shift + Enter**: new line
 - **Cmd/Ctrl + F** opens your recent questions. Use **↑ / ↓** to select a question and **Enter** to jump to it. Once you type a search term, **Enter** moves to the next match and **Shift + Enter** to the previous one. Press **Esc** to return to the composer.
-- **Cmd/Ctrl + Shift + Space**: open the compact chat window (unchanged)
+- **Cmd/Ctrl + Shift + Space**: open the compact chat window. Its title bar has a new-chat button; choose **Continue last conversation** or **New conversation** for the shortcut in **Settings → Shortcuts**
 - **Cmd/Ctrl + Shift + K**: open the quick task panel (change it in Settings → Shortcuts)
 
 ### Find and quote messages
 
 Click a message excerpt in sidebar search to jump to that message. Search counts matching messages and uses the Markdown source of user messages and final replies. Each chat tab keeps its own search and reading position.
+
+Long conversations show question ticks on the left; hover a tick to preview the question and its reply summary, or click it to jump to that turn.
 
 Hover over a message and click the reply arrow to quote it above your draft. Click the preview to jump to the original or `×` to remove the quote. ChatGo appends the Markdown quote after your question when you send it. The preview indicates when a quote is clipped to the first 6,000 characters.
 

@@ -354,6 +354,10 @@ func (cw *ChatWindow) quickChatShortcut() string {
 	return defaultQuickShortcut
 }
 
+func (cw *ChatWindow) quickChatStartsNew() bool {
+	return cw.cfg.QuickChatAction == config.QuickChatNew
+}
+
 // quickPanelShortcut is the configured accelerator for the quick task panel.
 func (cw *ChatWindow) quickPanelShortcut() string {
 	if s := strings.TrimSpace(cw.cfg.QuickPanel.Shortcut); s != "" {
@@ -464,20 +468,7 @@ func (cw *ChatWindow) Show() {
 			log.Printf("a2ui web scheme: %v", err)
 		}
 	}
-	w := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "ChatGo",
-		Width:         1000,
-		Height:        700,
-		MinWidth:      720,
-		MinHeight:     520,
-		TitleBarStyle: mygo.TitleBarHiddenInset,
-		Content:       mgo.View(cw.view),
-	})
-	cw.winMu.Lock()
-	cw.window = w
-	cw.winMu.Unlock()
-	cw.initA2UI(w)
-	_ = w.SetIcon(assets.LogoPNG())
+	cw.newMainWindow()
 	_ = mygo.App.Dock.SetIcon(assets.LogoPNG())
 	cw.applyQuickShortcut()
 	cw.syncTray()
@@ -511,17 +502,6 @@ func (cw *ChatWindow) Show() {
 	if cw.cfg.Relay.Enabled {
 		cw.startRelayService()
 	}
-	w.OnClose(func(e *mygo.CloseEvent) {
-		if !cw.cfg.RunInBackground {
-			return
-		}
-		if cw.quitting {
-			cw.quitting = false
-			return
-		}
-		e.PreventDefault()
-		w.Hide()
-	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		cw.quitting = true
 		// Kill the coding CLIs here: a child that ignores the parent's death
@@ -551,6 +531,49 @@ func (cw *ChatWindow) Show() {
 			cw.openNormal()
 		}
 	})
+}
+
+// newMainWindow creates the main window and binds its close behavior. It is
+// also called when a destroyed window is brought back from the taskbar or
+// tray while the app is still running.
+func (cw *ChatWindow) newMainWindow() *mygo.Window {
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title:         "ChatGo",
+		Width:         1000,
+		Height:        700,
+		MinWidth:      720,
+		MinHeight:     520,
+		TitleBarStyle: mygo.TitleBarHiddenInset,
+		Content:       mgo.View(cw.view),
+	})
+	cw.winMu.Lock()
+	cw.window = w
+	cw.winMu.Unlock()
+	cw.initA2UI(w)
+	_ = w.SetIcon(assets.LogoPNG())
+	w.OnClose(func(e *mygo.CloseEvent) { cw.handleMainWindowClose(w, e) })
+	return w
+}
+
+// quitApp asks the application to quit; tests replace it.
+var quitApp = mygo.App.Quit
+
+// handleMainWindowClose keeps the main window hidden in background mode, or
+// quits the whole app when the window closes. Closing a visible main window
+// must not leave a hidden quick panel keeping a dead process alive.
+func (cw *ChatWindow) handleMainWindowClose(w *mygo.Window, e *mygo.CloseEvent) {
+	if cw.quitting {
+		cw.quitting = false
+		return
+	}
+	e.PreventDefault()
+	if cw.cfg.RunInBackground {
+		if w != nil {
+			w.Hide()
+		}
+		return
+	}
+	quitApp()
 }
 
 // applyQuickShortcut registers the configured accelerator, replacing any
@@ -669,8 +692,12 @@ func (cw *ChatWindow) view(c *mgo.Context) {
 // slim title bar carrying the button back to the full interface.
 
 func (cw *ChatWindow) quickView(c *mgo.Context) {
-	if cw.mode != modeChat {
-		cw.newConversation()
+	if cw.mode != modeChat || cw.cur == nil {
+		if cw.quickChatStartsNew() {
+			cw.newQuickConversation()
+		} else {
+			cw.resumeQuickConversation()
+		}
 	}
 	mgo.Column(c).Fill().AlignItems(mgo.Stretch).Children(func() {
 		cw.quickBar(c)
@@ -694,6 +721,9 @@ func (cw *ChatWindow) quickBar(c *mgo.Context) {
 		mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent)
 		mgo.Text(c, cw.windowTitle()).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).
 			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		if mcore.IconAction(c, icons.Must("plus"), "新建会话").Tooltip("新建会话").Clicked() {
+			cw.newQuickConversation()
+		}
 		cw.msgList.findButton(c)
 		if mcore.IconAction(c, icons.Must("maximize"), "切换到常规界面").Clicked() {
 			cw.toggleQuickMode()
@@ -715,12 +745,57 @@ func (cw *ChatWindow) toggleQuickMode() {
 	cw.invalidate()
 }
 
-// openQuick shows the window in the focused quick interface.
+// openQuick shows the window in the focused quick interface, either
+// continuing the last conversation or starting a new one as configured.
 func (cw *ChatWindow) openQuick() {
 	if !cw.quickMode {
 		cw.toggleQuickMode()
 	}
+	if cw.quickChatStartsNew() {
+		cw.newQuickConversation()
+	} else {
+		cw.resumeQuickConversation()
+	}
 	cw.showMainWindow()
+}
+
+// newQuickConversation starts a fresh chat in the focused interface. The
+// outgoing conversation keeps its draft, and the new composer is focused.
+func (cw *ChatWindow) newQuickConversation() {
+	from := ""
+	if cw.cur != nil {
+		from = cw.cur.ID
+	}
+	if !cw.newConversationIn(cw.workspace, "") {
+		return
+	}
+	if from != "" {
+		cw.switchDraft(from, cw.cur.ID)
+	}
+	cw.msgList = chatListState{convID: cw.cur.ID, focusComposer: true}
+}
+
+// resumeQuickConversation shows the current chat, or the most recent saved
+// one when no chat is active yet.
+func (cw *ChatWindow) resumeQuickConversation() {
+	if cw.mode == modeChat && cw.cur != nil {
+		return
+	}
+	if cw.cur != nil {
+		cw.mode = modeChat
+		cw.focusConvTab(cw.cur)
+		return
+	}
+	// Keep a prompt typed on the welcome page by starting a chat with it.
+	if cw.mode == modeHome && strings.TrimSpace(cw.draft) != "" {
+		cw.newQuickConversation()
+		return
+	}
+	if len(cw.convs) > 0 {
+		cw.selectConversation(cw.convs[0].ID)
+		return
+	}
+	cw.newQuickConversation()
 }
 
 // openNormal shows the window in the full interface.

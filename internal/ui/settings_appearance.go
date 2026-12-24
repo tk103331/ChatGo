@@ -44,6 +44,24 @@ func (cw *ChatWindow) shortcutTab(c *mgo.Context) {
 					cw.toast("已恢复默认快捷键", mcore.SeveritySuccess)
 				}
 			})
+			action := 0
+			if cw.quickChatStartsNew() {
+				action = 1
+			}
+			mgo.Text(c, "按快捷键打开时").FontSize(small).TextColor(k.TextMuted)
+			kit.SegmentedControl(c, &action, []kit.Segment{
+				{Label: "继续上次会话"}, {Label: "新建会话"},
+			}, kit.SegmentedControlOptions{Label: "快捷对话打开时的默认行为", Equal: true})
+			if (action == 1) != cw.quickChatStartsNew() {
+				cw.cfg.QuickChatAction = config.QuickChatContinue
+				if action == 1 {
+					cw.cfg.QuickChatAction = config.QuickChatNew
+				}
+				_ = config.SaveConfig(cw.cfg)
+				cw.toast("快捷对话默认行为已更新", mcore.SeveritySuccess)
+			}
+			mgo.Text(c, "「继续上次会话」会回到当前或最近的会话；「新建会话」每次按快捷键都会开始一个新对话。").
+				FontSize(small).TextColor(k.TextMuted)
 
 			mgo.Text(c, "快捷任务浮窗").FontSize(small).TextColor(k.TextMuted)
 			if f.panelErr != "" {
