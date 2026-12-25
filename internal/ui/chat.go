@@ -88,19 +88,22 @@ func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 			}
 			list.findBar(c, msgs, active)
 			nav := list.nav.update(msgs)
-			res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
-				ID:    func(i int) string { return msgs[i].ID },
-				Date:  func(i int) time.Time { return msgs[i].Timestamp },
-				Label: func(i int) string { return msgs[i].Role },
-				Empty: func() { cw.emptyConversation(c) },
-			}, row)
+			messageList := func() {
+				res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
+					ID:    func(i int) string { return msgs[i].ID },
+					Date:  func(i int) time.Time { return msgs[i].Timestamp },
+					Label: func(i int) string { return msgs[i].Role },
+					Empty: func() { cw.emptyConversation(c) },
+				}, row)
+				res.Element.Grow(1).MinHeight(0)
+			}
 			if len(nav) >= 2 {
 				mgo.Row(c).Grow(1).MinHeight(0).AlignItems(mgo.Stretch).Children(func() {
 					cw.chatNavRail(c, list, nav)
-					res.Element.Grow(1).MinHeight(0)
+					messageList()
 				})
 			} else {
-				res.Element.Grow(1).MinHeight(0)
+				messageList()
 			}
 			cw.acpPermissionPanel(c)
 			cw.askQuestionPanel(c)

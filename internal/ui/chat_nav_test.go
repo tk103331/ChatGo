@@ -92,6 +92,40 @@ func TestChatNavPreviewFitsCompactWindow(t *testing.T) {
 	}
 }
 
+func TestChatNavKeepsListHeightOnJump(t *testing.T) {
+	cw := testWindow()
+	cw.mode, cw.quickMode = modeChat, true
+	now := time.Now()
+	conv := &models.Conversation{ID: "nav-tall", Title: "导航高度"}
+	for i := 1; i <= 3; i++ {
+		conv.Messages = append(conv.Messages,
+			models.Message{ID: fmt.Sprintf("u%d", i), Role: "user", Content: fmt.Sprintf("问题 %d", i), Timestamp: now},
+			models.Message{ID: fmt.Sprintf("a%d", i), Role: "assistant",
+				Content: fmt.Sprintf("第 %d 轮开头。", i) + strings.Repeat("补充说明一段话。", 24), Timestamp: now},
+		)
+	}
+	cw.cur, cw.convs = conv, []models.Conversation{*conv}
+	tr := mgo.NewTester(cw.view, 600, 800)
+	for range 4 {
+		tr.Frame()
+	}
+	if err := tr.Click("跳转到提问：问题 1"); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	jump, ok := tr.Find("回到最新")
+	if !ok {
+		t.Fatalf("jump-to-latest button missing after jumping to the first turn: %v", tr.Texts())
+	}
+	// The list must fill the space above the composer; the floating button
+	// belongs near the bottom of that area, not just below the message text.
+	if jump.Y < 540 || jump.Y+jump.H > 720 {
+		t.Fatalf("message list did not fill the reading area: button=%+v", jump)
+	}
+}
+
 func TestChatNavRowsCompressAndSample(t *testing.T) {
 	rows, rowH := chatNavRows(5, 100)
 	if len(rows) != 5 || rows[0] != 0 || rows[4] != 4 || rowH != chatNavRowH {
