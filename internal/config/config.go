@@ -1038,6 +1038,7 @@ func GetAvailableBuiltinTools() []string {
 		"webview",
 		"knowledge_search",
 		"memory",
+		"browser",
 		"subagent",
 		"update_plan",
 		"ask_question",
@@ -1061,6 +1062,7 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"webview":            "WebView 浏览器",
 		"knowledge_search":   "知识库检索",
 		"memory":             "长期记忆",
+		"browser":            "浏览器扩展",
 		"subagent":           "子代理",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
@@ -1088,6 +1090,7 @@ func GetBuiltinToolDescription(toolType string) string {
 		"webview":            "WebView - Open a URL or local HTML in the app's web view, read the page, click and type in it",
 		"knowledge_search":   "Knowledge Search - Search the local knowledge bases built from indexed text documents, returning the matching passages with their source",
 		"memory":             "Memory - Save, search, list or forget long-term memories (preferences, project facts, decisions) scoped to the workspace and agent",
+		"browser":            "Browser Relay - Drive the user's Chrome/Edge through the ChatGo browser extension (open, snapshot, click, type, screenshot)",
 		"subagent":           "Subagent - Delegate a self-contained task to a child conversation with its own context window and tools, and get its final answer",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
@@ -1126,6 +1129,8 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 		return []string{"knowledge_base", "top_k"}
 	case "memory":
 		return []string{"top_k"}
+	case "browser":
+		return []string{}
 	case "subagent":
 		return []string{}
 	case "update_plan":

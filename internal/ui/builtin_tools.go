@@ -72,6 +72,16 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"durability": {Type: schema.String, Desc: "permanent 或 temporary，可选"},
 			"tags":       {Type: schema.Array, Desc: "标签列表，可选"},
 		}
+	case "browser":
+		return map[string]*schema.ParameterInfo{
+			"action": {Type: schema.String, Desc: "操作：status / open / snapshot / click / type / screenshot", Required: true},
+			"url":    {Type: schema.String, Desc: "action=open 时要打开的地址"},
+			"ref":    {Type: schema.String, Desc: "snapshot 返回的元素引用，如 e12"},
+			"text":   {Type: schema.String, Desc: "action=type 时要输入的文字"},
+			"tab_id": {Type: schema.Integer, Desc: "浏览器标签页 ID，可选（open 会返回）"},
+			"enter":  {Type: schema.Boolean, Desc: "action=type 后是否按回车"},
+			"format": {Type: schema.String, Desc: "action=screenshot 时的格式：png（默认）或 jpeg"},
+		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{
 			"task":      {Type: schema.String, Desc: "交给子代理的完整任务说明（子代理看不到当前对话，需要把所有必要背景写清楚）", Required: true},
@@ -255,6 +265,8 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.knowledgeSearchTool(tool.Config)
 	case "memory":
 		return cw.memoryTool(tool.Config, conv...)
+	case "browser":
+		return cw.browserTool(conv...)
 	case "subagent":
 		return cw.subagentTool(env, conv...)
 	case "ask_question":

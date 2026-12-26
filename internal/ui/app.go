@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"chatgo/internal/browserrelay"
 	"chatgo/internal/capture"
 	"chatgo/internal/config"
 	"chatgo/internal/hooks"
@@ -97,6 +98,8 @@ type ChatWindow struct {
 	memStore *memstore.Store
 	// usageStore records auxiliary model calls (titles, summaries, ...).
 	usageStore *usagestore.Store
+	// browserHub is the local bridge the browser extension connects to.
+	browserHub *browserrelay.Hub
 	// msgIndex is the SQLite FTS5 message index for sidebar search.
 	msgIndex      *msgindex.Index
 	msgIndexReady atomic.Bool
@@ -480,6 +483,7 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.plugins.RemoveLegacyBuiltin()
 	cw.syncPluginChannelTypes()
 	cw.reloadConvs()
+	cw.startBrowserRelay()
 	go cw.startMessageIndex()
 	// Load the skill bodies once on the main thread: background tasks read
 	// them to build their system prompt.

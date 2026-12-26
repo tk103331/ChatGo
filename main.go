@@ -2,6 +2,7 @@ package main
 
 import (
 	"chatgo/internal/backupcli"
+	"chatgo/internal/browsercli"
 	"chatgo/internal/config"
 	"chatgo/internal/mcpcli"
 	"chatgo/internal/plugincli"
@@ -32,6 +33,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if err := backupcli.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "browser" {
+		if err := browsercli.Run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
