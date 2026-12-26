@@ -956,6 +956,7 @@ func GetAvailableBuiltinTools() []string {
 		"webview",
 		"knowledge_search",
 		"memory",
+		"subagent",
 		"update_plan",
 		"ask_question",
 		"a2ui",
@@ -978,6 +979,7 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"webview":            "WebView 浏览器",
 		"knowledge_search":   "知识库检索",
 		"memory":             "长期记忆",
+		"subagent":           "子代理",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
 		"a2ui":               "A2UI 界面",
@@ -1004,6 +1006,7 @@ func GetBuiltinToolDescription(toolType string) string {
 		"webview":            "WebView - Open a URL or local HTML in the app's web view, read the page, click and type in it",
 		"knowledge_search":   "Knowledge Search - Search the local knowledge bases built from indexed text documents, returning the matching passages with their source",
 		"memory":             "Memory - Save, search, list or forget long-term memories (preferences, project facts, decisions) scoped to the workspace and agent",
+		"subagent":           "Subagent - Delegate a self-contained task to a child conversation with its own context window and tools, and get its final answer",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
 		"a2ui":               "A2UI - Render a declarative interactive interface (cards, forms, charts) in the conversation. Provide a flat component list with a root component; the app draws it with its own widgets",
@@ -1041,6 +1044,8 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 		return []string{"knowledge_base", "top_k"}
 	case "memory":
 		return []string{"top_k"}
+	case "subagent":
+		return []string{}
 	case "update_plan":
 		return []string{}
 	case "ask_question":
@@ -1515,6 +1520,8 @@ func defaultBuiltinTool(toolType string) BuiltinTool {
 	case "memory":
 		t.Enabled = true
 		t.Config = map[string]string{"top_k": "5"}
+	case "subagent":
+		t.Enabled = true
 	case "update_plan":
 		// On by default: a plan the agent cannot record is a plan it never
 		// shows the user.

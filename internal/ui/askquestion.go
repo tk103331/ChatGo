@@ -38,6 +38,8 @@ type builtinToolEnv struct {
 	ask func(ctx context.Context, items []*askQuestionItem) (string, error)
 	// tools overrides the agent or global tool list for this turn.
 	tools []string
+	// depth is the subagent nesting level: 0 for the top-level conversation.
+	depth int
 }
 
 // askQuestion is one pending ask from an agent, blocking its tool call until
@@ -130,31 +132,43 @@ func (cw *ChatWindow) askQuestionTool(env *builtinToolEnv, conv ...*models.Conve
 			// hang the tool call forever.
 			return "", fmt.Errorf("当前没有可交互界面，无法向用户提问，请自行判断后继续")
 		}
-		reply := make(chan string, 1)
-		ready := make(chan struct{})
-		cw.postMain(func() {
-			defer close(ready)
-			if convID == "" && cw.cur != nil {
-				convID = cw.cur.ID
-			}
-			cw.askQ = &askQuestion{items: items, reply: reply, convID: convID}
-			cw.invalidate()
-			cw.notifyAttention(convID, "Agent 提问", items[0].question)
-		})
-		<-ready
+		return cw.askInPanel(ctx, convID, "Agent 提问", items)
+	}
+}
 
-		ctx, cancel := context.WithTimeout(ctx, askQuestionTimeout)
-		defer cancel()
-		select {
-		case answer := <-reply:
-			return answer, nil
-		case <-ctx.Done():
-			cw.postMain(func() {
-				cw.askQ = nil
-				cw.invalidate()
-			})
-			return "", fmt.Errorf("提问未获回答")
+// askInPanel shows the desktop question card for convID and waits for an
+// answer. It is shared by ask_question and subagent tools so a child
+// conversation's question (or tool approval) is shown while its parent chat
+// is on screen.
+func (cw *ChatWindow) askInPanel(ctx context.Context, convID, title string, items []*askQuestionItem) (string, error) {
+	if len(items) == 0 {
+		return "", fmt.Errorf("没有问题可提问")
+	}
+	reply := make(chan string, 1)
+	ready := make(chan struct{})
+	cw.postMain(func() {
+		defer close(ready)
+		if convID == "" && cw.cur != nil {
+			convID = cw.cur.ID
 		}
+		q := &askQuestion{title: title, items: items, reply: reply, convID: convID}
+		cw.askQ = q
+		cw.invalidate()
+		cw.notifyAttention(convID, title, items[0].question)
+	})
+	<-ready
+
+	waitCtx, cancel := context.WithTimeout(ctx, askQuestionTimeout)
+	defer cancel()
+	select {
+	case answer := <-reply:
+		return answer, nil
+	case <-waitCtx.Done():
+		cw.postMain(func() {
+			cw.askQ = nil
+			cw.invalidate()
+		})
+		return "", fmt.Errorf("提问未获回答")
 	}
 }
 

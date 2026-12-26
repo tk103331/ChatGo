@@ -69,6 +69,13 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"id":      {Type: schema.String, Desc: "action=forget 时要删除的记忆 ID"},
 			"top_k":   {Type: schema.Integer, Desc: "返回条数，默认 5"},
 		}
+	case "subagent":
+		return map[string]*schema.ParameterInfo{
+			"task":      {Type: schema.String, Desc: "交给子代理的完整任务说明（子代理看不到当前对话，需要把所有必要背景写清楚）", Required: true},
+			"agent":     {Type: schema.String, Desc: "执行子任务的 Agent 引用（留空沿用当前 Agent）"},
+			"workspace": {Type: schema.String, Desc: "子任务工作目录，留空沿用当前工作区"},
+			"model":     {Type: schema.String, Desc: "指定模型（provider::model 或 ::model），可选"},
+		}
 	case "update_plan":
 		return map[string]*schema.ParameterInfo{
 			"entries": {Type: schema.Array, Desc: "完整任务列表，每次提交全部条目：content（任务描述）、priority（high/medium/low）、status（pending/in_progress/completed）", Required: true},
@@ -245,6 +252,8 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.knowledgeSearchTool(tool.Config)
 	case "memory":
 		return cw.memoryTool(tool.Config, conv...)
+	case "subagent":
+		return cw.subagentTool(env, conv...)
 	case "ask_question":
 		return cw.askQuestionTool(env, conv...)
 	case "a2ui":

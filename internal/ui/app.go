@@ -93,6 +93,8 @@ type ChatWindow struct {
 	hooks *hooks.Manager
 	// memStore is the local long-term memory database.
 	memStore *memstore.Store
+	// board is the lightweight task board's view state.
+	board boardState
 
 	winMu  sync.Mutex
 	window *mygo.Window

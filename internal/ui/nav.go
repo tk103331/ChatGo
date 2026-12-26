@@ -21,6 +21,7 @@ const (
 	sectionAgent
 	sectionSkill
 	sectionAuto
+	sectionBoard
 	sectionKnowledge
 	sectionMCP
 	sectionStats
@@ -37,6 +38,7 @@ func (cw *ChatWindow) navRail(c *mgo.Context) {
 		cw.navItem(c, "对话", "message-square", sectionChat)
 		cw.navItem(c, "群聊", "users", sectionRoom)
 		cw.navItem(c, "自动任务", "clock", sectionAuto)
+		cw.navItem(c, "看板", "columns-2", sectionBoard)
 		cw.navItem(c, "Agent", "bot", sectionAgent)
 		cw.navItem(c, "Skill", "brain", sectionSkill)
 		cw.navItem(c, "知识库", "file-text", sectionKnowledge)
@@ -136,6 +138,8 @@ func (cw *ChatWindow) sectionView(c *mgo.Context) {
 		cw.skillsPage(c)
 	case sectionAuto:
 		cw.autoTasksPage(c)
+	case sectionBoard:
+		cw.boardPage(c)
 	case sectionKnowledge:
 		cw.knowledgePage(c)
 	case sectionMCP:

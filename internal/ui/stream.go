@@ -92,6 +92,7 @@ func recordReplyEnd(conv *models.Conversation, m *models.Message, err error, sto
 func (cw *ChatWindow) finishReply(conv *models.Conversation, m *models.Message, err error, stopped bool) {
 	recordReplyEnd(conv, m, err, stopped)
 	_ = cw.convManager.SaveConversation(conv)
+	cw.syncBoardCardOnReply(conv, m, err, stopped)
 	cw.endStream(m.ID)
 	cw.reloadConvs()
 	cw.invalidate()

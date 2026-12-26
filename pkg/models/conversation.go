@@ -217,6 +217,11 @@ type Conversation struct {
 	// own page, never in the chat session list, the same way a scheduled
 	// task's conversation is kept out of it by TaskID.
 	RoomID string `json:"room_id,omitempty"`
+	// ParentID links a subagent's child conversation to the conversation
+	// that spawned it. Empty for top-level conversations.
+	ParentID string `json:"parent_id,omitempty"`
+	// CardID links a conversation started from the task board to its card.
+	CardID string `json:"card_id,omitempty"`
 }
 
 // A2ASession is one remote agent's continuation state in a shared
