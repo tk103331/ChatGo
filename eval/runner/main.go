@@ -22,6 +22,7 @@ import (
 	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
 	"chatgo/internal/memory"
+	"chatgo/internal/msgindex"
 	"chatgo/internal/snapshot"
 	"chatgo/pkg/models"
 )
@@ -42,6 +43,9 @@ func main() {
 		{"hooks_block_tool", evalHooks},
 		{"workspace_snapshot_restore", evalSnapshot},
 		{"board_card_lifecycle", evalBoard},
+		{"message_version_branch", evalVersionBranch},
+		{"message_index_search", evalMessageIndex},
+		{"model_capability_cost", evalModelCaps},
 	}
 	failed := 0
 	for _, sc := range scenarios {
@@ -307,6 +311,52 @@ func evalBoard() error {
 	b, err := st.Load()
 	if err != nil || len(b.Cards) != 1 || b.Cards[0].Column != board.ColumnDoing {
 		return fmt.Errorf("board move failed: %+v %v", b, err)
+	}
+	return nil
+}
+
+func evalVersionBranch() error {
+	conv := &models.Conversation{ID: "c1"}
+	now := time.Now()
+	u := conv.NewHumanMessage("u1", "q", now)
+	a := conv.NewAgentMessage("a1", "", "", now)
+	a.Content = "old"
+	conv.Messages = []models.Message{u, a}
+	rep := conv.NewAgentMessage("a2", "", "", now)
+	rep.Content = "new"
+	if !conv.BranchRegenerate(1, rep) || len(conv.Versions("a2")) != 2 {
+		return fmt.Errorf("regenerate did not keep versions")
+	}
+	if !conv.SwitchVersion("a1") || conv.Messages[1].Content != "old" {
+		return fmt.Errorf("switch back failed: %+v", conv.Messages)
+	}
+	return nil
+}
+
+func evalMessageIndex() error {
+	ix, err := msgindex.Open(filepath.Join(tempDir(), "messages.db"))
+	if err != nil {
+		return err
+	}
+	defer ix.Close()
+	conv := &models.Conversation{ID: "c1", Title: "部署手册", Messages: []models.Message{
+		{ID: "m1", Role: "user", Content: "如何部署 kubernetes 服务"},
+	}}
+	if err := ix.IndexConversation(conv); err != nil {
+		return err
+	}
+	hits, err := ix.Search("kubernetes", 5)
+	if err != nil || len(hits) != 1 {
+		return fmt.Errorf("index search failed: %v %+v", err, hits)
+	}
+	return nil
+}
+
+func evalModelCaps() error {
+	cfg := &config.Config{}
+	info := cfg.LookupModelCapability("openai", "gpt-4o-mini")
+	if info.ContextWindow == 0 || info.Cost(1000000, 0, 0) <= 0 {
+		return fmt.Errorf("capability lookup failed: %+v", info)
 	}
 	return nil
 }

@@ -230,6 +230,16 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 func (cw *ChatWindow) streamFrom(conv *models.Conversation, idx int) {
 	replyID := conv.Messages[idx].ID
 	conv.Messages[idx].Streaming = true
+	// Take a workspace snapshot before the turn touches any files, so the
+	// reply can be rolled back even without git.
+	if conv.Workspace != "" {
+		if st, err := snapshot.Open(conv.Workspace, ""); err == nil {
+			if ss, err := st.Create(replyID, replyID); err == nil {
+				conv.Messages[idx].SnapshotID = ss.ID
+				_ = st.Prune(100)
+			}
+		}
+	}
 	_ = cw.convManager.SaveConversation(conv)
 	cw.scrollChatToEnd()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -396,23 +406,6 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 	client, react, group, groupReact := cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact
 	snap := snapshotConversation(conv, upto)
 	go func() {
-		// Take a workspace snapshot before the turn touches any files, so the
-		// reply can be rolled back even without git.
-		if conv.Workspace != "" {
-			if st, err := snapshot.Open(conv.Workspace, ""); err == nil {
-				if ss, err := st.Create(replyID, replyID); err == nil {
-					_ = st.Prune(100)
-					cw.postMain(func() {
-						if upto < len(conv.Messages) && conv.Messages[upto].ID == replyID {
-							conv.Messages[upto].SnapshotID = ss.ID
-							if cw.convManager != nil {
-								_ = cw.convManager.SaveConversation(conv)
-							}
-						}
-					})
-				}
-			}
-		}
 		requestMsgs := msgs
 		if !isRemoteAgentRef(conv.Agent) {
 			requestMsgs, _ = cw.autoCompactTurn(ctx, conv, snap, upto, requestMsgs)

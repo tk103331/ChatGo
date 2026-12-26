@@ -45,8 +45,9 @@ func (cw *ChatWindow) startMessageIndex() {
 	cw.msgIndexReady.Store(true)
 }
 
-// indexConversationAsync updates one conversation's index rows off the UI
-// thread.
+// indexConversationAsync updates one conversation's index rows. Keeping it
+// synchronous avoids a background writer racing conversation deletion or
+// process/test shutdown; indexing one conversation is a small SQLite write.
 func (cw *ChatWindow) indexConversationAsync(conv *models.Conversation) {
 	if conv == nil || cw.convManager == nil {
 		return
@@ -55,13 +56,9 @@ func (cw *ChatWindow) indexConversationAsync(conv *models.Conversation) {
 	if ix == nil {
 		return
 	}
-	cp := *conv
-	cp.Messages = append([]models.Message(nil), conv.Messages...)
-	go func() {
-		if err := ix.IndexConversation(&cp); err != nil {
-			log.Printf("[msgindex] index %s: %v", cp.ID, err)
-		}
-	}()
+	if err := ix.IndexConversation(conv); err != nil {
+		log.Printf("[msgindex] index %s: %v", conv.ID, err)
+	}
 }
 
 func (cw *ChatWindow) removeConversationIndex(convID string) {
@@ -69,7 +66,7 @@ func (cw *ChatWindow) removeConversationIndex(convID string) {
 	if ix == nil || convID == "" {
 		return
 	}
-	go func() { _ = ix.RemoveConversation(convID) }()
+	_ = ix.RemoveConversation(convID)
 }
 
 // indexedSearchHits queries the FTS index and maps hits to loaded
