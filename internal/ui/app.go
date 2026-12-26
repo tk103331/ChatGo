@@ -106,6 +106,7 @@ type ChatWindow struct {
 	ctxUsageCache map[string]ctxUsageMemo
 	promptApp     promptAppState
 	memPage       memoryPageState
+	snapView      snapshotDialogState
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -727,6 +728,7 @@ func (cw *ChatWindow) view(c *mgo.Context) {
 	cw.confirmDialog(c)
 	cw.inputDialog(c)
 	cw.promptAppDialog(c)
+	cw.snapshotDialog(c)
 	cw.filePickDialog(c)
 	cw.flushToast(c)
 	kit.Toaster(c)

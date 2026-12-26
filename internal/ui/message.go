@@ -569,6 +569,11 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int,
 		if msg.Role == "assistant" && i > 0 && mcore.IconAction(c, icons.Must("refresh-cw"), "重新生成").Tooltip("重新生成").Clicked() {
 			cw.regenerate(i)
 		}
+		if msg.SnapshotID != "" && msg.Role == "assistant" {
+			if mcore.IconAction(c, icons.Must("file-text"), "查看快照改动").Tooltip("查看快照改动").Clicked() {
+				cw.openSnapshotDialog(cw.cur.Workspace, msg.SnapshotID)
+			}
+		}
 		if (cw.checkpointEnabled() || msg.SnapshotID != "") && msg.Role == "assistant" && msg.ID != "" {
 			if mcore.IconAction(c, icons.Must("history"), "回退到此点").Tooltip("回退到此点").Clicked() {
 				if msg.SnapshotID != "" {
