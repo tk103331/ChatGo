@@ -22,6 +22,7 @@ import (
 	memstore "chatgo/internal/memory"
 	"chatgo/internal/plugin"
 	"chatgo/internal/ui/assets"
+	usagestore "chatgo/internal/usage"
 	"chatgo/internal/webui"
 	"chatgo/pkg/a2ui"
 	"chatgo/pkg/a2ui/hybrid"
@@ -93,6 +94,8 @@ type ChatWindow struct {
 	hooks *hooks.Manager
 	// memStore is the local long-term memory database.
 	memStore *memstore.Store
+	// usageStore records auxiliary model calls (titles, summaries, ...).
+	usageStore *usagestore.Store
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -449,6 +452,11 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		cw.memStore = st
 	} else {
 		log.Printf("open memory store: %v", err)
+	}
+	if st, err := usagestore.OpenDefault(); err == nil {
+		cw.usageStore = st
+	} else {
+		log.Printf("open usage store: %v", err)
 	}
 	// Releases before the catalog materialised every shipped plugin under
 	// plugins/.builtin; those copies are gone from the app, so remove them

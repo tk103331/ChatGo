@@ -432,6 +432,8 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 					t.Input = resp.PromptTokens
 					t.Output = resp.CompletionTokens
 					t.Total = resp.TotalTokens
+					t.Cached = resp.CachedTokens
+					t.Reasoning = resp.ReasoningTokens
 				}
 			}
 			cw.finishReply(conv, m, err, false)
@@ -500,32 +502,11 @@ func (cw *ChatWindow) generateTitle(conv *models.Conversation) {
 	if user == "" || assistant == "" || strings.HasPrefix(assistant, "⚠️") {
 		return
 	}
-	var chat func(context.Context, []llm.ChatMessage) (*llm.ChatResponse, error)
-	if g, ok := cw.cfg.FindProviderGroup(turnProvider(conv)); ok {
-		gc, err := llm.NewGroupClient(g, cw.cfg.Providers, cw.middlewares()...)
-		if err != nil {
-			return
-		}
-		chat = gc.ChatNonBlocking
-	} else {
-		provider, ok := cw.findProvider(turnProvider(conv))
-		if !ok {
-			provider, ok = cw.firstEnabled()
-		}
-		if !ok {
-			return
-		}
-		if m := turnModel(conv); m != "" {
-			provider.Model = m
-		}
-		client, err := llm.NewClient(provider, cw.middlewares()...)
-		if err != nil {
-			return
-		}
-		chat = client.ChatNonBlocking
-	}
+	// Snapshot the fields the background helper needs so the goroutine does
+	// not race the UI updating the conversation.
+	snap := *conv
 	go func() {
-		resp, err := chat(context.Background(), []llm.ChatMessage{
+		resp, err := cw.auxChat(context.Background(), "title", &snap, []llm.ChatMessage{
 			{Role: "system", Content: titleSystemPrompt},
 			{Role: "user", Content: "用户：" + user + "\n助手：" + assistant},
 		})

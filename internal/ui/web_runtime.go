@@ -787,6 +787,8 @@ func (cw *ChatWindow) webRunLLM(ctx context.Context, conv *models.Conversation, 
 				t.Input = resp.PromptTokens
 				t.Output = resp.CompletionTokens
 				t.Total = resp.TotalTokens
+				t.Cached = resp.CachedTokens
+				t.Reasoning = resp.ReasoningTokens
 			}
 		}
 	})

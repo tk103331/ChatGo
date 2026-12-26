@@ -96,6 +96,22 @@ type Config struct {
 	// MemoryEnabled turns on local long-term memory extraction and retrieval.
 	// Default true.
 	MemoryEnabled *bool `yaml:"memory_enabled,omitempty"`
+	// ToolModel is the cheap model used for auxiliary calls (session titles,
+	// context summaries, memory extraction). Format: provider::model or
+	// ::model. Empty falls back to the conversation's model.
+	ToolModel string `yaml:"tool_model,omitempty"`
+	// ModelCaps overrides context window and pricing for specific models.
+	ModelCaps []ModelCapability `yaml:"model_caps,omitempty"`
+}
+
+// ModelCapability describes one model's context window and prices (USD per
+// 1M tokens). Zero fields fall back to the built-in table.
+type ModelCapability struct {
+	Model                string  `yaml:"model"` // provider::model or model name
+	ContextWindow        int     `yaml:"context_window,omitempty"`
+	InputPricePerM       float64 `yaml:"input_price_per_m,omitempty"`
+	OutputPricePerM      float64 `yaml:"output_price_per_m,omitempty"`
+	CachedInputPricePerM float64 `yaml:"cached_input_price_per_m,omitempty"`
 }
 
 // MemoryOn reports whether long-term memory is enabled.

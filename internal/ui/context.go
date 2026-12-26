@@ -23,9 +23,13 @@ func snapshotConversation(conv *models.Conversation, upto int) models.Conversati
 	return snap
 }
 
-// contextWindowFor resolves the token window used for compaction thresholds.
-func (cw *ChatWindow) contextWindowFor(providerName string) int {
+// contextWindowFor resolves the token window used for compaction thresholds,
+// preferring provider override, then model capability table, then fallback.
+func (cw *ChatWindow) contextWindowFor(providerName, modelName string) int {
 	if cw.cfg != nil {
+		if info := cw.modelCapability(providerName, modelName); info.ContextWindow > 0 {
+			return info.ContextWindow
+		}
 		if p, ok := cw.findProvider(providerName); ok && p.ContextWindow > 0 {
 			return p.ContextWindow
 		}
@@ -56,44 +60,6 @@ func (cw *ChatWindow) compactConfig() (auto bool, threshold, keepTurns, maxToken
 	return
 }
 
-// summaryChatFn builds a plain (non-React) chat call for summarization. The
-// current provider's React client cannot be used here because summarization is
-// a one-shot request with no tools.
-func (cw *ChatWindow) summaryChatFn(conv *models.Conversation) func(context.Context, []llm.ChatMessage) (*llm.ChatResponse, error) {
-	providerName := turnProvider(conv)
-	if providerName == "" {
-		providerName = cw.provider
-	}
-	modelName := turnModel(conv)
-	if modelName == "" {
-		modelName = cw.model
-	}
-	if cw.cfg != nil {
-		if g, ok := cw.cfg.FindProviderGroup(providerName); ok {
-			gc, err := llm.NewGroupClient(g, cw.cfg.Providers, cw.middlewares()...)
-			if err == nil && gc != nil {
-				return gc.ChatNonBlocking
-			}
-		}
-		provider, ok := cw.findProvider(providerName)
-		if !ok {
-			provider, ok = cw.firstEnabled()
-		}
-		if ok {
-			if modelName != "" {
-				provider.Model = modelName
-			}
-			client, err := llm.NewClient(provider, cw.middlewares()...)
-			if err == nil && client != nil {
-				return client.ChatNonBlocking
-			}
-		}
-	}
-	return func(ctx context.Context, msgs []llm.ChatMessage) (*llm.ChatResponse, error) {
-		return chatLocal(ctx, cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact, msgs, nil, nil)
-	}
-}
-
 // summarizeOlder runs one summarization request over the messages older than
 // the kept recent window and returns the summary plus where it ends.
 func (cw *ChatWindow) summarizeOlder(ctx context.Context, conv *models.Conversation, upto int) (summary string, input llm.CompactionInput, ok bool, err error) {
@@ -105,7 +71,7 @@ func (cw *ChatWindow) summarizeOlder(ctx context.Context, conv *models.Conversat
 	system, user := llm.BuildCompactionRequest(input.Older)
 	chatCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resp, err := cw.summaryChatFn(conv)(chatCtx, []llm.ChatMessage{
+	resp, err := cw.auxChat(chatCtx, "compaction", conv, []llm.ChatMessage{
 		{Role: "system", Content: system},
 		{Role: "user", Content: user},
 	})
@@ -134,7 +100,7 @@ func (cw *ChatWindow) autoCompactTurn(ctx context.Context, conv *models.Conversa
 	if !auto {
 		return msgs, false
 	}
-	maxTokens = cw.contextWindowFor(turnProvider(&snap))
+	maxTokens = cw.contextWindowFor(turnProvider(&snap), turnModel(&snap))
 	if !llm.NeedCompaction(msgs, maxTokens, threshold) {
 		return msgs, false
 	}

@@ -13,6 +13,7 @@ import (
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
+	usagestore "chatgo/internal/usage"
 )
 
 // statsRange is the number of days shown by the daily charts.
@@ -20,12 +21,15 @@ const statsRange = 30
 
 // dayUsage is the tokens and sessions recorded for one calendar day.
 type dayUsage struct {
-	day      time.Time
-	input    int
-	output   int
-	total    int
-	sessions int
-	messages int
+	day       time.Time
+	input     int
+	output    int
+	total     int
+	cached    int
+	reasoning int
+	cost      float64
+	sessions  int
+	messages  int
 }
 
 // statsSummary aggregates every stored conversation.
@@ -35,6 +39,11 @@ type statsSummary struct {
 	input      int
 	output     int
 	total      int
+	cached     int
+	reasoning  int
+	cost       float64
+	auxCalls   int
+	auxTokens  int
 	activeDays int
 	days       []dayUsage
 	models     []statCount
@@ -52,6 +61,7 @@ type statsCache struct {
 	built   bool
 	convN   int
 	msgN    int
+	auxN    int
 	stamp   time.Time
 	summary statsSummary
 }
@@ -73,7 +83,11 @@ func (cw *ChatWindow) computeStats() statsSummary {
 			latest = last
 		}
 	}
-	if sum.built && sum.convN == len(all) && sum.msgN == msgN && sum.stamp.Equal(latest) {
+	var auxEntries []usagestore.Entry
+	if cw.usageStore != nil {
+		auxEntries, _ = cw.usageStore.Entries(0)
+	}
+	if sum.built && sum.convN == len(all) && sum.msgN == msgN && sum.auxN == len(auxEntries) && sum.stamp.Equal(latest) {
 		return sum.summary
 	}
 
@@ -101,9 +115,13 @@ func (cw *ChatWindow) computeStats() statsSummary {
 				if name := t.Model; name != "" {
 					modelUsage[name] += t.Total
 				}
+				cost := cw.modelCapability(t.Provider, t.Model).Cost(t.Input, t.Cached, t.Output)
 				out.input += t.Input
 				out.output += t.Output
 				out.total += t.Total
+				out.cached += t.Cached
+				out.reasoning += t.Reasoning
+				out.cost += cost
 				ts := t.StartedAt
 				if ts.IsZero() {
 					ts = conv.CreatedAt
@@ -114,6 +132,9 @@ func (cw *ChatWindow) computeStats() statsSummary {
 					days[i].input += t.Input
 					days[i].output += t.Output
 					days[i].total += t.Total
+					days[i].cached += t.Cached
+					days[i].reasoning += t.Reasoning
+					days[i].cost += cost
 					days[i].messages++
 				}
 			}
@@ -122,6 +143,31 @@ func (cw *ChatWindow) computeStats() statsSummary {
 		for _, msg := range conv.Messages {
 			out.messages++
 			out.tools += len(msg.ToolCalls)
+		}
+	}
+	// Fold auxiliary calls (titles, summaries, ...) into totals and cost.
+	for _, e := range auxEntries {
+		info := cw.modelCapability(e.Provider, e.Model)
+		cost := info.Cost(e.Input, e.Cached, e.Output)
+		out.input += e.Input
+		out.output += e.Output
+		out.total += e.Input + e.Output
+		out.cached += e.Cached
+		out.reasoning += e.Reasoning
+		out.cost += cost
+		out.auxCalls++
+		out.auxTokens += e.Input + e.Output
+		if e.Model != "" {
+			modelUsage[e.Model] += e.Input + e.Output
+		}
+		key := e.CreatedAt.In(loc).Format("2006-01-02")
+		if i, ok := index[key]; ok {
+			days[i].input += e.Input
+			days[i].output += e.Output
+			days[i].total += e.Input + e.Output
+			days[i].cached += e.Cached
+			days[i].reasoning += e.Reasoning
+			days[i].cost += cost
 		}
 	}
 	// Sessions count once per day, by their last activity.
@@ -146,7 +192,7 @@ func (cw *ChatWindow) computeStats() statsSummary {
 		out.models = out.models[:6]
 	}
 
-	cw.statsCache = statsCache{built: true, convN: len(all), msgN: msgN, stamp: latest, summary: out}
+	cw.statsCache = statsCache{built: true, convN: len(all), msgN: msgN, auxN: len(auxEntries), stamp: latest, summary: out}
 	return out
 }
 
@@ -194,7 +240,8 @@ func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
 		hint  string
 	}{
 		{"会话数", fmt.Sprintf("%d", sum.sessions), fmt.Sprintf("%d 条消息", sum.messages)},
-		{"总 Token", formatCount(sum.total), fmt.Sprintf("↑%s ↓%s", formatCount(sum.input), formatCount(sum.output))},
+		{"总 Token", formatCount(sum.total), fmt.Sprintf("↑%s ↓%s 缓存%s", formatCount(sum.input), formatCount(sum.output), formatCount(sum.cached))},
+		{"估算成本", formatCost(sum.cost), fmt.Sprintf("含辅助调用 %d 次 / %s", sum.auxCalls, formatCount(sum.auxTokens))},
 		{"活跃天数", fmt.Sprintf("%d", sum.activeDays), fmt.Sprintf("共 %d 天记录", sum.activeDays)},
 		{"工具调用", fmt.Sprintf("%d", sum.tools), "累计调用次数"},
 	}
@@ -307,6 +354,20 @@ func (cw *ChatWindow) statsSectionTitle(c *mgo.Context, title, hint string) {
 		mgo.Text(c, title).FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).SingleLine()
 		mgo.Text(c, hint).FontSize(caption).TextColor(k.TextMuted).SingleLine()
 	})
+}
+
+// formatCost renders an estimated USD cost compactly.
+func formatCost(v float64) string {
+	switch {
+	case v <= 0:
+		return "$0"
+	case v < 0.01:
+		return fmt.Sprintf("$%.4f", v)
+	case v < 1:
+		return fmt.Sprintf("$%.3f", v)
+	default:
+		return fmt.Sprintf("$%.2f", v)
+	}
 }
 
 // formatCount renders a token count with thousands separators and k/M suffixes.

@@ -197,6 +197,8 @@ type ChatResponse struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
+	CachedTokens     int
+	ReasoningTokens  int
 }
 
 // Chat sends a chat completion request with streaming support
@@ -373,6 +375,8 @@ func newChatResponse(content, reasoning string, usage *schema.TokenUsage) *ChatR
 		resp.PromptTokens = usage.PromptTokens
 		resp.CompletionTokens = usage.CompletionTokens
 		resp.TotalTokens = usage.TotalTokens
+		resp.CachedTokens = usage.PromptTokenDetails.CachedTokens
+		resp.ReasoningTokens = usage.CompletionTokensDetails.ReasoningTokens
 	}
 	return resp
 }

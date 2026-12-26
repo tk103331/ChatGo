@@ -176,6 +176,8 @@ type Turn struct {
 	Input      int       `json:"input_tokens,omitempty"`
 	Output     int       `json:"output_tokens,omitempty"`
 	Total      int       `json:"total_tokens,omitempty"`
+	Cached     int       `json:"cached_input_tokens,omitempty"`
+	Reasoning  int       `json:"reasoning_tokens,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	EndedAt    time.Time `json:"ended_at,omitempty"`
 }

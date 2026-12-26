@@ -236,6 +236,12 @@ func attachResponsesUsage(msg *schema.Message, usage responses.ResponseUsage) {
 		PromptTokens:     int(usage.InputTokens),
 		CompletionTokens: int(usage.OutputTokens),
 		TotalTokens:      int(usage.TotalTokens),
+		PromptTokenDetails: schema.PromptTokenDetails{
+			CachedTokens: int(usage.InputTokensDetails.CachedTokens),
+		},
+		CompletionTokensDetails: schema.CompletionTokensDetails{
+			ReasoningTokens: int(usage.OutputTokensDetails.ReasoningTokens),
+		},
 	}
 }
 

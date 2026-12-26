@@ -369,6 +369,7 @@ func (cw *ChatWindow) quickRunBackground(task *quickTask) {
 			if resp != nil && resp.TotalTokens > 0 {
 				if t := turnOf(task.Conv, m.ID); t != nil {
 					t.Input, t.Output, t.Total = resp.PromptTokens, resp.CompletionTokens, resp.TotalTokens
+					t.Cached, t.Reasoning = resp.CachedTokens, resp.ReasoningTokens
 				}
 			}
 			cw.finishReply(task.Conv, m, runErr, false)
