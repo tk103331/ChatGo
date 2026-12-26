@@ -11,6 +11,7 @@ import (
 
 	"chatgo/internal/agentimport"
 	"chatgo/internal/config"
+	"chatgo/pkg/models"
 
 	mgo "github.com/egoist/mygo/ui"
 
@@ -464,23 +465,45 @@ func (cw *ChatWindow) setSkillEnabled(id string, on bool) {
 	_ = config.SaveConfig(cw.cfg)
 }
 
-// skillPrompt returns the bodies of the active agent's enabled skills.
+// skillPrompt returns the Skill context for the conversation on screen.
+// With auto selection (the default) it lists every available Skill's name and
+// description and loads only the explicitly pinned or query-matched bodies;
+// turning auto selection off restores injecting every enabled Skill body.
 func (cw *ChatWindow) skillPrompt() string {
 	if cw.cur == nil {
 		return ""
 	}
-	var parts []string
-	for _, id := range cw.visibleSkillIDs() {
-		if !cw.skillRuntime(id) {
-			continue
-		}
-		for i := range cw.skills.list {
-			if cw.skills.list[i].ID == id && cw.skills.list[i].Body != "" {
-				parts = append(parts, "## Skill: "+cw.skills.list[i].Name+"\n\n"+cw.skills.list[i].Body)
-			}
+	return cw.skillPromptFor(cw.cur, lastHumanText(cw.cur))
+}
+
+// setSkillRuntime records an explicit per-session Skill toggle from the tool
+// menu. Turning a Skill on pins its body for this session.
+func (cw *ChatWindow) setSkillRuntime(id string, on bool) {
+	if cw.skillOn == nil {
+		cw.skillOn = map[string]bool{}
+	}
+	cw.skillOn[id] = on
+	if cw.skillPinned == nil {
+		cw.skillPinned = map[string]bool{}
+	}
+	if on {
+		cw.skillPinned[id] = true
+	} else {
+		delete(cw.skillPinned, id)
+	}
+}
+
+// lastHumanText returns the content of the newest human message.
+func lastHumanText(conv *models.Conversation) string {
+	if conv == nil {
+		return ""
+	}
+	for i := len(conv.Messages) - 1; i >= 0; i-- {
+		if conv.Messages[i].IsHuman() && strings.TrimSpace(conv.Messages[i].Content) != "" {
+			return conv.Messages[i].Content
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return ""
 }
 
 // agentSkillPrompt returns the skill bodies a background task runs with: the

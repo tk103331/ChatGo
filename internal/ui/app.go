@@ -220,6 +220,10 @@ type ChatWindow struct {
 
 	toolOn  map[string]bool
 	skillOn map[string]bool
+	// skillPinned holds Skills the user explicitly chose for this session
+	// (slash command or tool menu); they are always loaded in addition to
+	// the auto-selected ones.
+	skillPinned map[string]bool
 
 	// setupErr explains why no model client exists; it is shown in the
 	// composer and on the model settings, not on every settings tab.

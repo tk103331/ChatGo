@@ -83,6 +83,18 @@ type Config struct {
 	Proxy ProxyConfig `yaml:"proxy,omitempty"`
 	// Context controls conversation compaction and old tool-output clearing.
 	Context ContextConfig `yaml:"context,omitempty"`
+	// SkillAutoSelect lists Skill names/descriptions and loads only relevant
+	// Skill bodies each turn instead of injecting every enabled Skill body.
+	// Default true; set false for the old inject-all behaviour.
+	SkillAutoSelect *bool `yaml:"skill_auto_select,omitempty"`
+}
+
+// AutoSelectSkills reports whether Skills use catalog + on-demand loading.
+func (c *Config) AutoSelectSkills() bool {
+	if c == nil || c.SkillAutoSelect == nil {
+		return true
+	}
+	return *c.SkillAutoSelect
 }
 
 // ContextConfig configures model context management.

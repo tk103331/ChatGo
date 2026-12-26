@@ -219,10 +219,28 @@ func (cw *ChatWindow) buildEinoToolsEnv(toolIDs []string, root string, conv *mod
 			einoTools = append(einoTools, llm.ObserveTool(t))
 		}
 	}
+	// React agents get an implicit Skill loader so Skills are discovered from
+	// the catalog and loaded on demand instead of injecting every body.
+	if !einoToolsContainName(einoTools, "skill") {
+		if def, ok := cw.skillToolDefinition(); ok {
+			einoTools = append(einoTools, llm.ObserveTool(newBuiltinToolWrapper(def)))
+		}
+	}
 	if env == nil {
 		cw.toolCache, cw.toolCacheKey = einoTools, key
 	}
 	return einoTools
+}
+
+// einoToolsContainName reports whether a tool with name (case-insensitive)
+// is already in the list.
+func einoToolsContainName(tools []tool.BaseTool, name string) bool {
+	for _, t := range tools {
+		if info, err := t.Info(context.Background()); err == nil && info != nil && strings.EqualFold(info.Name, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // toolCacheSignature keys the built tools by the selection, the file root and
@@ -256,6 +274,13 @@ func (cw *ChatWindow) toolCacheSignature(toolIDs []string, root string, conv ...
 					fmt.Fprintf(&b, ":%s:%s", bt.Type, builtinConfigSig(bt.Config))
 				}
 			}
+		}
+	}
+	b.WriteString("\nskill:")
+	for _, id := range cw.visibleSkillIDs() {
+		if s := cw.skillByID(id); s != nil {
+			b.WriteByte('\n')
+			b.WriteString(s.ID)
 		}
 	}
 	return b.String()

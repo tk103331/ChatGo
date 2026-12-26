@@ -58,7 +58,7 @@ func (cw *ChatWindow) toolsMenu(c *mgo.Context) {
 		{
 			name: "Skills", items: cw.skillItemList(), query: &cw.skills.menuQuery,
 			search: "搜索 Skill", enabled: cw.skillRuntime,
-			set: func(id string, on bool) { cw.skillOn[id] = on },
+			set: func(id string, on bool) { cw.setSkillRuntime(id, on) },
 		},
 	}
 	counts := make([]int, len(panes))

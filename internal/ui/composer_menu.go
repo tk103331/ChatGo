@@ -142,7 +142,11 @@ func (cw *ChatWindow) selectSkill(id string) {
 	if cw.skillOn == nil {
 		cw.skillOn = map[string]bool{}
 	}
+	if cw.skillPinned == nil {
+		cw.skillPinned = map[string]bool{}
+	}
 	cw.skillOn[id] = true
+	cw.skillPinned[id] = true
 	if !cw.skillEnabled(id) {
 		cw.setSkillEnabled(id, true)
 	}

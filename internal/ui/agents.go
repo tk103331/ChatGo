@@ -486,6 +486,7 @@ func (cw *ChatWindow) restoreAgent(name string) {
 func (cw *ChatWindow) applyAgentState(name string, move bool) {
 	cw.currentAgent = name
 	cw.systemPrompt = ""
+	cw.skillPinned = map[string]bool{}
 	if name == "" {
 		cw.agentMode = false
 		cw.cfg.UseReactAgent = false
