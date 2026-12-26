@@ -23,6 +23,7 @@ import (
 	"chatgo/internal/llm"
 	"chatgo/internal/memory"
 	"chatgo/internal/msgindex"
+	"chatgo/internal/promptapps"
 	"chatgo/internal/snapshot"
 	"chatgo/pkg/models"
 )
@@ -46,6 +47,9 @@ func main() {
 		{"message_version_branch", evalVersionBranch},
 		{"message_index_search", evalMessageIndex},
 		{"model_capability_cost", evalModelCaps},
+		{"prompt_app_render", evalPromptApp},
+		{"snapshot_diff_file_restore", evalSnapshotDiff},
+		{"memory_consolidate", evalMemoryConsolidate},
 	}
 	failed := 0
 	for _, sc := range scenarios {
@@ -357,6 +361,68 @@ func evalModelCaps() error {
 	info := cfg.LookupModelCapability("openai", "gpt-4o-mini")
 	if info.ContextWindow == 0 || info.Cost(1000000, 0, 0) <= 0 {
 		return fmt.Errorf("capability lookup failed: %+v", info)
+	}
+	return nil
+}
+
+func evalPromptApp() error {
+	if ops := promptapps.Placeholders("翻译 {{text}} 到 {{lang}}"); len(ops) != 2 {
+		return fmt.Errorf("placeholders = %v", ops)
+	}
+	out := promptapps.Render("翻译 {{text}} 到 {{lang}}", map[string]string{"text": "你好", "lang": "英文"})
+	if !strings.Contains(out, "你好") || !strings.Contains(out, "英文") {
+		return fmt.Errorf("render = %q", out)
+	}
+	return nil
+}
+
+func evalSnapshotDiff() error {
+	ws, base := tempDir(), tempDir()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1"), 0o644); err != nil {
+		return err
+	}
+	st, err := snapshot.Open(ws, base)
+	if err != nil {
+		return err
+	}
+	snap, err := st.Create("s", "m")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(ws, "new.txt"), []byte("new"), 0o644); err != nil {
+		return err
+	}
+	diff, err := st.Diff(snap.ID)
+	if err != nil || len(diff.Modified) != 1 || len(diff.Added) != 1 {
+		return fmt.Errorf("diff = %+v err=%v", diff, err)
+	}
+	if err := st.RestoreFile(snap.ID, "a.txt", false); err != nil {
+		return err
+	}
+	if b, _ := os.ReadFile(filepath.Join(ws, "a.txt")); string(b) != "v1" {
+		return fmt.Errorf("single-file restore failed: %q", b)
+	}
+	return nil
+}
+
+func evalMemoryConsolidate() error {
+	st, err := memory.Open(filepath.Join(tempDir(), "memory.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if _, err := st.RememberFull("/w", "", "部署服务使用 docker compose 配置", "project", "c1", 0.6, "permanent", []string{"a"}); err != nil {
+		return err
+	}
+	if _, err := st.RememberFull("/w", "", "部署服务使用 docker compose 配置文件", "project", "c2", 0.9, "permanent", []string{"b"}); err != nil {
+		return err
+	}
+	expired, merged, err := st.Consolidate(time.Now(), 30)
+	if err != nil || expired != 0 || merged != 1 {
+		return fmt.Errorf("consolidate expired=%d merged=%d err=%v", expired, merged, err)
 	}
 	return nil
 }
