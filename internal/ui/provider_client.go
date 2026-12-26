@@ -176,14 +176,14 @@ func (cw *ChatWindow) buildEinoToolsEnv(toolIDs []string, root string, conv *mod
 			name := strings.TrimPrefix(toolID, "builtin:")
 			if bt, ok := cw.findBuiltinTool(name); ok && bt.Type == "plugin" {
 				if t := cw.newPluginTool(bt); t != nil {
-					einoTools = append(einoTools, llm.ObserveTool(t))
+					einoTools = append(einoTools, t)
 				}
 				continue
 			}
 			if bt, ok := cw.findBuiltinTool(name); ok && eino.IsBuiltinTool(bt.Type) {
 				if t, delegated, err := eino.BuiltinTool(bt.Type, bt.Config); delegated {
 					if err == nil && t != nil {
-						einoTools = append(einoTools, llm.ObserveTool(t))
+						einoTools = append(einoTools, t)
 					}
 					continue
 				}
@@ -192,7 +192,7 @@ func (cw *ChatWindow) buildEinoToolsEnv(toolIDs []string, root string, conv *mod
 			if err != nil {
 				continue
 			}
-			einoTools = append(einoTools, llm.ObserveTool(newBuiltinToolWrapper(def)))
+			einoTools = append(einoTools, newBuiltinToolWrapper(def))
 		case strings.HasPrefix(toolID, "mcp:"):
 			mcpServers[strings.TrimPrefix(toolID, "mcp:")] = true
 		}
@@ -216,15 +216,20 @@ func (cw *ChatWindow) buildEinoToolsEnv(toolIDs []string, root string, conv *mod
 			continue
 		}
 		for _, t := range mcpTools {
-			einoTools = append(einoTools, llm.ObserveTool(t))
+			einoTools = append(einoTools, t)
 		}
 	}
 	// React agents get an implicit Skill loader so Skills are discovered from
 	// the catalog and loaded on demand instead of injecting every body.
 	if !einoToolsContainName(einoTools, "skill") {
 		if def, ok := cw.skillToolDefinition(); ok {
-			einoTools = append(einoTools, llm.ObserveTool(newBuiltinToolWrapper(def)))
+			einoTools = append(einoTools, newBuiltinToolWrapper(def))
 		}
+	}
+	// Every tool gets hooks, secret redaction, approval and observation in
+	// one wrapper, so no path (builtin, plugin, MCP, skill) skips them.
+	for i, t := range einoTools {
+		einoTools[i] = llm.ObserveTool(cw.wrapToolRuntime(t, env))
 	}
 	if env == nil {
 		cw.toolCache, cw.toolCacheKey = einoTools, key

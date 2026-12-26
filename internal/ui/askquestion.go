@@ -43,6 +43,7 @@ type builtinToolEnv struct {
 // askQuestion is one pending ask from an agent, blocking its tool call until
 // the user answers or cancels.
 type askQuestion struct {
+	title  string
 	items  []*askQuestionItem
 	reply  chan string
 	convID string
@@ -190,7 +191,11 @@ func (cw *ChatWindow) askQuestionPanel(c *mgo.Context) {
 			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 				mgo.Icon(c, icons.Must("message-square")).Size(14, 14).
 					Shrink(0).TextColor(k.Accent)
-				mgo.Text(c, "Agent 提问").FontWeight(600).FontSize(caption).Grow(1)
+				title := q.title
+				if title == "" {
+					title = "Agent 提问"
+				}
+				mgo.Text(c, title).FontWeight(600).FontSize(caption).Grow(1)
 				if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 					cancelled = true
 				}

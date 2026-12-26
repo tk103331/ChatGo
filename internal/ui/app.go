@@ -16,6 +16,7 @@ import (
 
 	"chatgo/internal/capture"
 	"chatgo/internal/config"
+	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
 	"chatgo/internal/mcp"
 	"chatgo/internal/plugin"
@@ -87,6 +88,8 @@ type ChatWindow struct {
 	// plugins owns installed JavaScript plugins and their contributions.
 	plugins  *plugin.Manager
 	pluginUI pluginUIState
+	// hooks loads ~/.chatgo/hooks.json for PreToolUse/PostToolUse command hooks.
+	hooks *hooks.Manager
 
 	winMu  sync.Mutex
 	window *mygo.Window

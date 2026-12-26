@@ -87,6 +87,29 @@ type Config struct {
 	// Skill bodies each turn instead of injecting every enabled Skill body.
 	// Default true; set false for the old inject-all behaviour.
 	SkillAutoSelect *bool `yaml:"skill_auto_select,omitempty"`
+	// ToolApproval controls asking the user before dangerous tools run:
+	// "off", "dangerous" (default: commandline, filesystem writes, plugin and
+	// MCP tools) or "all".
+	ToolApproval string `yaml:"tool_approval,omitempty"`
+	// ApprovedTools are tool names the user chose to always allow.
+	ApprovedTools []string `yaml:"approved_tools,omitempty"`
+}
+
+// ToolApprovalMode returns the normalized approval policy.
+func (c *Config) ToolApprovalMode() string {
+	if c == nil {
+		return "dangerous"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.ToolApproval)) {
+	case "off", "none", "false":
+		return "off"
+	case "all":
+		return "all"
+	case "dangerous", "":
+		return "dangerous"
+	default:
+		return "dangerous"
+	}
 }
 
 // AutoSelectSkills reports whether Skills use catalog + on-demand loading.
