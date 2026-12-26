@@ -509,6 +509,7 @@ func (cw *ChatWindow) updatePlanTool(target *models.Conversation) func(context.C
 				return
 			}
 			conv.Plan = plan
+			cw.refreshActiveWork(conv, "")
 			_ = cw.convManager.SaveConversation(conv)
 			saved = true
 			cw.invalidate()

@@ -209,6 +209,8 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 	conv.UpdatedAt = now
 	idx := len(conv.Messages)
 	reply := conv.NewAgentMessage(cw.newID(), conv.Agent, authorNameOf(conv.Agent), now)
+	reply.ParentID = user.ID
+	cw.refreshActiveWork(conv, text)
 	conv.Messages = append(conv.Messages, reply)
 	cw.appendTurn(conv, user, reply)
 	turn := conv.Turns[len(conv.Turns)-1]

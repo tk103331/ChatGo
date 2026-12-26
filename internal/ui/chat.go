@@ -208,6 +208,7 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 			cw.contextButton(c)
 			cw.modelSelector(c)
 			cw.toolsMenu(c)
+			cw.contextUsageBadge(c)
 		},
 		Actions: func() {
 			if initializing {

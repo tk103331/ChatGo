@@ -101,8 +101,9 @@ type ChatWindow struct {
 	msgIndex      *msgindex.Index
 	msgIndexReady atomic.Bool
 	// showArchived and folderFilter control the sidebar list filters.
-	showArchived bool
-	folderFilter string
+	showArchived  bool
+	folderFilter  string
+	ctxUsageCache map[string]ctxUsageMemo
 	// board is the lightweight task board's view state.
 	board boardState
 

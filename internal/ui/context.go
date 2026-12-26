@@ -68,7 +68,11 @@ func (cw *ChatWindow) summarizeOlder(ctx context.Context, conv *models.Conversat
 	if !ok {
 		return "", input, false, nil
 	}
-	system, user := llm.BuildCompactionRequest(input.Older)
+	active := strings.TrimSpace(conv.ActiveWork)
+	if active == "" {
+		active = buildActiveWork(conv, nil)
+	}
+	system, user := llm.BuildCompactionRequestWithActive(input.Older, active)
 	chatCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	resp, err := cw.auxChat(chatCtx, "compaction", conv, []llm.ChatMessage{
@@ -81,15 +85,94 @@ func (cw *ChatWindow) summarizeOlder(ctx context.Context, conv *models.Conversat
 	if resp == nil || strings.TrimSpace(resp.Content) == "" {
 		return "", input, true, errors.New("摘要模型返回空内容")
 	}
-	return strings.TrimSpace(resp.Content), input, true, nil
+	summary = strings.TrimSpace(resp.Content)
+	summary = llm.EnsureActiveWork(summary, active)
+	summary = llm.EnsureIdentifiers(summary, llm.ExtractIdentifiers(input.Older))
+	return summary, input, true, nil
+}
+
+// buildActiveWork renders the persisted "current work" block from the latest
+// user request and the conversation's plan/todo list.
+func buildActiveWork(conv *models.Conversation, userText *string) string {
+	if conv == nil {
+		return ""
+	}
+	current := ""
+	if userText != nil {
+		current = strings.TrimSpace(*userText)
+	}
+	if current == "" {
+		for i := len(conv.Messages) - 1; i >= 0; i-- {
+			if conv.Messages[i].IsHuman() {
+				current = strings.TrimSpace(conv.Messages[i].Content)
+				break
+			}
+		}
+	}
+	var done, open []string
+	for _, e := range conv.Plan {
+		line := e.Content
+		if e.Priority != "" && e.Priority != "low" {
+			line += "（" + e.Priority + "）"
+		}
+		switch e.Status {
+		case models.PlanCompleted:
+			done = append(done, line)
+		case models.PlanInProgress:
+			open = append([]string{"进行中：" + line}, open...)
+		default:
+			open = append(open, line)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("## Active work\n")
+	if current != "" {
+		b.WriteString("当前任务：" + current + "\n")
+	}
+	if len(done) > 0 {
+		b.WriteString("已完成：\n")
+		for _, d := range done {
+			b.WriteString("- " + d + "\n")
+		}
+	}
+	if len(open) > 0 {
+		b.WriteString("未完成：\n")
+		for _, o := range open {
+			b.WriteString("- " + o + "\n")
+		}
+	}
+	if len(open) == 0 && len(done) == 0 {
+		b.WriteString("下一步：继续处理当前任务并核实结果。\n")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// refreshActiveWork persists the current task block on the conversation.
+func (cw *ChatWindow) refreshActiveWork(conv *models.Conversation, userText string) {
+	if conv == nil {
+		return
+	}
+	text := userText
+	conv.ActiveWork = buildActiveWork(conv, &text)
 }
 
 // applySummaryToConv updates the conversation's compaction state.
 func applySummaryToConv(conv *models.Conversation, summary string, input llm.CompactionInput) {
+	now := time.Now().Unix()
+	if strings.TrimSpace(conv.ContextSummary) != "" && conv.ContextSummary != summary {
+		conv.ContextSummaryArchive = append(conv.ContextSummaryArchive, models.SummaryArchiveEntry{
+			Summary: conv.ContextSummary, Through: conv.ContextSummaryThrough,
+			LastID: conv.ContextSummaryLastID, CreatedAt: conv.ContextSummaryUpdatedAt,
+		})
+		const maxArchive = 10
+		if len(conv.ContextSummaryArchive) > maxArchive {
+			conv.ContextSummaryArchive = conv.ContextSummaryArchive[len(conv.ContextSummaryArchive)-maxArchive:]
+		}
+	}
 	conv.ContextSummary = summary
 	conv.ContextSummaryThrough = input.ThroughSeq
 	conv.ContextSummaryLastID = input.LastID
-	conv.ContextSummaryUpdatedAt = time.Now().Unix()
+	conv.ContextSummaryUpdatedAt = now
 }
 
 // autoCompactTurn checks whether msgs exceed the context threshold and, if so,

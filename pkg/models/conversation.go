@@ -234,6 +234,12 @@ type Conversation struct {
 	ContextSummaryThrough   int    `json:"context_summary_through,omitempty"`
 	ContextSummaryLastID    string `json:"context_summary_last_id,omitempty"`
 	ContextSummaryUpdatedAt int64  `json:"context_summary_updated_at,omitempty"`
+	// ContextSummaryArchive keeps the previous summaries replaced by later
+	// compactions, newest last (bounded).
+	ContextSummaryArchive []SummaryArchiveEntry `json:"context_summary_archive,omitempty"`
+	// ActiveWork is the persisted "what am I doing now / next step" block
+	// that must survive every compaction.
+	ActiveWork string `json:"active_work,omitempty"`
 
 	// RoomID names the group room this conversation belongs to, empty for a
 	// one-to-one conversation. A room conversation is listed on the room's
@@ -326,6 +332,14 @@ func (c *Conversation) NewAgentMessage(id, agentID, name string, at time.Time) M
 	}
 	c.AssignSeq(&m)
 	return m
+}
+
+// SummaryArchiveEntry is one archived compaction summary.
+type SummaryArchiveEntry struct {
+	Summary   string `json:"summary"`
+	Through   int    `json:"through,omitempty"`
+	LastID    string `json:"last_id,omitempty"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 // PlanEntry is one task in an agent's execution plan, as ACP defines it.
