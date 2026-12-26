@@ -45,6 +45,7 @@ type builtinToolEnv struct {
 // askQuestion is one pending ask from an agent, blocking its tool call until
 // the user answers or cancels.
 type askQuestion struct {
+	id     string
 	title  string
 	items  []*askQuestionItem
 	reply  chan string
@@ -151,7 +152,7 @@ func (cw *ChatWindow) askInPanel(ctx context.Context, convID, title string, item
 		if convID == "" && cw.cur != nil {
 			convID = cw.cur.ID
 		}
-		q := &askQuestion{title: title, items: items, reply: reply, convID: convID}
+		q := &askQuestion{id: cw.newID(), title: title, items: items, reply: reply, convID: convID}
 		cw.askQ = q
 		cw.invalidate()
 		cw.notifyAttention(convID, title, items[0].question)
@@ -295,7 +296,7 @@ func (cw *ChatWindow) askChannelQuestion(ctx context.Context, env *builtinToolEn
 		return "", fmt.Errorf("渠道会话缺少会话 ID，无法提问")
 	}
 	key := channelAskKey(env.channel.ID, env.msgCtx)
-	q := &askQuestion{items: items, reply: make(chan string, 1), convID: convID}
+	q := &askQuestion{id: cw.newID(), items: items, reply: make(chan string, 1), convID: convID}
 	cw.askMu.Lock()
 	if cw.channelAsks == nil {
 		cw.channelAsks = map[string]*askQuestion{}

@@ -77,3 +77,25 @@ func TestToolApprovalAnswerParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestToolApprovalRules(t *testing.T) {
+	cw := testWindow()
+	cw.cfg.BuiltinTools = []config.BuiltinTool{{Name: "commandline", Type: "commandline", Enabled: true}}
+	cw.cfg.ApprovalRules = []config.ApprovalRule{
+		{Tool: "commandline", ArgsPattern: `git status`, Decision: "allow"},
+		{Tool: "commandline", ArgsPattern: `rm -rf`, Decision: "deny"},
+	}
+	if d := cw.toolApprovalDecision("commandline", `{"command":"git status"}`); d != "allow" {
+		t.Fatalf("allow rule decision = %q", d)
+	}
+	if d := cw.toolApprovalDecision("commandline", `{"command":"rm -rf /tmp/x"}`); d != "deny" {
+		t.Fatalf("deny rule decision = %q", d)
+	}
+	if d := cw.toolApprovalDecision("commandline", `{"command":"ls"}`); d != "ask" {
+		t.Fatalf("fallback decision = %q", d)
+	}
+	cw.cfg.ApprovedTools = []string{"commandline"}
+	if d := cw.toolApprovalDecision("commandline", `{"command":"ls"}`); d != "allow" {
+		t.Fatalf("approved tool decision = %q", d)
+	}
+}

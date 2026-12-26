@@ -53,6 +53,8 @@ type Server struct {
 	mcpHandler http.Handler
 	a2aHandler http.Handler
 	a2aREST    http.Handler
+
+	desktopPending DesktopPending
 }
 
 // runState is the live copy of a conversation while a reply streams. GET
@@ -314,6 +316,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{id}/messages/{messageID}/revert", s.handleRevert)
 	mux.HandleFunc("POST /api/sessions/{id}/attachments", s.handleAttachment)
 	mux.HandleFunc("POST /api/sessions/{id}/interaction", s.handleInteraction)
+	mux.HandleFunc("GET /api/pending", s.handleListPending)
+	mux.HandleFunc("POST /api/pending/{id}/answer", s.handlePendingAnswer)
+	mux.HandleFunc("GET /api/approval-grants", s.handleApprovalGrants)
+	mux.HandleFunc("DELETE /api/approval-grants/{name}", s.handleRevokeApproval)
 	mux.HandleFunc("POST /api/sessions/{id}/cancel", s.handleCancel)
 	mux.Handle("/mcp", s.mcpHandler)
 	mux.HandleFunc("POST /agui", s.handleAGUIRun)

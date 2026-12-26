@@ -76,6 +76,7 @@ func (cw *ChatWindow) startWebService() {
 		cw.setWebServiceError(err)
 		return
 	}
+	srv.SetDesktopPending(cw)
 	addr, err := srv.Start(defaultWebAddr)
 	if err != nil {
 		addr, err = srv.Start("127.0.0.1:0")
