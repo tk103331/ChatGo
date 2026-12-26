@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	mcptransport "github.com/mark3labs/mcp-go/client/transport"
@@ -116,7 +117,12 @@ func (m *Manager) InitializeServer(cfg config.MCPServer) (*MCPServerStatus, erro
 		}
 
 		// Initialize SSE client, through the shared proxy-aware transport.
-		mcpClient, err = client.NewSSEMCPClient(cfg.URL, client.WithHTTPClient(netx.Client(0)))
+		if cfg.OAuth != nil && cfg.OAuth.Enabled {
+			mcpClient, err = client.NewOAuthSSEClient(cfg.URL, OAuthConfig(cfg),
+				mcptransport.WithHTTPClient(netx.Client(0)), mcptransport.WithHeaders(cfg.Headers))
+		} else {
+			mcpClient, err = client.NewSSEMCPClient(cfg.URL, client.WithHTTPClient(netx.Client(0)))
+		}
 		if err != nil {
 			fmt.Printf("[MCP] Failed to create SSE client: %v\n", err)
 			status.Status = "error"
@@ -137,8 +143,22 @@ func (m *Manager) InitializeServer(cfg config.MCPServer) (*MCPServerStatus, erro
 		}
 
 		// Initialize streamable HTTP client, through the shared proxy-aware
-		// transport.
-		mcpClient, err = client.NewStreamableHttpClient(cfg.URL, mcptransport.WithHTTPBasicClient(netx.Client(0)))
+		// transport. OAuth servers get the persistent token store and the
+		// standard Authorization header flow.
+		opts := []mcptransport.StreamableHTTPCOption{
+			mcptransport.WithHTTPBasicClient(netx.Client(0)),
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, mcptransport.WithHTTPHeaders(cfg.Headers))
+		}
+		if cfg.TimeoutSeconds > 0 {
+			opts = append(opts, mcptransport.WithHTTPTimeout(time.Duration(cfg.TimeoutSeconds)*time.Second))
+		}
+		if cfg.OAuth != nil && cfg.OAuth.Enabled {
+			mcpClient, err = client.NewOAuthStreamableHttpClient(cfg.URL, OAuthConfig(cfg), opts...)
+		} else {
+			mcpClient, err = client.NewStreamableHttpClient(cfg.URL, opts...)
+		}
 		if err != nil {
 			fmt.Printf("[MCP] Failed to create HTTP stream client: %v\n", err)
 			status.Status = "error"

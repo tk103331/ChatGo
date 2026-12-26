@@ -7,6 +7,7 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/snapshot"
 	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
@@ -548,11 +549,17 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int,
 		if msg.Role == "assistant" && i > 0 && mcore.IconAction(c, icons.Must("refresh-cw"), "重新生成").Tooltip("重新生成").Clicked() {
 			cw.regenerate(i)
 		}
-		if cw.checkpointEnabled() && msg.Role == "assistant" && msg.ID != "" {
+		if (cw.checkpointEnabled() || msg.SnapshotID != "") && msg.Role == "assistant" && msg.ID != "" {
 			if mcore.IconAction(c, icons.Must("history"), "回退到此点").Tooltip("回退到此点").Clicked() {
-				cw.askConfirmAs("回退到此点",
-					"将把代码回退到该回复完成时的 checkpoint。此回复之后的所有改动都会丢失，且不可撤销。",
-					"回退", func() { cw.revertToMessage(msg.ID) })
+				if msg.SnapshotID != "" {
+					cw.askConfirmAs("回退到此快照",
+						"将把工作区文件恢复到该回复开始前的快照，此回复之后的所有文件改动都会丢失，且不可撤销。",
+						"回退", func() { cw.revertToSnapshot(msg.ID) })
+				} else {
+					cw.askConfirmAs("回退到此点",
+						"将把代码回退到该回复完成时的 checkpoint。此回复之后的所有改动都会丢失，且不可撤销。",
+						"回退", func() { cw.revertToMessage(msg.ID) })
+				}
 			}
 		}
 	})
@@ -579,6 +586,41 @@ func (cw *ChatWindow) revertToMessage(msgID string) {
 		return
 	}
 	cw.toast("已回退到该 checkpoint", mcore.SeveritySuccess)
+	cw.invalidate()
+}
+
+// revertToSnapshot restores the workspace to the snapshot taken before the
+// reply with the given message ID.
+func (cw *ChatWindow) revertToSnapshot(msgID string) {
+	if cw.cur == nil {
+		return
+	}
+	dir := cw.cur.Workspace
+	if dir == "" {
+		cw.toast("该会话没有工作区", mcore.SeverityWarning)
+		return
+	}
+	var snapID string
+	for i := range cw.cur.Messages {
+		if cw.cur.Messages[i].ID == msgID {
+			snapID = cw.cur.Messages[i].SnapshotID
+			break
+		}
+	}
+	if snapID == "" {
+		cw.toast("该回复没有可用快照", mcore.SeverityWarning)
+		return
+	}
+	st, err := snapshot.Open(dir, "")
+	if err != nil {
+		cw.toast("打开快照失败："+err.Error(), mcore.SeverityError)
+		return
+	}
+	if err := st.Restore(snapID); err != nil {
+		cw.toast("回退失败："+err.Error(), mcore.SeverityError)
+		return
+	}
+	cw.toast("已回退到该快照", mcore.SeveritySuccess)
 	cw.invalidate()
 }
 

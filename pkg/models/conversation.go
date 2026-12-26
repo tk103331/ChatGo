@@ -65,6 +65,9 @@ type Message struct {
 	// Streaming marks a reply that is still being generated. It is persisted
 	// with partial content so a crash can be recovered on startup.
 	Streaming bool `json:"streaming,omitempty"`
+	// SnapshotID is the workspace snapshot taken before this reply ran, used
+	// to roll files back even outside git repositories.
+	SnapshotID string `json:"snapshot_id,omitempty"`
 
 	// A2UI holds the A2UI 1.0 envelopes a remote agent sent for this reply.
 	// The UI replays them into its renderer and keeps updating the surface

@@ -925,8 +925,24 @@ type MCPServer struct {
 	URL            string            `yaml:"url,omitempty"`             // For SSE and StreamableHTTP
 	Headers        map[string]string `yaml:"headers,omitempty"`         // For SSE and StreamableHTTP
 	TimeoutSeconds int               `yaml:"timeout_seconds,omitempty"` // For SSE and StreamableHTTP
+	// OAuth enables an OAuth 2.1 authorization-code flow (with dynamic client
+	// registration and PKCE) for a remote MCP server. Tokens are stored under
+	// ~/.chatgo/mcp-oauth/<server>.json; run `chatgo mcp login <name>` once.
+	OAuth *MCPOAuthConfig `yaml:"oauth,omitempty"`
 	// Source names the plugin that contributed this server.
 	Source string `yaml:"-"`
+}
+
+// MCPOAuthConfig configures OAuth for one remote MCP server.
+type MCPOAuthConfig struct {
+	Enabled                 bool     `yaml:"enabled,omitempty"`
+	ClientID                string   `yaml:"client_id,omitempty"`
+	ClientSecret            string   `yaml:"client_secret,omitempty"`
+	TokenEndpointAuthMethod string   `yaml:"token_endpoint_auth_method,omitempty"`
+	RedirectURI             string   `yaml:"redirect_uri,omitempty"`
+	Scopes                  []string `yaml:"scopes,omitempty"`
+	AuthServerMetadataURL   string   `yaml:"auth_server_metadata_url,omitempty"`
+	PKCE                    bool     `yaml:"pkce,omitempty"`
 }
 
 // BuiltinTool represents a built-in tool configuration from Eino framework
