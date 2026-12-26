@@ -18,13 +18,19 @@ import (
 // "- code-review: 审查代码..." for the system prompt.
 func (cw *ChatWindow) skillCatalog() string {
 	ids := cw.visibleSkillIDs()
-	if len(ids) == 0 {
+	active := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if cw.skillRuntime(id) {
+			active = append(active, id)
+		}
+	}
+	if len(active) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("## 可用 Skills\n")
 	b.WriteString("下面是可用的 Skill（名称：说明）。与当前任务相关的 Skill 正文已自动附在本提示后；如需其他 Skill，请调用 `skill` 工具按名称加载其完整说明，然后严格遵循。\n")
-	for _, id := range ids {
+	for _, id := range active {
 		if s := cw.skillByID(id); s != nil {
 			b.WriteString("- ")
 			b.WriteString(s.Name)
@@ -210,7 +216,13 @@ func skillTokens(s string) []string {
 // skillToolDefinition builds the implicit `skill` tool React agents can call to
 // load a Skill's full instructions on demand.
 func (cw *ChatWindow) skillToolDefinition() (llm.ToolDefinition, bool) {
-	ids := cw.visibleSkillIDs()
+	all := cw.visibleSkillIDs()
+	ids := make([]string, 0, len(all))
+	for _, id := range all {
+		if cw.skillRuntime(id) {
+			ids = append(ids, id)
+		}
+	}
 	if len(ids) == 0 {
 		return llm.ToolDefinition{}, false
 	}
@@ -242,6 +254,9 @@ func (cw *ChatWindow) skillToolDefinition() (llm.ToolDefinition, bool) {
 			}
 			wantLow := strings.ToLower(want)
 			for _, id := range cw.visibleSkillIDs() {
+				if !cw.skillRuntime(id) {
+					continue
+				}
 				s := cw.skillByID(id)
 				if s == nil {
 					continue

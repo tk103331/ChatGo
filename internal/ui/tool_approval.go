@@ -207,7 +207,7 @@ func (cw *ChatWindow) requestToolApproval(ctx context.Context, env *builtinToolE
 			return false, nil
 		}
 		answer = a
-	} else if cw.window == nil && cw.dispatch == nil {
+	} else if !cw.hasUI() {
 		// Headless runs (tests, standalone daemon) have nobody to ask.
 		return true, nil
 	} else {
