@@ -340,8 +340,8 @@ type ConversationItemOptions struct {
 // ConversationItemView is a built ConversationItem and its requests.
 type ConversationItemView struct {
 	Element mgo.Element
-	// Opened, Deleted and Exported are requests for the caller.
-	Opened, Deleted, Exported bool
+	// Opened, Deleted, Exported and Duplicated are requests for the caller.
+	Opened, Deleted, Exported, Duplicated bool
 	// CopyPath, CopyBranch and Reveal are the row menu's workspace actions.
 	CopyPath, CopyBranch, Reveal bool
 	// Renamed reports a confirmed new title, already in conv.Title.
@@ -425,6 +425,7 @@ func ConversationItem(c *mgo.Context, conv *ChatConversation, opts ConversationI
 		}
 		conversationItemMenu(c, "会话操作", func(m *PopupMenu) {
 			rename = m.Item("重命名", PopupMenuItemOptions{}) || rename
+			v.Duplicated = m.Item("复制会话", PopupMenuItemOptions{})
 			v.Exported = m.Item("导出 Markdown", PopupMenuItemOptions{})
 			if conv.Workspace != "" {
 				m.Separator()

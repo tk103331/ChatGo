@@ -43,7 +43,7 @@ func (cw *ChatWindow) roomChatView(c *mgo.Context) {
 			mgo.Column(c).Grow(1).MinWidth(0).AlignItems(mgo.Stretch).Children(func() {
 				msgs := conv.Messages
 				res := kit.MessageList(c, &cw.room.list, len(msgs), kit.MessageListOptions{
-					ID:    func(i int) string { return msgs[i].ID },
+					ID:    func(i int) string { return msgs[i].SendKey() },
 					Date:  func(i int) time.Time { return msgs[i].Timestamp },
 					Label: func(i int) string { return msgs[i].Role },
 				}, func(i int) { cw.roomMessageRow(c, msgs[i]) })

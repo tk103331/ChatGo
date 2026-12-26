@@ -539,6 +539,22 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int,
 			mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
 				TextColor(mcore.Tokens(c).TextMuted).SingleLine().MaxWidth(180).Ellipsis("…").Tooltip(tokenLabel(t))
 		}
+		if cw.cur != nil {
+			if idx, total := cw.cur.VersionInfo(msg.ID); total > 1 {
+				if mcore.IconAction(c, icons.Must("chevron-left"), "上一个版本").Clicked() {
+					cw.switchMessageVersion(msg.ID, -1)
+				}
+				mgo.Text(c, fmt.Sprintf("%d/%d", idx, total)).
+					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted).Shrink(0)
+				if mcore.IconAction(c, icons.Must("chevron-right"), "下一个版本").Clicked() {
+					cw.switchMessageVersion(msg.ID, 1)
+				}
+			}
+			if mcore.IconAction(c, icons.Must("git-branch"), "从此分支").Tooltip("从此消息分支新会话").Clicked() {
+				cw.branchFromMessage(i, false)
+				return
+			}
+		}
 		cw.copyQuoteActions(c, list, i, msg)
 		if msg.Role == "user" {
 			if mcore.IconAction(c, icons.Must("pencil"), "编辑").Tooltip("编辑").Clicked() {
@@ -693,7 +709,8 @@ func (cw *ChatWindow) editMessage(c *mgo.Context, list *chatListState, i int, ms
 	}
 }
 
-// applyEdit replaces an edited message, drops what followed and re-answers.
+// applyEdit edits a sent message as a new version (the old branch stays
+// restorable through the version switcher) and re-answers.
 func (cw *ChatWindow) applyEdit(i int, draft string) bool {
 	conv := cw.cur
 	if cw.streamingCur() || !cw.retainLocalRun(conv.ID) {
@@ -701,13 +718,15 @@ func (cw *ChatWindow) applyEdit(i int, draft string) bool {
 		return false
 	}
 	cw.dropA2UIMessages(conv.Messages[i+1:])
-	conv.Messages[i].Content = draft
-	conv.Messages = conv.Messages[:i+1]
+	if !conv.BranchEdit(i, draft) {
+		return false
+	}
 	cw.resendFromReserved(conv, i+1)
 	return true
 }
 
-// regenerate drops an assistant reply and asks for a new one.
+// regenerate replaces an assistant reply with a new version, keeping the old
+// reply (and its following messages) in the conversation's branch stash.
 func (cw *ChatWindow) regenerate(i int) {
 	if cw.cur == nil || i <= 0 || i >= len(cw.cur.Messages) || cw.cur.Messages[i].Role != "assistant" {
 		return
@@ -718,27 +737,81 @@ func (cw *ChatWindow) regenerate(i int) {
 		return
 	}
 	prev := conv.Messages[i]
-	t := turnOf(conv, prev.ID)
 	cw.dropA2UIMessages(conv.Messages[i:])
-	conv.Messages = conv.Messages[:i]
 	// The replaced reply's author stands: regenerating asks the same agent
 	// again, not whichever one the window happens to have selected now.
 	reply := conv.NewAgentMessage(cw.newID(), prev.AuthorID, prev.AuthorName, time.Now())
 	if reply.AuthorName == "" {
 		reply.AuthorID, reply.AuthorName = conv.Agent, authorNameOf(conv.Agent)
 	}
-	conv.Messages = append(conv.Messages, reply)
-	if t != nil {
-		t.ReplyMsgID = reply.ID
-		t.StartedAt = reply.Timestamp
-		t.Assistant = ""
-		t.Input, t.Output, t.Total = 0, 0, 0
-		t.EndedAt = time.Time{}
+	conv.BranchRegenerate(i, reply)
+	if prevUser, ok := userMessageBefore(conv, i); ok {
+		cw.appendTurn(conv, prevUser, reply)
 	}
 	if !isRemoteAgentRef(conv.Agent) {
 		cw.applyTurnModelFor(conv, reply.ID)
 	}
 	cw.streamFrom(conv, i)
+}
+
+// userMessageBefore returns the nearest human message before idx.
+func userMessageBefore(conv *models.Conversation, idx int) (models.Message, bool) {
+	for i := idx - 1; i >= 0 && i < len(conv.Messages); i-- {
+		if conv.Messages[i].IsHuman() {
+			return conv.Messages[i], true
+		}
+	}
+	return models.Message{}, false
+}
+
+// switchMessageVersion switches a message to its previous/next version and
+// persists the conversation.
+func (cw *ChatWindow) switchMessageVersion(id string, delta int) {
+	if cw.cur == nil || cw.streamingCur() {
+		return
+	}
+	next, ok := cw.cur.NeighborVersion(id, delta)
+	if !ok {
+		return
+	}
+	if !cw.cur.SwitchVersion(next.ID) {
+		return
+	}
+	if cw.convManager != nil {
+		_ = cw.convManager.SaveConversation(cw.cur)
+	}
+	cw.invalidate()
+}
+
+// branchFromMessage creates a new conversation containing the prefix up to
+// and including message index i, and opens it. A side chat uses the same
+// branch mechanism with its own title.
+func (cw *ChatWindow) branchFromMessage(i int, side bool) {
+	if cw.cur == nil || i < 0 || i >= len(cw.cur.Messages) || cw.convManager == nil {
+		return
+	}
+	title := "分支：" + cw.cur.Title
+	if side {
+		title = "旁路：" + titleFromText(lastHumanBefore(cw.cur, i))
+	}
+	branch, err := cw.convManager.BranchConversation(cw.cur, i, title)
+	if err != nil || branch == nil {
+		cw.toast("创建分支失败", mcore.SeverityWarning)
+		return
+	}
+	cw.reloadConvs()
+	cw.selectConversation(branch.ID)
+	cw.toast("已创建分支会话", mcore.SeveritySuccess)
+	cw.invalidate()
+}
+
+func lastHumanBefore(conv *models.Conversation, i int) string {
+	for j := i; j >= 0 && j < len(conv.Messages); j-- {
+		if conv.Messages[j].IsHuman() {
+			return conv.Messages[j].Content
+		}
+	}
+	return ""
 }
 
 // retargetTurn points a turn at a new reply and clears its finished state.
@@ -771,6 +844,7 @@ func (cw *ChatWindow) resendFrom(i int) {
 func (cw *ChatWindow) resendFromReserved(conv *models.Conversation, i int) {
 	prev := conv.Messages[i-1]
 	reply := conv.NewAgentMessage(cw.newID(), conv.Agent, authorNameOf(conv.Agent), time.Now())
+	reply.ParentID = prev.ID
 	conv.Messages = append(conv.Messages, reply)
 	cw.appendTurn(conv, prev, reply)
 	cw.streamFrom(conv, i)

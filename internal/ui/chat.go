@@ -90,7 +90,7 @@ func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 			nav := list.nav.update(msgs)
 			messageList := func() {
 				res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
-					ID:    func(i int) string { return msgs[i].ID },
+					ID:    func(i int) string { return msgs[i].SendKey() },
 					Date:  func(i int) time.Time { return msgs[i].Timestamp },
 					Label: func(i int) string { return msgs[i].Role },
 					Empty: func() { cw.emptyConversation(c) },

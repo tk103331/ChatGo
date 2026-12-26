@@ -540,6 +540,8 @@ func (cw *ChatWindow) convRow(c *mgo.Context, i int, branchShown bool) {
 	case v.Renamed:
 		cw.convs[i].Title = mc.Title
 		_ = cw.convManager.SaveConversation(&cw.convs[i])
+	case v.Duplicated:
+		cw.duplicateConversation(conv.ID)
 	case v.Exported:
 		cw.exportConversation(c, conv.ID)
 	case v.Deleted:
@@ -616,6 +618,31 @@ func (cw *ChatWindow) convStatusOf(convID string) kit.ConversationStatus {
 		}
 	}
 	return kit.ConvIdle
+}
+
+// duplicateConversation copies a conversation into a new session.
+func (cw *ChatWindow) duplicateConversation(id string) {
+	if cw.convManager == nil {
+		return
+	}
+	src, err := cw.loadChatConversation(id)
+	if err != nil {
+		cw.toast("复制失败："+err.Error(), mcore.SeverityWarning)
+		return
+	}
+	title := src.Title + " 副本"
+	if strings.TrimSpace(src.Title) == "" {
+		title = "会话副本"
+	}
+	branch, err := cw.convManager.BranchConversation(src, len(src.Messages)-1, title)
+	if err != nil || branch == nil {
+		cw.toast("复制失败", mcore.SeverityWarning)
+		return
+	}
+	cw.reloadConvs()
+	cw.selectConversation(branch.ID)
+	cw.toast("已复制会话", mcore.SeveritySuccess)
+	cw.invalidate()
 }
 
 // exportConversation copies the conversation as Markdown to the clipboard.

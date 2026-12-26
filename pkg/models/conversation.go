@@ -103,6 +103,24 @@ type Message struct {
 	// quotes nothing. A group conversation interleaves several threads, so
 	// a reply needs to name what it answers rather than rely on adjacency.
 	QuoteID string `json:"quote_id,omitempty"`
+
+	// ParentID links a message to the message before it on its branch.
+	// VersionGroup groups alternate versions of the same logical message
+	// (edit / regenerate) so the user can switch between them.
+	ParentID     string `json:"parent_id,omitempty"`
+	VersionGroup string `json:"version_group,omitempty"`
+	// OptimisticID is the client-side send identity; it survives the swap
+	// from the optimistic bubble to the persisted row.
+	OptimisticID string `json:"optimistic_id,omitempty"`
+}
+
+// SendKey is the stable UI identity of a message: the optimistic send ID
+// when present, otherwise the message ID.
+func (m Message) SendKey() string {
+	if m.OptimisticID != "" {
+		return m.OptimisticID
+	}
+	return m.ID
 }
 
 // Author reports who wrote the message, falling back to Role for a message
@@ -225,6 +243,11 @@ type Conversation struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// CardID links a conversation started from the task board to its card.
 	CardID string `json:"card_id,omitempty"`
+	// StashedMessages and StashedTurns hold the inactive versions/branches of
+	// a conversation. Messages stays the active path so every existing reader
+	// keeps working unchanged.
+	StashedMessages []Message `json:"stashed_messages,omitempty"`
+	StashedTurns    []Turn    `json:"stashed_turns,omitempty"`
 }
 
 // A2ASession is one remote agent's continuation state in a shared

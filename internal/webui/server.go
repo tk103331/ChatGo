@@ -1087,12 +1087,12 @@ func turnByReply(conv *models.Conversation, msgID string) *models.Turn {
 // prepareEdit rewrites a user message, removes every later message and turn,
 // and appends a fresh reply with the turn that will produce it.
 func prepareEdit(conv *models.Conversation, idx int, text string, target config.Provider, at time.Time) (replyIdx, turnIdx int) {
-	conv.Messages[idx].Content = text
+	conv.BranchEdit(idx, text)
 	userID := conv.Messages[idx].ID
-	conv.Messages = conv.Messages[:idx+1]
 	dropOrphanTurns(conv)
 
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), at)
+	reply.ParentID = userID
 	reply.Streaming = true
 	conv.Messages = append(conv.Messages, reply)
 	conv.Provider = target.Name
@@ -1115,15 +1115,16 @@ func prepareEdit(conv *models.Conversation, idx int, text string, target config.
 func prepareRegenerate(conv *models.Conversation, idx int, target config.Provider, at time.Time) (replyIdx, turnIdx int) {
 	old := conv.Messages[idx]
 	userID, userText := lastUserBefore(conv, idx)
-	conv.Messages = conv.Messages[:idx]
-	dropOrphanTurns(conv)
-
 	reply := conv.NewAgentMessage(newID(), old.AuthorID, old.AuthorName, at)
 	if reply.AuthorName == "" {
 		reply.AuthorID, reply.AuthorName = conv.Agent, authorName(conv.Agent)
 	}
+	conv.BranchRegenerate(idx, reply)
+	dropOrphanTurns(conv)
+
+	reply = conv.Messages[idx]
 	reply.Streaming = true
-	conv.Messages = append(conv.Messages, reply)
+	conv.Messages[idx].Streaming = true
 	conv.Provider = target.Name
 	conv.Model = target.Model
 	conv.Turns = append(conv.Turns, models.Turn{
@@ -1152,17 +1153,29 @@ func lastUserBefore(conv *models.Conversation, idx int) (string, string) {
 // dropOrphanTurns removes turns whose user or reply message is gone, so a
 // truncated conversation never leaves a turn pointing at a deleted message.
 func dropOrphanTurns(conv *models.Conversation) {
-	alive := make(map[string]bool, len(conv.Messages))
+	alive := make(map[string]bool, len(conv.Messages)+len(conv.StashedMessages))
 	for i := range conv.Messages {
 		alive[conv.Messages[i].ID] = true
 	}
-	kept := conv.Turns[:0]
+	for i := range conv.StashedMessages {
+		alive[conv.StashedMessages[i].ID] = true
+	}
+	var kept, stashed []models.Turn
+	active := make(map[string]bool, len(conv.Messages))
+	for i := range conv.Messages {
+		active[conv.Messages[i].ID] = true
+	}
 	for _, t := range conv.Turns {
-		if alive[t.UserMsgID] && alive[t.ReplyMsgID] {
+		if active[t.UserMsgID] && active[t.ReplyMsgID] {
 			kept = append(kept, t)
+		} else if alive[t.UserMsgID] && alive[t.ReplyMsgID] {
+			stashed = append(stashed, t)
 		}
 	}
 	conv.Turns = kept
+	if len(stashed) > 0 {
+		conv.StashedTurns = append(conv.StashedTurns, stashed...)
+	}
 }
 
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
