@@ -245,6 +245,12 @@ type Conversation struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// CardID links a conversation started from the task board to its card.
 	CardID string `json:"card_id,omitempty"`
+	// Pinned keeps the conversation at the top of its workspace group;
+	// Archived hides it from the main list until archived chats are shown;
+	// Folder optionally groups it under a user-defined folder name.
+	Pinned   bool   `json:"pinned,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
+	Folder   string `json:"folder,omitempty"`
 	// StashedMessages and StashedTurns hold the inactive versions/branches of
 	// a conversation. Messages stays the active path so every existing reader
 	// keeps working unchanged.

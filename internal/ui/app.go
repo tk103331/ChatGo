@@ -20,6 +20,7 @@ import (
 	"chatgo/internal/llm"
 	"chatgo/internal/mcp"
 	memstore "chatgo/internal/memory"
+	"chatgo/internal/msgindex"
 	"chatgo/internal/plugin"
 	"chatgo/internal/ui/assets"
 	usagestore "chatgo/internal/usage"
@@ -96,6 +97,12 @@ type ChatWindow struct {
 	memStore *memstore.Store
 	// usageStore records auxiliary model calls (titles, summaries, ...).
 	usageStore *usagestore.Store
+	// msgIndex is the SQLite FTS5 message index for sidebar search.
+	msgIndex      *msgindex.Index
+	msgIndexReady atomic.Bool
+	// showArchived and folderFilter control the sidebar list filters.
+	showArchived bool
+	folderFilter string
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -464,6 +471,7 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.plugins.RemoveLegacyBuiltin()
 	cw.syncPluginChannelTypes()
 	cw.reloadConvs()
+	go cw.startMessageIndex()
 	// Load the skill bodies once on the main thread: background tasks read
 	// them to build their system prompt.
 	cw.loadSkills()

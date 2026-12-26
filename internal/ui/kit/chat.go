@@ -313,6 +313,13 @@ type ChatConversation struct {
 	// Workspace is the conversation's directory, and Branch its checked-out
 	// branch, for the path, branch and reveal actions of the row menu.
 	Workspace, Branch string
+	// Pinned shows a small accent dot before the title.
+	Pinned bool
+	// Archived and Folder drive the row menu's organization actions.
+	Archived bool
+	Folder   string
+	// Folders are the available folder names to move the conversation into.
+	Folders []string
 }
 
 // ConversationStatus is a conversation's runtime phase, shown as a light
@@ -342,6 +349,11 @@ type ConversationItemView struct {
 	Element mgo.Element
 	// Opened, Deleted, Exported and Duplicated are requests for the caller.
 	Opened, Deleted, Exported, Duplicated bool
+	// PinToggled and ArchiveToggled request flipping the row's flags;
+	// FolderMove is the chosen folder ("" removes it from its folder).
+	PinToggled, ArchiveToggled bool
+	FolderMove                 string
+	FolderMoveSet              bool
 	// CopyPath, CopyBranch and Reveal are the row menu's workspace actions.
 	CopyPath, CopyBranch, Reveal bool
 	// Renamed reports a confirmed new title, already in conv.Title.
@@ -425,6 +437,30 @@ func ConversationItem(c *mgo.Context, conv *ChatConversation, opts ConversationI
 		}
 		conversationItemMenu(c, "会话操作", func(m *PopupMenu) {
 			rename = m.Item("重命名", PopupMenuItemOptions{}) || rename
+			if conv.Pinned {
+				v.PinToggled = m.Item("取消置顶", PopupMenuItemOptions{})
+			} else {
+				v.PinToggled = m.Item("置顶", PopupMenuItemOptions{})
+			}
+			if conv.Archived {
+				v.ArchiveToggled = m.Item("取消归档", PopupMenuItemOptions{})
+			} else {
+				v.ArchiveToggled = m.Item("归档", PopupMenuItemOptions{})
+			}
+			if len(conv.Folders) > 0 {
+				m.Separator()
+				if conv.Folder != "" {
+					v.FolderMove, v.FolderMoveSet = "", m.Item("移出文件夹", PopupMenuItemOptions{})
+				}
+				for _, folder := range conv.Folders {
+					if folder == conv.Folder {
+						continue
+					}
+					if m.Item("移到文件夹："+folder, PopupMenuItemOptions{}) {
+						v.FolderMove, v.FolderMoveSet = folder, true
+					}
+				}
+			}
 			v.Duplicated = m.Item("复制会话", PopupMenuItemOptions{})
 			v.Exported = m.Item("导出 Markdown", PopupMenuItemOptions{})
 			if conv.Workspace != "" {
@@ -466,6 +502,13 @@ func conversationItemMainRow(c *mgo.Context, k *mgo.Theme, opts ConversationItem
 			mgo.Box(c).Size(u*1.5, u*1.5).Shrink(0).Radius(u * 0.75).Background(k.Success)
 		case ConvWaiting:
 			mgo.Box(c).Size(u*1.5, u*1.5).Shrink(0).Radius(u * 0.75).Background(k.Warning)
+		}
+		if conv.Pinned {
+			mgo.Box(c).Size(u*1.2, u*1.2).Shrink(0).Radius(u * 0.6).Background(k.Accent)
+		}
+		if conv.Folder != "" {
+			mgo.Text(c, conv.Folder+" /").FontSize(uikit.FontSize(c, theme.CaptionSize)).
+				TextColor(k.TextMuted).Shrink(0).SingleLine()
 		}
 		t := mgo.Text(c, title).SingleLine().Grow(1).MinWidth(0)
 		if opts.Selected {

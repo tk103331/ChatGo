@@ -799,6 +799,7 @@ func (cw *ChatWindow) branchFromMessage(i int, side bool) {
 		cw.toast("创建分支失败", mcore.SeverityWarning)
 		return
 	}
+	cw.indexConversationAsync(branch)
 	cw.reloadConvs()
 	cw.selectConversation(branch.ID)
 	cw.toast("已创建分支会话", mcore.SeveritySuccess)

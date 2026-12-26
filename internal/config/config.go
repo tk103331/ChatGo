@@ -102,6 +102,8 @@ type Config struct {
 	ToolModel string `yaml:"tool_model,omitempty"`
 	// ModelCaps overrides context window and pricing for specific models.
 	ModelCaps []ModelCapability `yaml:"model_caps,omitempty"`
+	// Folders are user-defined sidebar folder names conversations can move to.
+	Folders []string `yaml:"folders,omitempty"`
 }
 
 // ModelCapability describes one model's context window and prices (USD per

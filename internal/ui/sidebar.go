@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/config"
 	"chatgo/pkg/models"
 
 	"chatgo/internal/ui/icons"
@@ -29,10 +30,68 @@ func (cw *ChatWindow) sidebar(c *mgo.Context) {
 			if w.Clicked() {
 				cw.openCreateTab()
 			}
+			fb := kit.IconButton(c, icons.Must("folder"), "新建文件夹", kit.IconButtonOptions{Variant: kit.Secondary})
+			if fb.Clicked() {
+				cw.askInput("新建文件夹", "文件夹名称", "", func(name string) {
+					name = strings.TrimSpace(name)
+					if name == "" || containsStr(cw.cfg.Folders, name) {
+						return
+					}
+					cw.cfg.Folders = append(cw.cfg.Folders, name)
+					_ = config.SaveConfig(cw.cfg)
+					cw.invalidate()
+				})
+			}
 		})
 		cw.sidebarSearch(c)
+		cw.sidebarFolderBar(c)
 		if cw.searchQuery == "" {
 			cw.conversationList(c)
+		}
+	})
+}
+
+// sidebarFolderBar shows folder filters and the archived toggle when there is
+// something to filter.
+func (cw *ChatWindow) sidebarFolderBar(c *mgo.Context) {
+	archived := 0
+	for _, conv := range cw.convs {
+		if conv.Archived {
+			archived++
+		}
+	}
+	if len(cw.cfg.Folders) == 0 && archived == 0 && cw.folderFilter == "" && !cw.showArchived {
+		return
+	}
+	u := mcore.Density(c).Unit()
+	k := mcore.Tokens(c)
+	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	chip := func(label string, active bool, fn func()) {
+		b := mgo.ButtonBase(c).Padding(u*0.5, u*1.5).Radius(mtheme.ControlRadius).
+			Border(mtheme.BorderWidth, k.Border).Label(label).Shrink(0)
+		if active {
+			b.Background(k.Selection).TextColor(k.Accent)
+		} else if b.Hovered() {
+			b.Background(k.SurfaceHover)
+		}
+		b.Children(func() { mgo.Text(c, label).FontSize(caption) })
+		if b.Clicked() {
+			fn()
+			cw.invalidate()
+		}
+	}
+	mgo.Row(c).FillWidth().Padding(u*0.5, u*2).Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
+		chip("全部", cw.folderFilter == "", func() { cw.folderFilter = "" })
+		for _, folder := range cw.cfg.Folders {
+			folder := folder
+			chip(folder, cw.folderFilter == folder, func() { cw.folderFilter = folder })
+		}
+		if archived > 0 || cw.showArchived {
+			label := "显示归档"
+			if cw.showArchived {
+				label = "隐藏归档"
+			}
+			chip(label, cw.showArchived, func() { cw.showArchived = !cw.showArchived })
 		}
 	})
 }
@@ -112,6 +171,9 @@ func (cw *ChatWindow) searchHits() []kit.ConversationSearchHit {
 	q := strings.ToLower(strings.TrimSpace(cw.searchQuery))
 	if q == "" {
 		return nil
+	}
+	if hits, ok := cw.indexedSearchHits(cw.searchQuery); ok {
+		return hits
 	}
 	var hits []kit.ConversationSearchHit
 	for _, conv := range cw.convs {
@@ -323,12 +385,29 @@ func (cw *ChatWindow) buildConvRows(collapsed map[string]bool) []convRow {
 	order := []string{}
 	seen := map[string]bool{}
 	for i, conv := range cw.convs {
+		if conv.Archived && !cw.showArchived {
+			continue
+		}
+		if cw.folderFilter != "" && conv.Folder != cw.folderFilter {
+			continue
+		}
 		g := cw.convGitGroup(conv.Workspace)
 		if !seen[g] {
 			seen[g] = true
 			order = append(order, g)
 		}
 		groups[g] = append(groups[g], i)
+	}
+	// Within each project, pinned conversations come first, then newest.
+	for g, idxs := range groups {
+		sort.SliceStable(idxs, func(a, b int) bool {
+			ca, cb := cw.convs[idxs[a]], cw.convs[idxs[b]]
+			if ca.Pinned != cb.Pinned {
+				return ca.Pinned
+			}
+			return convLast(ca).After(convLast(cb))
+		})
+		groups[g] = idxs
 	}
 	// Projects keep the order they were added to the configuration, so the
 	// sidebar stays where the user left it: neither switching projects nor
@@ -514,6 +593,8 @@ func (cw *ChatWindow) convRow(c *mgo.Context, i int, branchShown bool) {
 		ID: conv.ID, Title: conv.Title, Updated: convLast(conv),
 		Subtitle: subtitle, DiffAdded: added, DiffDeleted: deleted,
 		Workspace: conv.Workspace, Branch: branch,
+		Pinned: conv.Pinned, Archived: conv.Archived, Folder: conv.Folder,
+		Folders: cw.cfg.Folders,
 	}
 	selected := cw.cur != nil && cw.cur.ID == conv.ID
 	var v kit.ConversationItemView
@@ -540,6 +621,22 @@ func (cw *ChatWindow) convRow(c *mgo.Context, i int, branchShown bool) {
 	case v.Renamed:
 		cw.convs[i].Title = mc.Title
 		_ = cw.convManager.SaveConversation(&cw.convs[i])
+		cw.indexConversationAsync(&cw.convs[i])
+	case v.PinToggled:
+		cw.convs[i].Pinned = !cw.convs[i].Pinned
+		_ = cw.convManager.SaveConversation(&cw.convs[i])
+		cw.reloadConvs()
+		cw.invalidate()
+	case v.ArchiveToggled:
+		cw.convs[i].Archived = !cw.convs[i].Archived
+		_ = cw.convManager.SaveConversation(&cw.convs[i])
+		cw.reloadConvs()
+		cw.invalidate()
+	case v.FolderMoveSet:
+		cw.convs[i].Folder = v.FolderMove
+		_ = cw.convManager.SaveConversation(&cw.convs[i])
+		cw.reloadConvs()
+		cw.invalidate()
 	case v.Duplicated:
 		cw.duplicateConversation(conv.ID)
 	case v.Exported:
@@ -639,6 +736,7 @@ func (cw *ChatWindow) duplicateConversation(id string) {
 		cw.toast("复制失败", mcore.SeverityWarning)
 		return
 	}
+	cw.indexConversationAsync(branch)
 	cw.reloadConvs()
 	cw.selectConversation(branch.ID)
 	cw.toast("已复制会话", mcore.SeveritySuccess)

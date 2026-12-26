@@ -525,6 +525,7 @@ func (cw *ChatWindow) generateTitle(conv *models.Conversation) {
 			conv.UpdatedAt = time.Now()
 			_ = cw.convManager.SaveConversation(conv)
 			cw.reloadConvs()
+			cw.indexConversationAsync(conv)
 		})
 	}()
 }
