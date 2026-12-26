@@ -114,7 +114,7 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Fill().Padding(u*4).Gap(u*3).Children(func() {
+	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
 		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 			mgo.Column(c).Grow(1).Gap(u / 2).Children(func() {
 				mgo.Text(c, "看板").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
@@ -140,7 +140,7 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 			}
 		})
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			mgo.Row(c).FillWidth().Gap(u*2).AlignItems(mgo.Start).Children(func() {
+			mgo.Row(c).FillWidth().Gap(u * 2).AlignItems(mgo.Start).Children(func() {
 				for _, col := range board.Columns {
 					cw.boardColumn(c, col)
 				}

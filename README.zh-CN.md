@@ -15,7 +15,10 @@
 - 🤖 **多 Provider、多模型** - 支持 OpenAI、Anthropic、Claude、Ollama、Qwen、DeepSeek、Gemini、本机 magpie 网关及任意 OpenAI 兼容接口；每个 Provider 可配置多个模型，每种类型自带一条默认不启用的示例配置与品牌 logo
 - 🧩 **Agent** - 内置 Chat、自定义 Agent（模型/内置工具/MCP/Skill 白名单）、ACP Agent（本地编码 CLI，支持检查版本与一键升级）与远程 A2A Agent（设置页、群聊、自动任务和渠道均可使用）
 - 🔧 **工具与 MCP** - 按会话/Agent 勾选内置工具与整个 MCP 服务器，支持检索；内置 MCP 市场
-- 📚 **Skill** - 扫描本地 SKILL 目录，按 Agent 选择并支持检索
+- 📚 **Skill** - 扫描本地 SKILL 目录，按 Agent 选择并支持检索；默认只注入目录并按任务自动加载相关 Skill，React Agent 可调用 `skill` 工具按需读取正文
+- 🧠 **上下文与记忆** - 总结历史上下文（自动阈值或 `/compact`）、清理旧工具输出、回放工具调用历史；本地长期记忆按工作区/Agent 隔离抽取与检索
+- 🤝 **子代理与看板** - `subagent` 工具把独立任务交给拥有独立上下文的子会话；看板卡片一键开始会话并在回复结束后自动进入待验收
+- 🛡️ **安全与恢复** - 工具授权（一次/始终/拒绝）、`~/.chatgo/hooks.json` 命令式 Hooks、工具输出密钥脱敏、工作区原子快照回退、备份导出导入（`chatgo backup`）与 MCP OAuth（`chatgo mcp login`）
 - 🗂️ **工作区与面板** - 会话按工作区分组、可折叠；聊天/预览/文件面板可拖拽；多 Tab 文件预览与 Git 差异面板
 - 🌲 **Git Worktree** - 管理仓库的全部工作树：新建（签出已有分支或创建新分支）、锁定/解锁、删除、清理失效记录，并可把任一工作树设为当前工作区，让每个 Agent 在自己的工作树里互不干扰
 - 📱 **原生手机 App** - MyGo 原生 iOS/Android App 通过自建中继连接桌面：会话、群聊、自动任务、工具调用、审批、附件、推送，以及端到端加密的 API/事件流；桌面无需公网 IP、无需入站端口

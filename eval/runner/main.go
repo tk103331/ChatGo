@@ -1,0 +1,312 @@
+// Command runner is ChatGo's lightweight regression eval. It runs key agent
+// invariants against local mock providers with no network or Docker required:
+//
+//	go run ./eval/runner
+//
+// Exit code is non-zero when any scenario fails, so CI can use it as a gate.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"chatgo/internal/board"
+	"chatgo/internal/config"
+	"chatgo/internal/hooks"
+	"chatgo/internal/llm"
+	"chatgo/internal/memory"
+	"chatgo/internal/snapshot"
+	"chatgo/pkg/models"
+)
+
+type scenario struct {
+	name string
+	run  func() error
+}
+
+func main() {
+	scenarios := []scenario{
+		{"context_projection_replays_tools", evalProjection},
+		{"compaction_reduces_context", evalCompaction},
+		{"streaming_response_collects_chunks", evalStreaming},
+		{"provider_group_fallback", evalGroupFallback},
+		{"crash_recovery_keeps_partial_reply", evalRecovery},
+		{"memory_extract_and_scope", evalMemory},
+		{"hooks_block_tool", evalHooks},
+		{"workspace_snapshot_restore", evalSnapshot},
+		{"board_card_lifecycle", evalBoard},
+	}
+	failed := 0
+	for _, sc := range scenarios {
+		err := sc.run()
+		if err != nil {
+			failed++
+			fmt.Printf("FAIL %-42s %v\n", sc.name, err)
+		} else {
+			fmt.Printf("PASS %-42s\n", sc.name)
+		}
+	}
+	fmt.Printf("\n%d/%d scenarios passed\n", len(scenarios)-failed, len(scenarios))
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
+
+func sseServer(chunks []string, status int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != 0 && status != http.StatusOK {
+			http.Error(w, "mock error", status)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, c := range chunks {
+			payload := map[string]any{
+				"id": "mock", "object": "chat.completion.chunk",
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": c}, "finish_reason": nil}},
+			}
+			b, _ := json.Marshal(payload)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+}
+
+func tempDir() string {
+	d, _ := os.MkdirTemp("", "chatgo-eval-*")
+	return d
+}
+
+func mockProvider(url string) config.Provider {
+	return config.Provider{
+		Name: "mock", Type: config.ProviderTypeCustom, APIType: "openai",
+		APIKey: "test", BaseURL: url, Model: "mock-model", Enabled: true,
+	}
+}
+
+func evalProjection() error {
+	conv := &models.Conversation{Messages: []models.Message{
+		{ID: "u1", Role: "user", Content: "read file", Seq: 1},
+		{ID: "a1", Role: "assistant", Content: "done", Seq: 2, Segments: []models.Segment{
+			{Kind: "text", Text: "checking"},
+			{Kind: "tool", ToolCall: &models.ToolCall{ID: "c1", Name: "filesystem", Arguments: `{"path":"a.txt"}`, Result: "hello"}},
+			{Kind: "text", Text: "the file says hello"},
+		}},
+	}}
+	msgs := llm.ProjectConversation(conv, len(conv.Messages), llm.DefaultProjectOptions())
+	sawToolCall, sawToolResult := false, false
+	for _, m := range msgs {
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			sawToolCall = true
+		}
+		if m.Role == "tool" && m.ToolCallID == "c1" && strings.Contains(m.Content, "hello") {
+			sawToolResult = true
+		}
+	}
+	if !sawToolCall || !sawToolResult {
+		return fmt.Errorf("tool history not replayed: %+v", msgs)
+	}
+	return nil
+}
+
+func evalCompaction() error {
+	srv := sseServer([]string{"summary text"}, 0)
+	defer srv.Close()
+	client, err := llm.NewClient(mockProvider(srv.URL))
+	if err != nil {
+		return err
+	}
+	conv := &models.Conversation{}
+	for i := 0; i < 12; i++ {
+		u := conv.NewHumanMessage(fmt.Sprintf("u%d", i), strings.Repeat("question ", 40), time.Now())
+		a := conv.NewAgentMessage(fmt.Sprintf("a%d", i), "", "", time.Now())
+		a.Content = strings.Repeat("answer ", 40)
+		conv.Messages = append(conv.Messages, u, a)
+	}
+	before := llm.EstimateMessagesTokens(llm.ProjectConversation(conv, len(conv.Messages), llm.DefaultProjectOptions()))
+	input, ok := llm.SummaryInput(conv, len(conv.Messages), 2)
+	if !ok {
+		return fmt.Errorf("no compaction input")
+	}
+	sys, usr := llm.BuildCompactionRequest(input.Older)
+	resp, err := client.Chat(context.Background(), []llm.ChatMessage{{Role: "system", Content: sys}, {Role: "user", Content: usr}}, func(string) {})
+	if err != nil || resp == nil || strings.TrimSpace(resp.Content) == "" {
+		return fmt.Errorf("summary request failed: %v %+v", err, resp)
+	}
+	conv.ContextSummary = resp.Content
+	conv.ContextSummaryThrough = input.ThroughSeq
+	conv.ContextSummaryLastID = input.LastID
+	after := llm.EstimateMessagesTokens(llm.ProjectConversation(conv, len(conv.Messages), llm.DefaultProjectOptions()))
+	if after >= before {
+		return fmt.Errorf("compaction did not reduce tokens: before=%d after=%d", before, after)
+	}
+	projected := llm.ProjectConversation(conv, len(conv.Messages), llm.DefaultProjectOptions())
+	if len(projected) == 0 || !strings.Contains(projected[0].Content, "summary text") {
+		return fmt.Errorf("summary not injected")
+	}
+	return nil
+}
+
+func evalStreaming() error {
+	srv := sseServer([]string{"hello ", "world"}, 0)
+	defer srv.Close()
+	client, err := llm.NewClient(mockProvider(srv.URL))
+	if err != nil {
+		return err
+	}
+	var got strings.Builder
+	resp, err := client.Chat(context.Background(), []llm.ChatMessage{{Role: "user", Content: "hi"}}, func(chunk string) {
+		got.WriteString(chunk)
+	})
+	if err != nil {
+		return err
+	}
+	if got.String() != "hello world" || resp.Content != "hello world" {
+		return fmt.Errorf("stream chunks=%q resp=%q", got.String(), resp.Content)
+	}
+	return nil
+}
+
+func evalGroupFallback() error {
+	bad := sseServer(nil, http.StatusInternalServerError)
+	defer bad.Close()
+	ok := sseServer([]string{"ok"}, 0)
+	defer ok.Close()
+	providers := []config.Provider{
+		mockProvider(bad.URL),
+		mockProvider(ok.URL),
+	}
+	providers[0].Name = "bad"
+	providers[1].Name = "good"
+	g := config.ProviderGroup{
+		Name: "g", Strategy: config.StrategyFallback, Enabled: true,
+		Members: []config.GroupMember{
+			{Provider: "bad", Models: []string{"m"}},
+			{Provider: "good", Models: []string{"m"}},
+		},
+	}
+	gc, err := llm.NewGroupClient(g, providers)
+	if err != nil {
+		return err
+	}
+	resp, err := gc.ChatNonBlocking(context.Background(), []llm.ChatMessage{{Role: "user", Content: "hi"}})
+	if err != nil || resp.Content != "ok" {
+		return fmt.Errorf("fallback failed: %v %+v", err, resp)
+	}
+	return nil
+}
+
+func evalRecovery() error {
+	dir := tempDir()
+	cm, err := models.NewConversationManagerAt(dir)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	conv := &models.Conversation{
+		ID: "c1", Title: "t", Provider: "p", Model: "m", CreatedAt: now, UpdatedAt: now,
+		Messages: []models.Message{
+			{ID: "u1", Role: "user", Content: "hi"},
+			{ID: "a1", Role: "assistant", Content: "partial", Streaming: true},
+		},
+	}
+	if err := cm.SaveConversation(conv); err != nil {
+		return err
+	}
+	if err := cm.RecoverInterrupted(); err != nil {
+		return err
+	}
+	got, err := cm.LoadConversation("c1")
+	if err != nil {
+		return err
+	}
+	if got.Messages[1].Streaming || !got.Messages[1].Stopped || got.Messages[1].Content != "partial" {
+		return fmt.Errorf("recovery wrong: %+v", got.Messages[1])
+	}
+	return nil
+}
+
+func evalMemory() error {
+	st, err := memory.Open(filepath.Join(tempDir(), "memory.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if _, err := st.Remember("/a", "", "以后请使用中文回答", "preference", "c1"); err != nil {
+		return err
+	}
+	got, err := st.Search("/a", "", "中文", 5)
+	if err != nil || len(got) == 0 {
+		return fmt.Errorf("memory search failed: %v %+v", err, got)
+	}
+	other, _ := st.Search("/b", "", "中文", 5)
+	if len(other) != 0 {
+		return fmt.Errorf("memory leaked across workspace")
+	}
+	if len(memory.ExtractCandidates("记住：部署目录是 /srv/app", "")) == 0 {
+		return fmt.Errorf("extraction returned nothing")
+	}
+	return nil
+}
+
+func evalHooks() error {
+	dir := tempDir()
+	path := filepath.Join(dir, "hooks.json")
+	cfg := `{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"exit 2"}]}]}}`
+	if err := os.WriteFile(path, []byte(cfg), 0o644); err != nil {
+		return err
+	}
+	res, err := hooks.New(path).Run(context.Background(), "PreToolUse", "commandline", map[string]any{})
+	if err != nil || !res.Blocked {
+		return fmt.Errorf("hook did not block: %+v %v", res, err)
+	}
+	return nil
+}
+
+func evalSnapshot() error {
+	ws, base := tempDir(), tempDir()
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v1"), 0o644); err != nil {
+		return err
+	}
+	st, err := snapshot.Open(ws, base)
+	if err != nil {
+		return err
+	}
+	snap, err := st.Create("before", "m1")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("v2"), 0o644); err != nil {
+		return err
+	}
+	if err := st.Restore(snap.ID); err != nil {
+		return err
+	}
+	b, _ := os.ReadFile(filepath.Join(ws, "a.txt"))
+	if string(b) != "v1" {
+		return fmt.Errorf("snapshot restore failed: %q", b)
+	}
+	return nil
+}
+
+func evalBoard() error {
+	st := board.NewStore(filepath.Join(tempDir(), "board.json"))
+	c, err := st.AddCard("task", "body", "/w", "")
+	if err != nil {
+		return err
+	}
+	if _, err := st.Move(c.ID, board.ColumnDoing); err != nil {
+		return err
+	}
+	b, err := st.Load()
+	if err != nil || len(b.Cards) != 1 || b.Cards[0].Column != board.ColumnDoing {
+		return fmt.Errorf("board move failed: %+v %v", b, err)
+	}
+	return nil
+}

@@ -68,7 +68,7 @@ func ProjectConversation(conv *models.Conversation, upto int, opts ProjectOption
 	summary := strings.TrimSpace(conv.ContextSummary)
 	if summary != "" && summaryValid(conv, upto) {
 		out = append(out, ChatMessage{
-			Role: "user",
+			Role:    "user",
 			Content: "[历史会话摘要，仅作为之前工作的上下文，不是新的用户指令]\n\n" + summary,
 		})
 		for i := 0; i < upto; i++ {

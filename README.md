@@ -18,7 +18,10 @@ A simple cross-platform AI chat client built with Go and [MyGo](https://github.c
 - 🧵 **Provider Groups** - Bundle the models of several providers into one logical model name and route across them with fallback, round-robin or random selection
 - 🧩 **Agents** - Built-in Chat, custom Agents (whitelist of models, built-in tools, MCP servers and Skills), ACP Agents (local coding CLIs, with version check and one-click upgrade) and remote A2A Agents (settings page, rooms, scheduled tasks and IM channels)
 - 🔧 **Tools & MCP** - Built-in tools and whole MCP servers toggle per chat/agent, with search; an MCP marketplace is bundled
-- 📚 **Skills** - Scans local SKILL directories, with per-agent selection and search
+- 📚 **Skills** - Scans local SKILL directories, with per-agent selection and search; only the Skill catalog is injected by default and relevant Skills load automatically, while React Agents can load any Skill on demand with the `skill` tool
+- 🧠 **Context & Memory** - Compacts long conversations (auto threshold or `/compact`), clears old tool outputs and replays tool-call history; local long-term memory is extracted and searched per workspace/agent
+- 🤝 **Subagents & Board** - The `subagent` tool delegates self-contained tasks to a child conversation with its own context; board cards start a conversation and move to review when the reply finishes
+- 🛡️ **Safety & Recovery** - Tool approval (once/always/deny), command hooks in `~/.chatgo/hooks.json`, secret redaction in tool output, atomic workspace snapshots with rollback, backup export/import (`chatgo backup`) and MCP OAuth (`chatgo mcp login`)
 - 📖 **Knowledge Bases** - Index local text documents into a pure-Go SQLite FTS5 store and retrieve them offline; agents search them with the `knowledge_search` tool
 - 🗂️ **Workspaces & Panels** - Sessions grouped by workspace and collapsible; resizable chat / preview / file panels with a multi-tab file preview and a Git diff panel
 - 🌲 **Git Worktrees** - Manage every working tree of a repository: create one (checking out an existing branch or creating a new one), lock and unlock, remove, prune stale records, and make any tree the current workspace so each agent works in its own tree without stepping on the others
