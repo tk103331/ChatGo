@@ -139,7 +139,12 @@ func (t *Telegram) poll(ctx context.Context, botID int64, onMessage func(Inbound
 					Username string `json:"username"`
 				} `json:"from"`
 				Chat struct {
-					ID int64 `json:"id"`
+					ID        int64  `json:"id"`
+					Type      string `json:"type"`
+					Title     string `json:"title"`
+					FirstName string `json:"first_name"`
+					LastName  string `json:"last_name"`
+					Username  string `json:"username"`
 				} `json:"chat"`
 				Text string `json:"text"`
 			} `json:"message"`
@@ -161,7 +166,21 @@ func (t *Telegram) poll(ctx context.Context, botID int64, onMessage func(Inbound
 			in := Inbound{
 				Text:       text,
 				ChatID:     strconv.FormatInt(m.Chat.ID, 10),
+				ChatType:   m.Chat.Type,
+				ChatName:   m.Chat.Title,
 				ReplyToken: strconv.FormatInt(m.MessageID, 10),
+			}
+			switch m.Chat.Type {
+			case "supergroup":
+				in.ChatType = "group"
+			case "private":
+				in.ChatName = strings.TrimSpace(m.Chat.FirstName + " " + m.Chat.LastName)
+				if in.ChatName == "" {
+					in.ChatName = m.Chat.Username
+					if in.ChatName == "" && m.From != nil && m.From.ID == m.Chat.ID {
+						in.ChatName = m.From.Username
+					}
+				}
 			}
 			if m.From != nil {
 				in.FromUser = strconv.FormatInt(m.From.ID, 10)

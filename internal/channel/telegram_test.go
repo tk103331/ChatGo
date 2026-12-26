@@ -17,8 +17,9 @@ func TestTelegramPollsAndAdvancesOffset(t *testing.T) {
 	var mu sync.Mutex
 	offsets := []int{}
 	updates := []string{
-		`{"update_id":10,"message":{"message_id":1,"from":{"id":7},"chat":{"id":42},"text":" hello "}}`,
+		`{"update_id":10,"message":{"message_id":1,"from":{"id":7,"username":"speaker"},"chat":{"id":-42,"type":"supergroup","title":"项目群"},"text":" hello "}}`,
 		`{"update_id":11,"message":{"message_id":2,"from":{"id":7},"chat":{"id":42},"text":""}}`,
+		`{"update_id":12,"message":{"message_id":3,"from":{"id":7},"chat":{"id":7,"type":"private","first_name":"Ada","last_name":"Lee"},"text":"hi"}}`,
 	}
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,14 +57,23 @@ func TestTelegramPollsAndAdvancesOffset(t *testing.T) {
 		if in.Text != "hello" {
 			t.Fatalf("text is %q, want trimmed %q", in.Text, "hello")
 		}
-		if in.ChatID != "42" || in.FromUser != "7" {
-			t.Fatalf("chat=%q from=%q", in.ChatID, in.FromUser)
+		if in.ChatID != "-42" || in.FromUser != "7" || in.ChatName != "项目群" || in.ChatType != "group" {
+			t.Fatalf("unexpected group: %+v", in)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no message delivered")
 	}
 
-	// The second poll must ask for update 12: both received updates are
+	select {
+	case in := <-got:
+		if in.ChatID != "7" || in.ChatName != "Ada Lee" || in.ChatType != "private" {
+			t.Fatalf("unexpected private chat: %+v", in)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no private message delivered")
+	}
+
+	// The second poll must ask for update 13: all received updates are
 	// acknowledged by the offset moving past them.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -75,8 +85,8 @@ func TestTelegramPollsAndAdvancesOffset(t *testing.T) {
 		}
 		mu.Unlock()
 		if n >= 2 {
-			if last != 12 {
-				t.Fatalf("next offset is %d, want 12", last)
+			if last != 13 {
+				t.Fatalf("next offset is %d, want 13", last)
 			}
 			break
 		}

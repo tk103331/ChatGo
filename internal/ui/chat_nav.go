@@ -2,8 +2,8 @@ package ui
 
 import (
 	"math"
+	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	mgo "github.com/egoist/mygo/ui"
 
@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	chatNavGutter  float32 = 36
-	chatNavRowH    float32 = 10
-	chatNavMinRowH float32 = 4
-	chatNavMaxTick float32 = 24
+	chatNavGutter    float32 = 36
+	chatNavRowH      float32 = 10
+	chatNavMinRowH   float32 = 4
+	chatNavTickWidth float32 = 20
 )
 
 // chatNav keeps the compact preview of each question/reply pair. Rows are
@@ -81,10 +81,33 @@ func (n *chatNav) update(msgs []models.Message) []chatNavTurn {
 	return turns
 }
 
+var (
+	chatNavRuleRe   = regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$`)
+	chatNavQuoteRe  = regexp.MustCompile(`^\s*>\s?`)
+	chatNavHeadRe   = regexp.MustCompile(`^\s*#{1,6}\s*`)
+	chatNavItemRe   = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+`)
+	chatNavLinkRe   = regexp.MustCompile(`!?\[([^\]]+)\]\([^)]+\)`)
+	chatNavInlineRe = regexp.MustCompile("\\*\\*|__|~~|`")
+)
+
+// chatNavPlainLine removes Markdown markers from one line so preview text
+// reads like the rendered reply instead of showing syntax characters.
+func chatNavPlainLine(line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" || chatNavRuleRe.MatchString(line) {
+		return ""
+	}
+	line = chatNavQuoteRe.ReplaceAllString(line, "")
+	line = chatNavHeadRe.ReplaceAllString(line, "")
+	line = chatNavItemRe.ReplaceAllString(line, "")
+	line = chatNavLinkRe.ReplaceAllString(line, "$1")
+	line = chatNavInlineRe.ReplaceAllString(line, "")
+	return strings.Join(strings.Fields(line), " ")
+}
+
 func chatNavTitle(text string) string {
 	for _, line := range strings.Split(text, "\n") {
-		line = strings.Join(strings.Fields(line), " ")
-		if line != "" {
+		if line = chatNavPlainLine(line); line != "" {
 			return truncate(line, 72)
 		}
 	}
@@ -92,19 +115,17 @@ func chatNavTitle(text string) string {
 }
 
 func chatNavExcerpt(text string) string {
-	text = strings.Join(strings.Fields(text), " ")
+	var parts []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = chatNavPlainLine(line); line != "" {
+			parts = append(parts, line)
+		}
+	}
+	text = strings.Join(parts, " ")
 	if text == "" {
 		return ""
 	}
 	return truncate(text, 280)
-}
-
-func chatNavTickWidth(turn chatNavTurn) float32 {
-	n := utf8.RuneCountInString(turn.title) + utf8.RuneCountInString(turn.body)
-	if n > 160 {
-		n = 160
-	}
-	return min(chatNavMaxTick, 8+float32(n)*0.12)
 }
 
 // chatNavRail renders the question ticks and their hover previews beside the
@@ -199,19 +220,14 @@ func (cw *ChatWindow) chatNavTick(c *mgo.Context, list *chatListState, turn chat
 	k, u := mcore.Tokens(c), mcore.Unit(c)
 	label := "跳转到提问：" + turn.title
 	b := mgo.ButtonBase(c).Key("chat-nav:"+turn.id).Width(chatNavGutter).Height(height).Shrink(0).
-		Padding(0, 0, 0, u*2).Justify(mgo.Start).AlignItems(mgo.Center).
+		Justify(mgo.Center).AlignItems(mgo.Center).
 		Label(label).Cursor(mgo.CursorPointer).FocusRing(false).Background(mgo.Transparent)
-	width := chatNavTickWidth(turn)
 	color := k.TextMuted.Alpha(0.42)
-	if active {
-		width = min(chatNavMaxTick, width+5)
-		color = k.Text
-	} else if b.Hovered() || b.Focused() {
-		width = min(chatNavMaxTick, width+3)
+	if active || b.Hovered() || b.Focused() {
 		color = k.Text
 	}
 	b.Children(func() {
-		mgo.Box(c).Width(width).Height(2).Radius(1).Background(color)
+		mgo.Box(c).Width(chatNavTickWidth).Height(2).Radius(1).Background(color)
 	})
 	if b.Clicked() {
 		list.jumpTo(c, turn.index, turn.id)

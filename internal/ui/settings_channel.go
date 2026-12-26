@@ -8,11 +8,20 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/assets"
 	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
 )
+
+func channelIcon(c *mgo.Context, typ string, size float32) {
+	if logo := assets.ChannelLogo(typ); logo != nil {
+		mgo.Image(c, logo).Size(size, size).Radius(size * 0.22).Shrink(0)
+		return
+	}
+	mgo.Icon(c, icons.Must("message-square")).Size(size, size).TextColor(mcore.Tokens(c).TextMuted).Shrink(0)
+}
 
 func (cw *ChatWindow) channelTab(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
@@ -22,7 +31,7 @@ func (cw *ChatWindow) channelTab(c *mgo.Context) {
 			mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
 				mgo.Text(c, "渠道").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
 			})
-			mgo.Text(c, "配置 IM 渠道后，可通过即时消息触发 Agent 对话。点击卡片展开配置。").
+			mgo.Text(c, "启用渠道后，可通过消息触发 Agent 对话，也可在自动任务中设置完成通知。").
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 			for i := range cw.cfg.Channels {
 				cw.channelCard(c, i)
@@ -46,13 +55,13 @@ func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
 	card.Children(func() {
 		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				icon := "message-square"
-				mgo.Icon(c, icons.Must(icon)).Size(18, 18).TextColor(k.Text).Shrink(0)
-				mgo.Text(c, ch.Name).FontWeight(600).Shrink(0)
-				// The platform is named on the card so two channels of one
-				// kind stay tellable apart.
-				mgo.Text(c, channelTypeName(ch.Type)).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
-					TextColor(k.TextMuted).Shrink(0)
+				channelIcon(c, ch.Type, 24)
+				platform := channelTypeName(ch.Type)
+				name := firstNonEmptyStr(ch.Name, platform)
+				mgo.Text(c, name).FontWeight(600).Shrink(0)
+				if !strings.EqualFold(name, platform) {
+					mgo.Text(c, platform).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).Shrink(0)
+				}
 				state, note := cw.channelStatus(ch.ID)
 				st, label := channelStatusView(state, note)
 				kit.StatusIndicator(c, st, kit.StatusIndicatorOptions{})
@@ -161,7 +170,12 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 					})
 					for _, field := range config.GetChannelToolConfigFields(ct.Type) {
 						v := ct.Config[field]
-						kit.TextInput(c, &v, kit.TextInputOptions{Label: field, Placeholder: field})
+						placeholder := field
+						if strings.HasSuffix(ct.Type, "_send_message") && f.typ != "dingtalk" {
+							cw.channelDefaultTarget(c, f, &v)
+							placeholder = taskTargetHint(f.typ)
+						}
+						kit.TextInput(c, &v, kit.TextInputOptions{Label: field, Placeholder: placeholder})
 						if ct.Config == nil {
 							ct.Config = map[string]string{}
 						}
@@ -178,12 +192,33 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 	})
 }
 
+func (cw *ChatWindow) channelDefaultTarget(c *mgo.Context, f *channelForm, value *string) {
+	mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(mcore.Unit(c)).Children(func() {
+		fieldLabel(c, "默认接收目标（可选，新任务选择该渠道时自动填入）")
+		if f.editing < 0 || f.editing >= len(cw.cfg.Channels) {
+			return
+		}
+		ch := &cw.cfg.Channels[f.editing]
+		if ch.Type != f.typ || ch.AppID != f.appID || ch.BaseURL != strings.TrimSpace(f.baseURL) {
+			return
+		}
+		opts := cw.channelTargetOptions(ch.ID, "", "")
+		if len(opts) > 0 {
+			kit.SearchSelect(c, value, opts, kit.SearchSelectOptions[string]{
+				Key: ch.ID, Label: "默认接收目标", Placeholder: "从最近会话选择", SearchPlaceholder: "搜索会话名称或 ID",
+				Ghost: true, Chevron: true, EnterSelectsChoice: true,
+			})
+		}
+	})
+}
+
 func (cw *ChatWindow) clearChannelForm() {
 	cw.settings.channel = channelForm{editing: -1, typ: "feishu", enabled: true}
 }
 
 func (cw *ChatWindow) loadChannelForm(i int) {
 	ch := cw.cfg.Channels[i]
+	config.EnsureChannelTools(&ch)
 	tools := make([]config.ChannelTool, len(ch.Tools))
 	for j, t := range ch.Tools {
 		tools[j] = config.ChannelTool{Type: t.Type, Enable: t.Enable, Config: map[string]string{}}
@@ -216,6 +251,9 @@ func (cw *ChatWindow) saveChannel() {
 	if f.editing >= 0 && f.editing < len(cw.cfg.Channels) {
 		old := cw.cfg.Channels[f.editing]
 		ch.ID = old.ID
+		if ch.Type != old.Type || ch.AppID != old.AppID || ch.BaseURL != old.BaseURL {
+			cw.channels.targets.forget(ch.ID)
+		}
 		ch.ConvID = old.ConvID
 		ch.ConvIDs = old.ConvIDs
 		ch.ActiveConv = old.ActiveConv
@@ -247,6 +285,7 @@ func (cw *ChatWindow) deleteChannel() {
 		cw.clearChannelForm()
 		// Only the deleted channel goes down; the rest stay connected.
 		cw.stopChannel(id)
+		cw.channels.targets.forget(id)
 	})
 }
 

@@ -78,7 +78,11 @@ func (f *Feishu) Start(ctx context.Context, cfg Config, onMessage func(Inbound))
 		if text == "" {
 			return nil
 		}
-		onMessage(Inbound{Text: text, ChatID: msg.ChatID, ReplyToken: msg.MessageID})
+		kind := msg.ChatType
+		if kind == "p2p" {
+			kind = "private"
+		}
+		onMessage(Inbound{Text: text, ChatID: msg.ChatID, ChatType: kind, ReplyToken: msg.MessageID})
 		return nil
 	})
 

@@ -3,7 +3,6 @@ package ui
 import (
 	"sort"
 	"strings"
-	"time"
 
 	"chatgo/internal/config"
 	"chatgo/internal/webui"
@@ -191,16 +190,7 @@ func (r webRuntime) StartTask(id string) bool {
 func (r webRuntime) MarkTask(id string, ok bool, note string) {
 	cw := r.cw
 	onMain(cw, func() struct{} {
-		delete(cw.autoRunning, id)
-		for i := range cw.cfg.AutoTasks {
-			if cw.cfg.AutoTasks[i].ID != id {
-				continue
-			}
-			cw.cfg.AutoTasks[i].LastRun = time.Now()
-			cw.cfg.AutoTasks[i].LastNote = note
-			_ = config.SaveConfig(cw.cfg)
-			break
-		}
+		cw.recordTaskResult(id, ok, note)
 		return struct{}{}
 	})
 }

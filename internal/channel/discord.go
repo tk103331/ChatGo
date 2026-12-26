@@ -97,8 +97,15 @@ func (d *Discord) Start(ctx context.Context, cfg Config, onMessage func(Inbound)
 		if text == "" {
 			return
 		}
+		kind, name := "channel", ""
+		if m.GuildID == "" {
+			kind, name = "private", m.Author.Username
+		} else if ch, err := sess.State.Channel(m.ChannelID); err == nil {
+			name = ch.Name
+		}
 		onMessage(Inbound{
 			Text: text, ChatID: m.ChannelID, FromUser: m.Author.ID,
+			ChatType: kind, ChatName: name,
 			ReplyToken: m.ID,
 		})
 	})

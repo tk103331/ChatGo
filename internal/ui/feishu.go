@@ -13,6 +13,7 @@ import (
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 
 	"chatgo/internal/a2a"
+	"chatgo/internal/channel"
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
 	"chatgo/pkg/models"
@@ -221,9 +222,15 @@ func (cw *ChatWindow) channelByID(id string) *config.Channel {
 }
 
 // notifyChannelMessage notifies the user when a channel receives a message.
-func (cw *ChatWindow) notifyChannelMessage(channelID, text string) {
+func (cw *ChatWindow) notifyChannelMessage(channelID string, in channel.Inbound) {
 	onMain(cw, func() struct{} {
 		ch := cw.channelByID(channelID)
+		if taskChannelAvailable(ch) && cw.channels.targets.remember(channelID, in) {
+			cw.invalidate()
+		}
+		if cw.window == nil {
+			return struct{}{}
+		}
 		name := "渠道"
 		agent := chatAgentName
 		if ch != nil {
@@ -232,7 +239,7 @@ func (cw *ChatWindow) notifyChannelMessage(channelID, text string) {
 			}
 			agent = agentLabel(ch.Agent)
 		}
-		cw.notifyUser(agent+" · "+name, notifyPreview(text))
+		cw.notifyUser(agent+" · "+name, notifyPreview(in.Text))
 		return struct{}{}
 	})
 }

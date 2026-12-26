@@ -52,8 +52,8 @@ func TestCreatePickersShareOneStyle(t *testing.T) {
 	if agent.Bounds.Y != project.Bounds.Y {
 		t.Fatalf("the pickers do not share a baseline: agent %v, project %v", agent.Bounds, project.Bounds)
 	}
-	if agent.Bounds.W > createPickerWidth*1.6+1 {
-		t.Fatalf("the agent chip is %.0f wide, want at most %.0f", agent.Bounds.W, createPickerWidth*1.6)
+	if agent.Bounds.W > createPickerWidth+1 {
+		t.Fatalf("the agent chip is %.0f wide, want at most %.0f", agent.Bounds.W, createPickerWidth)
 	}
 }
 
@@ -475,10 +475,15 @@ func TestHomeMatchesCreateTab(t *testing.T) {
 	cw.mode = modeHome
 	cw.cfg.Agents = []config.AgentDef{{Name: "Helper"}}
 	cw.cfg.ACPAgents = []config.ACPConnection{{Name: "PiAgent", Command: "pi"}}
-	tr := cw.tester(1000, 700, "工作树")
-	for _, want := range []string{"Agent", "项目", "工作树", "gpt-4", "发送"} {
-		if !tr.HasText(want) {
-			t.Fatalf("the home page lacks %q; texts: %v", want, tr.Texts())
+	tr := cw.tester(1000, 700, "[主] ")
+	send, ok := tr.Find("发送")
+	if !ok || !tr.HasText("gpt-4") {
+		t.Fatalf("the home composer lacks its model or send button: %v", tr.Texts())
+	}
+	for _, name := range []string{chatAgentName, filepath.Base(dir), "新增项目", "[主] " + cw.convGitProject(dir).TreeBranches[dir]} {
+		button, ok := tr.AccessByRole(mgo.RoleButton, name)
+		if !ok || button.Bounds.Y < send.Y+send.H {
+			t.Fatalf("expected %q below the home composer, got %+v; texts: %v", name, button.Bounds, tr.Texts())
 		}
 	}
 	if err := tr.Click(chatAgentName); err != nil {

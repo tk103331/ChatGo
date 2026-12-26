@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -21,7 +22,7 @@ type WeChatDriver struct {
 	note  atomic.Value
 
 	client  *WeChatClient
-	replyTo atomic.Value // last inbound, for context-token replies
+	replyTo sync.Map // user ID -> that user's latest context token
 
 	started atomic.Bool
 }
@@ -101,22 +102,25 @@ func (w *WeChatDriver) poll(ctx context.Context, onMessage func(Inbound)) {
 			if text == "" {
 				continue
 			}
-			w.replyTo.Store(msg.ContextToken)
+			w.replyTo.Store(msg.FromUserID, msg.ContextToken)
 			onMessage(Inbound{
-				Text: text, ChatID: msg.FromUserID, FromUser: msg.FromUserID,
+				Text: text, ChatID: msg.FromUserID, ChatType: "private", FromUser: msg.FromUserID,
 				ReplyToken: msg.ContextToken,
 			})
 		}
 	}
 }
 
-// Send implements Driver. iLink wants the context token the inbound message
-// carried, which is remembered for the last conversation.
+// Send never reuses another user's token for a scheduled notification.
 func (w *WeChatDriver) Send(ctx context.Context, target, markdown string) error {
 	if target == "" {
 		return fmt.Errorf("channel: 微信缺少用户 ID")
 	}
-	token, _ := w.replyTo.Load().(string)
+	if w.client == nil {
+		return fmt.Errorf("channel: 微信尚未连接")
+	}
+	v, _ := w.replyTo.Load(target)
+	token, _ := v.(string)
 	return w.client.SendText(ctx, target, markdown, token)
 }
 

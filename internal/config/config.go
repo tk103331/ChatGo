@@ -439,6 +439,10 @@ type AutoTask struct {
 	Prompt    string   `yaml:"prompt"`
 	Workspace string   `yaml:"workspace,omitempty"`
 	Schedule  Schedule `yaml:"schedule"`
+	// Empty NotifyChannel disables delivery. NotifyTarget is a platform ID,
+	// never the ChatGo conversation ID or the most recent inbound sender.
+	NotifyChannel string `yaml:"notify_channel,omitempty"`
+	NotifyTarget  string `yaml:"notify_target,omitempty"`
 	// Trigger overrides Schedule when a plugin trigger type is selected.
 	Trigger  Trigger   `yaml:"trigger,omitempty"`
 	Reuse    bool      `yaml:"reuse"`                     // reuse one conversation

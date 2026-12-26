@@ -45,10 +45,6 @@ type createState struct {
 	// to the value picked for it. They ride the new conversation, so its
 	// session starts with them.
 	acpConfig map[string]string
-	// pickerW is the width the choice pickers take this frame, measured from
-	// the row's last frame so every picker shares the row however narrow
-	// the pane is. Zero until createSelectors first draws.
-	pickerW float32
 }
 
 // openCreateTab opens the "新会话" tab in the focused pane, at most one at a
@@ -130,13 +126,9 @@ func (cw *ChatWindow) createBody(c *mgo.Context) {
 	})
 }
 
-// createChipRow is the new-session page's immersive picker row: the Agent,
-// the project and the worktree as borderless chips under the composer, with
-// where the session runs on the far right.
+// createChipRow keeps the same choices under the home and new-tab composers.
 func (cw *ChatWindow) createChipRow(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
-	k := mcore.Tokens(c)
-	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Row(c).FillWidth().Shrink(0).Gap(u / 2).AlignItems(mgo.Center).Wrap().Children(func() {
 		cw.createAgentChip(c)
 		cw.createWorkspaceChip(c)
@@ -144,8 +136,11 @@ func (cw *ChatWindow) createChipRow(c *mgo.Context) {
 		if cw.create.wt == createNewWorktree {
 			cw.createBranchChip(c)
 		}
-		mgo.Spacer(c)
-		mgo.Text(c, "桌面 Agent · 本地执行").FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+		if cw.mode != modeHome {
+			mgo.Spacer(c)
+			mgo.Text(c, "桌面 Agent · 本地执行").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+				TextColor(mcore.Tokens(c).TextMuted).Shrink(0)
+		}
 	})
 }
 
@@ -165,81 +160,15 @@ func (cw *ChatWindow) createAgentChip(c *mgo.Context) {
 	cw.agentPickerChip(c, &cw.create.agent, cw.pickCreateAgent)
 }
 
-// createSelectors lays out the agent, project, worktree and branch pickers as
-// one wrapping row. The home page reuses it, so starting a session asks for
-// the same things in the same place wherever it begins.
-//
-// The pickers share the row: each takes the quarter (or third, before a
-// branch is asked for) of the width the previous frame measured, capped at
-// createPickerWidth, so all of them stay on one row however narrow the pane
-// is and never spill the branch picker onto a second line.
-func (cw *ChatWindow) createSelectors(c *mgo.Context, scope string) {
-	u := mcore.Density(c).Unit()
-	gap := u * 2
-	count := 3
-	if cw.create.ws == "" {
-		count = 2
-	} else if cw.create.wt == createNewWorktree {
-		count = 4
-	}
-	row := mgo.Row(c).FillWidth().Shrink(0).Gap(gap).AlignItems(mgo.Start).Wrap()
-	// Every picker is a sibling of the same row, aligned at the top so their
-	// labels line up however tall a picker grows.
-	rowW := mgo.Local(row, "chatgo:create:selectors:roww", func() float32 { return 0 })
-	if *rowW > 0 {
-		cw.create.pickerW = min((*rowW-gap*float32(count-1))/float32(count), createPickerWidth)
-	} else {
-		cw.create.pickerW = createPickerWidth
-	}
-	row.Children(func() {
-		cw.createAgentSelect(c, scope)
-		cw.createWorkspaceSelect(c, scope)
-		cw.createWorktreeSelect(c, scope)
-		if cw.create.wt == createNewWorktree {
-			cw.createBranchSelect(c, scope)
-		}
-	})
-	if b := row.Bounds(); b.W > 0 {
-		*rowW = b.W
-	}
-}
-
-// pickerWidth is the width this frame's pickers take; the first frame falls
-// back to the cap.
-func (cw *ChatWindow) pickerWidth() float32 {
-	if cw.create.pickerW > 0 {
-		return cw.create.pickerW
-	}
-	return createPickerWidth
-}
-
 // createWidth caps the create block, so the composer keeps a readable
 // measure on a wide pane.
 const createWidth float32 = 820
 
-// createPickerWidth caps a choice picker: wide enough for a full name on a
-// roomy pane, while createSelectors shrinks the pickers below it to share a
-// narrower row.
-const createPickerWidth float32 = 168
-
-// createPickerIconRoom is the horizontal room the 项目 picker's folder
-// button needs beside the select inside the same field.
-const createPickerIconRoom float32 = 36
+// Limit long names so the other choices remain within reach.
+const createPickerWidth float32 = 269
 
 // createPickerHeight keeps the four pickers level with one another.
 const createPickerHeight float32 = 32
-
-// createAgentSelect chooses the agent that runs the new conversation: the
-// picker that lists every assistant by Agent. Its
-// trigger shares the variant, width and height of the pickers beside it.
-func (cw *ChatWindow) createAgentSelect(c *mgo.Context, scope string) {
-	w := cw.pickerWidth()
-	kit.FieldColumn(c, "Agent", kit.FieldOptions{
-		Width: w, Name: scope + " Agent",
-	}, func() {
-		cw.agentPickerButton(c, &cw.create.agent, cw.pickCreateAgent, w)
-	})
-}
 
 func (cw *ChatWindow) projectWorkspaces() []string {
 	seen := map[string]bool{}
@@ -254,33 +183,6 @@ func (cw *ChatWindow) projectWorkspaces() []string {
 		out = append(out, main)
 	}
 	return out
-}
-
-// createWorkspaceSelect chooses the project, with a button beside it that
-// picks a new directory. Picking another project drops the worktree chosen
-// for the old one and defaults to the new project's main tree, so the tree
-// below never belongs to a different project.
-func (cw *ChatWindow) createWorkspaceSelect(c *mgo.Context, scope string) {
-	u := mcore.Density(c).Unit()
-	opts := cw.projectChoices()
-	kit.FieldColumn(c, "项目", kit.FieldOptions{
-		Width: cw.pickerWidth(), Name: scope + " 项目",
-	}, func() {
-		mgo.Row(c).Gap(u).AlignItems(mgo.End).Children(func() {
-			sel := kit.SearchSelect(c, &cw.create.ws, opts, kit.SearchSelectOptions[string]{
-				Label: "项目", Placeholder: "选择项目",
-				SearchPlaceholder: "搜索项目", Empty: "没有匹配的项目",
-				MinWidth: cw.pickerWidth() - createPickerIconRoom, MinHeight: createPickerHeight,
-			})
-			sel.Element.Justify(mgo.Start)
-			if mcore.IconAction(c, icons.Must("folder"), "新增项目").Tooltip("新增项目").Clicked() {
-				cw.pickCreateProject()
-			}
-			if sel.Changed() {
-				cw.pickCreateWorkspace(cw.create.ws)
-			}
-		})
-	})
 }
 
 // projectChoices lists the projects the new-session page offers: one entry
@@ -353,61 +255,16 @@ func (cw *ChatWindow) createWorkspaceChip(c *mgo.Context) {
 			MinHeight: createPickerHeight, Ghost: true, Up: true,
 			Icon: icons.Must("folder"), Foreground: mcore.Tokens(c).Text, Chevron: true,
 		})
-		sel.Element.MaxWidth(createPickerWidth * 1.6).Justify(mgo.Start)
+		sel.Element.MaxWidth(createPickerWidth).Justify(mgo.Start)
+		if cw.create.ws != "" {
+			sel.Element.Tooltip(cw.create.ws)
+		}
 		if mcore.IconAction(c, icons.Must("plus"), "新增项目").Tooltip("新增项目").Clicked() {
 			cw.pickCreateProject()
 		}
 		if sel.Changed() {
 			cw.pickCreateWorkspace(cw.create.ws)
 		}
-	})
-}
-
-// createWorktreeSelect chooses an existing worktree of the project, or the
-// "新建 worktree" option that opens the branch picker. Each entry is only the
-// branch, the main tree marked [主]: the project is already chosen above, and
-// the branch is what tells the trees apart.
-func (cw *ChatWindow) createWorktreeSelect(c *mgo.Context, scope string) {
-	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	k := mcore.Tokens(c)
-	p := cw.convGitProject(cw.create.ws)
-	if p == nil {
-		if cw.create.ws == "" {
-			return
-		}
-		// The summary may still be loading; ask for it and say so, so the
-		// worktree selector appears as soon as it lands.
-		cw.ensureConvGit(cw.create.ws)
-		if !cw.convGitLoaded(cw.create.ws) {
-			mgo.Text(c, "正在读取项目工作树…").FontSize(caption).TextColor(k.TextMuted)
-			return
-		}
-		// Not a repository: the directory itself is where the session runs.
-		kit.FieldColumn(c, "工作区", kit.FieldOptions{
-			Width: cw.pickerWidth(), Name: scope + " 工作区",
-		}, func() {
-			b := kit.Button(c, filepath.Base(cw.create.ws), kit.ButtonOptions{
-				Variant: kit.Secondary, Disabled: true,
-			}).Tooltip("该目录不是 Git 仓库，会话将直接在其中运行")
-			b.MaxWidth(cw.pickerWidth()).MinWidth(0)
-		})
-		return
-	}
-	// No worktree chosen yet means the main tree, whatever way the project
-	// got here — typed in, picked from the dropdown, or defaulted on open.
-	if cw.create.wt == "" {
-		cw.create.wt = p.Main
-	}
-	opts := worktreeChoices(p)
-	kit.FieldColumn(c, "工作树", kit.FieldOptions{
-		Width: cw.pickerWidth(), Name: scope + " 工作树",
-	}, func() {
-		sel := kit.SearchSelect(c, &cw.create.wt, opts, kit.SearchSelectOptions[string]{
-			Label: "工作树", Placeholder: "选择工作树",
-			SearchPlaceholder: "搜索工作树", Empty: "此项目没有工作树",
-			MinWidth: cw.pickerWidth(), MinHeight: createPickerHeight,
-		})
-		sel.Element.Justify(mgo.Start)
 	})
 }
 
@@ -431,8 +288,8 @@ func worktreeChoices(p *Project) []kit.SearchSelectOption[string] {
 	return opts
 }
 
-// createWorktreeChip is the immersive worktree chip of the new-session row.
-// It also covers a plain directory, which runs the session as itself.
+// A plain directory is already named by the project button. Only Git
+// repositories need another choice for their working tree.
 func (cw *ChatWindow) createWorktreeChip(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	k := mcore.Tokens(c)
@@ -444,12 +301,7 @@ func (cw *ChatWindow) createWorktreeChip(c *mgo.Context) {
 		cw.ensureConvGit(cw.create.ws)
 		if !cw.convGitLoaded(cw.create.ws) {
 			mgo.Text(c, "正在读取项目工作树…").FontSize(caption).TextColor(k.TextMuted)
-			return
 		}
-		b := kit.Button(c, filepath.Base(cw.create.ws), kit.ButtonOptions{
-			Variant: kit.Ghost, Icon: icons.Must("folder"), Disabled: true,
-		}).Tooltip("该目录不是 Git 仓库，会话将直接在其中运行")
-		b.MaxWidth(createPickerWidth * 1.6).MinWidth(0)
 		return
 	}
 	if cw.create.wt == "" {
@@ -461,33 +313,7 @@ func (cw *ChatWindow) createWorktreeChip(c *mgo.Context) {
 		MinHeight: createPickerHeight, Ghost: true, Up: true,
 		Icon: icons.Must("git-branch"), Foreground: mcore.Tokens(c).Text, Chevron: true,
 	})
-	sel.Element.MaxWidth(createPickerWidth * 1.6).Justify(mgo.Start)
-}
-
-// "新建 worktree" option that opens the branch picker. Each entry is just the
-// branch, the main tree marked [主], since the project is already chosen
-// createBranchSelect chooses the branch of a new worktree, searchable and
-// able to create a new branch, the same picker the worktree panel uses.
-func (cw *ChatWindow) createBranchSelect(c *mgo.Context, scope string) {
-	p := cw.convGitProject(cw.create.ws)
-	var branches []kit.Branch
-	if p != nil {
-		branches = branchList(p.Branches)
-	}
-	kit.FieldColumn(c, "分支", kit.FieldOptions{
-		Width: cw.pickerWidth(), Name: scope + " 分支",
-	}, func() {
-		sel := kit.BranchSelector(c, &cw.create.branch, branches,
-			kit.BranchSelectorOptions{AllowCreate: true, Key: "create", MinHeight: createPickerHeight})
-		sel.Element.MinWidth(cw.pickerWidth()).Justify(mgo.Start)
-		if sel.Changed() {
-			cw.create.newBranch = false
-		}
-		if name, ok := sel.Created(); ok {
-			cw.create.branch = name
-			cw.create.newBranch = true
-		}
-	})
+	sel.Element.MaxWidth(createPickerWidth).Justify(mgo.Start).Tooltip("选择工作树")
 }
 
 // createBranchChip is the immersive branch chip of the new-session row, shown
@@ -502,7 +328,7 @@ func (cw *ChatWindow) createBranchChip(c *mgo.Context) {
 		AllowCreate: true, Key: "create", MinHeight: createPickerHeight, Ghost: true,
 		Foreground: mcore.Tokens(c).Text, Chevron: true,
 	})
-	sel.Element.MaxWidth(createPickerWidth * 1.6).Justify(mgo.Start)
+	sel.Element.MaxWidth(createPickerWidth).Justify(mgo.Start)
 	if sel.Changed() {
 		cw.create.newBranch = false
 	}
@@ -523,6 +349,7 @@ func (cw *ChatWindow) createComposer(c *mgo.Context) {
 func (cw *ChatWindow) startComposer(c *mgo.Context, placeholder string, start func()) {
 	in := composer(c, &cw.draft, composerOptions{
 		Placeholder: placeholder,
+		Start:       true,
 		MaxHeight:   180,
 		Tools: func() {
 			if cw.createIsACP() {

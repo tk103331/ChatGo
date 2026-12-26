@@ -11,7 +11,24 @@ import (
 
 	"chatgo/internal/channel"
 	"chatgo/internal/config"
+	"chatgo/internal/ui/assets"
 )
+
+func TestChannelLogos(t *testing.T) {
+	for _, ch := range config.DefaultChannelsForTest() {
+		logo := assets.ChannelLogo(ch.Type)
+		if logo == nil {
+			t.Errorf("missing logo for %s", ch.Type)
+			continue
+		}
+		if w, h := logo.Size(); w != h || w < 48 {
+			t.Errorf("%s: unexpected logo dimensions %dx%d", ch.Type, w, h)
+		}
+	}
+	if assets.ChannelLogo("plugin:custom:telegram") != nil {
+		t.Error("unrecognized channel should use the generic icon")
+	}
+}
 
 // Every platform the app ships has a driver, so the settings card never offers
 // a channel type that cannot connect.

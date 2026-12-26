@@ -309,6 +309,18 @@ quick_panel:
 - **Linux**: reads the X11 PRIMARY selection (needs `xclip`, `xsel` or `wl-clipboard`); auto popup is not supported yet. The rest works through the clipboard, drag and drop and the command line.
 - System-wide selection and Finder directory capture are fully supported on macOS only.
 
+### Task completion notifications
+
+1. Enable a bot under **Settings → Channels** on desktop. Send it a direct message or mention it in a message in the intended group or channel.
+2. Create or edit an **Auto Task**. Under **Completion notifications**, select the channel and choose a recent chat. Search by name or ID. If the platform omits the name, use the chat type and last message time to identify it.
+3. Optionally send a test notification to confirm the destination, then save. The test sends a fixed message without running the task.
+
+ChatGo keeps the last 30 chats per channel locally. The list contains IDs, chat types, available names and last message times. It excludes message bodies and reply tokens. You can also enter an ID manually or choose a default from recent chats under **Settings → Channels → Channel tools**. New messages and changes to the default leave saved task recipients unchanged.
+
+Scheduled runs and manual runs from desktop, Web or mobile send the task name, status and completion time. Prompts, replies and error details stay out of channel notifications. Select the no-notification option to turn delivery off.
+
+Channel notifications are off by default. Supported destinations include Feishu, Telegram, Slack, Discord, WeCom, WeChat and plugins that can send messages proactively. WeChat recipients should message the bot first. The DingTalk driver only supports replies. Delivery failures leave the task outcome unchanged.
+
 ### Sessions
 
 Grouped by workspace; create, rename, delete, and search. Hide or show the list from the title bar.

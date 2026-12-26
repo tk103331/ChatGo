@@ -29,6 +29,10 @@ type Inbound struct {
 	// ChatID names the conversation to reply in. A driver sets it to the
 	// platform's own identifier; the UI never interprets it.
 	ChatID string
+	// ChatName and ChatType describe the destination, never the individual
+	// who happened to speak in a group. Both are optional.
+	ChatName string
+	ChatType string // "private", "group" or "channel"
 	// FromUser is the sender, used when a channel tool must address the user
 	// rather than the conversation.
 	FromUser string

@@ -105,7 +105,7 @@ func (s *Slack) Start(ctx context.Context, cfg Config, onMessage func(Inbound)) 
 		if text == "" {
 			return
 		}
-		onMessage(Inbound{Text: text, ChatID: msg.Channel, FromUser: msg.User, ReplyToken: msg.TimeStamp})
+		onMessage(Inbound{Text: text, ChatID: msg.Channel, ChatType: "channel", FromUser: msg.User, ReplyToken: msg.TimeStamp, FromBot: msg.BotID != ""})
 	})
 	handler.HandleEvents(slackevents.Message, func(evt *socketmode.Event, _ *socketmode.Client) {
 		raw, ok := evt.Data.(slackevents.EventsAPIEvent)
@@ -127,7 +127,7 @@ func (s *Slack) Start(ctx context.Context, cfg Config, onMessage func(Inbound)) 
 			return
 		}
 		onMessage(Inbound{
-			Text: text, ChatID: msg.Channel, FromUser: msg.User,
+			Text: text, ChatID: msg.Channel, ChatType: "private", FromUser: msg.User,
 			ReplyToken: msg.TimeStamp, FromBot: msg.BotID != "",
 		})
 	})

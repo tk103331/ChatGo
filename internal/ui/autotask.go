@@ -2,8 +2,11 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +30,7 @@ import (
 
 // autoForm is the auto-task editor's working copy.
 type autoForm struct {
-	editing   int
+	editingID string
 	name      string
 	agent     string
 	prompt    string
@@ -40,6 +43,10 @@ type autoForm struct {
 	day           int
 	reuse         bool
 	enabled       bool
+	notifyChannel string
+	notifyTarget  string
+	manualTarget  bool
+	notifyTestID  string
 }
 
 // autoTasksPage lists auto tasks, or the editor page.
@@ -133,6 +140,19 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 				mgo.Text(c, agentLabel(t.Agent)).FontSize(caption).TextColor(k.TextMuted)
 			})
 			mgo.Text(c, reuseLabel(t.Reuse)).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+			if t.NotifyChannel != "" {
+				mgo.Row(c).Gap(u / 2).MinWidth(0).AlignItems(mgo.Center).Children(func() {
+					label := "通知渠道不可用"
+					ch := cw.channelByID(t.NotifyChannel)
+					if ch != nil {
+						channelIcon(c, ch.Type, 16)
+					}
+					if taskChannelAvailable(ch) {
+						label = "通知 · " + firstNonEmptyStr(ch.Name, channelTypeName(ch.Type))
+					}
+					mgo.Text(c, label).SingleLine().Ellipsis("…").MinWidth(0).FontSize(caption).TextColor(k.TextMuted)
+				})
+			}
 		})
 
 		if running {
@@ -147,6 +167,8 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 					statusIcon, statusText, statusColor = "circle-x", "失败", k.Danger
 				case strings.HasPrefix(t.LastNote, "成功"):
 					statusIcon, statusText, statusColor = "circle-check", "成功", k.Success
+				case t.LastNote == "已停止":
+					statusText = t.LastNote
 				}
 				mgo.Icon(c, icons.Must(statusIcon)).Size(14, 14).TextColor(statusColor).Shrink(0)
 				mgo.Text(c, statusText).FontSize(caption).TextColor(statusColor).Shrink(0)
@@ -289,7 +311,7 @@ func (cw *ChatWindow) autoTaskEditor(c *mgo.Context) {
 	f := &cw.autoForm
 	u := mcore.Density(c).Unit()
 	title := "新建任务"
-	if f.editing >= 0 {
+	if f.editingID != "" {
 		title = "编辑任务"
 	}
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
@@ -347,6 +369,8 @@ func (cw *ChatWindow) autoTaskEditor(c *mgo.Context) {
 						switchRow(c, &f.reuse, "复用会话", "在同一会话中继续，否则每次运行新建会话")
 						switchRow(c, &f.enabled, "启用任务", "关闭后不再按计划自动运行")
 					})
+					mgo.Divider(c)
+					autoFormGroup(c, "完成通知", func() { cw.taskNotificationForm(c, f) })
 				})
 			})
 		})
@@ -358,7 +382,7 @@ func (cw *ChatWindow) autoTaskEditor(c *mgo.Context) {
 // the time.
 func (cw *ChatWindow) autoScheduleForm(c *mgo.Context, f *autoForm) {
 	u := mcore.Density(c).Unit()
-	kinds := []kit.SelectOption[string]{{Value: "daily", Label: "每天"}, {Value: "weekly", Label: "每周"}, {Value: "monthly", Label: "每月"}}
+	kinds := []kit.SelectOption[string]{{Value: "daily", Label: "每天"}, {Value: "weekly", Label: "每周"}, {Value: "monthly", Label: "每月"}, {Value: "manual", Label: "手动运行"}}
 	for _, tr := range cw.pluginTriggerList() {
 		kinds = append(kinds, kit.SelectOption[string]{
 			Value: pluginTriggerValue(tr), Label: tr.Spec.Label + "（" + tr.PluginID + "）",
@@ -373,6 +397,8 @@ func (cw *ChatWindow) autoScheduleForm(c *mgo.Context, f *autoForm) {
 			return
 		}
 		switch f.kind {
+		case "manual":
+			return
 		case "weekly":
 			opts := []kit.SelectOption[int]{
 				{Value: 1, Label: "周一"}, {Value: 2, Label: "周二"}, {Value: 3, Label: "周三"}, {Value: 4, Label: "周四"},
@@ -445,7 +471,7 @@ func autoFormGroup(c *mgo.Context, title string, fields func()) {
 
 func (cw *ChatWindow) clearAutoForm() {
 	cw.autoForm = autoForm{
-		editing: -1, kind: "daily", tod: kit.TimeOfDay{Hour: 9}, day: 1, enabled: true,
+		kind: "daily", tod: kit.TimeOfDay{Hour: 9}, day: 1, enabled: true,
 		triggerValues: map[string]string{},
 	}
 }
@@ -468,10 +494,11 @@ func (cw *ChatWindow) loadAutoForm(i int) {
 		}
 	}
 	cw.autoForm = autoForm{
-		editing: i, name: t.Name, agent: t.Agent, prompt: t.Prompt, workspace: t.Workspace,
+		editingID: t.ID, name: t.Name, agent: t.Agent, prompt: t.Prompt, workspace: t.Workspace,
 		kind: kind, triggerValues: values,
 		tod:     kit.TimeOfDay{Hour: t.Schedule.Hour, Minute: t.Schedule.Minute},
 		weekday: t.Schedule.Weekday, day: d, reuse: t.Reuse, enabled: t.Enabled,
+		notifyChannel: t.NotifyChannel, notifyTarget: t.NotifyTarget,
 	}
 }
 
@@ -480,6 +507,12 @@ func (cw *ChatWindow) saveAutoTask() bool {
 	if strings.TrimSpace(f.name) == "" {
 		cw.fail("任务名称不能为空")
 		return false
+	}
+	if f.notifyChannel != "" {
+		if msg := cw.taskNotificationError(f.notifyChannel, f.notifyTarget); msg != "" {
+			cw.fail(msg)
+			return false
+		}
 	}
 	kind := f.kind
 	if kind == "" {
@@ -505,17 +538,30 @@ func (cw *ChatWindow) saveAutoTask() bool {
 		Name: f.name, Agent: f.agent, Prompt: f.prompt, Workspace: f.workspace,
 		Schedule: sched, Trigger: trigger, Reuse: f.reuse, Enabled: f.enabled,
 	}
-	if f.editing >= 0 && f.editing < len(cw.cfg.AutoTasks) {
-		def.ID = cw.cfg.AutoTasks[f.editing].ID
-		def.ConvID = cw.cfg.AutoTasks[f.editing].ConvID
-		def.LastRun = cw.cfg.AutoTasks[f.editing].LastRun
-		def.LastNote = cw.cfg.AutoTasks[f.editing].LastNote
-		cw.cfg.AutoTasks[f.editing] = def
+	if f.notifyChannel != "" {
+		def.NotifyChannel, def.NotifyTarget = f.notifyChannel, strings.TrimSpace(f.notifyTarget)
+	}
+	oldTasks := cw.cfg.AutoTasks
+	if f.editingID != "" {
+		i := slices.IndexFunc(oldTasks, func(t config.AutoTask) bool { return t.ID == f.editingID })
+		if i < 0 {
+			cw.fail("任务已删除，请返回任务列表")
+			return false
+		}
+		old := oldTasks[i]
+		def.ID, def.ConvID = old.ID, old.ConvID
+		def.LastRun, def.LastNote = old.LastRun, old.LastNote
+		cw.cfg.AutoTasks = slices.Clone(oldTasks)
+		cw.cfg.AutoTasks[i] = def
 	} else {
 		def.ID = cw.newID()
 		cw.cfg.AutoTasks = append(cw.cfg.AutoTasks, def)
 	}
-	_ = config.SaveConfig(cw.cfg)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.AutoTasks = oldTasks
+		cw.fail("保存任务失败：" + err.Error())
+		return false
+	}
 	cw.toast("已保存任务 "+def.Name, mcore.SeveritySuccess)
 	return true
 }
@@ -542,6 +588,8 @@ func (cw *ChatWindow) openConversationByID(id string) {
 func scheduleText(s config.Schedule) string {
 	hm := fmt.Sprintf("%02d:%02d", s.Hour, s.Minute)
 	switch s.Kind {
+	case "manual":
+		return "手动运行"
 	case "weekly":
 		days := []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 		d := ""
@@ -592,6 +640,8 @@ func taskNameOf(cw *ChatWindow, id string) string {
 func nextRun(s config.Schedule, from time.Time) time.Time {
 	h, m := s.Hour, s.Minute
 	switch s.Kind {
+	case "manual":
+		return time.Time{}
 	case "weekly":
 		t := time.Date(from.Year(), from.Month(), from.Day(), h, m, 0, 0, from.Location())
 		for int(t.Weekday()) != s.Weekday || !t.After(from) {
@@ -619,27 +669,47 @@ func nextRun(s config.Schedule, from time.Time) time.Time {
 
 // autoTaskLoop checks due tasks every 30 seconds.
 func (cw *ChatWindow) autoTaskLoop() {
+	previous := time.Now()
 	ticker := time.NewTicker(30 * time.Second)
-	for range ticker.C {
-		cw.autoTaskTick()
+	for now := range ticker.C {
+		cw.autoTaskTick(previous, now)
+		previous = now
 	}
 }
 
-func (cw *ChatWindow) autoTaskTick() {
-	now := time.Now()
-	for i := range cw.cfg.AutoTasks {
-		t := cw.cfg.AutoTasks[i]
-		if !t.Enabled || cw.autoRunning[t.ID] {
-			continue
+func (cw *ChatWindow) autoTaskTick(previous, now time.Time) {
+	// Evaluate potentially slow plugin triggers off the UI thread. Take the
+	// snapshot and reserve each run on the same thread as manual starts.
+	tasks := onMain(cw, func() []config.AutoTask {
+		var tasks []config.AutoTask
+		for _, t := range cw.cfg.AutoTasks {
+			if t.Enabled && !cw.autoRunning[t.ID] {
+				tasks = append(tasks, t)
+			}
 		}
+		return tasks
+	})
+	for _, t := range tasks {
 		from := t.LastRun
 		if from.IsZero() {
-			from = now
+			// nextRun is strictly after its argument. Starting at now would
+			// skip the first scheduled run on every tick.
+			from = previous
 		}
 		next, ok := cw.nextRunFor(t, from)
-		if ok && !next.After(now) {
-			cw.startAutoTask(i)
+		if !ok || next.IsZero() || next.After(now) {
+			continue
 		}
+		cw.postMain(func() {
+			for i, current := range cw.cfg.AutoTasks {
+				if current.ID == t.ID && current.Enabled && current.LastRun.Equal(t.LastRun) &&
+					current.Schedule == t.Schedule && current.Trigger.Type == t.Trigger.Type &&
+					maps.Equal(current.Trigger.Values, t.Trigger.Values) {
+					cw.startAutoTask(i)
+					return
+				}
+			}
+		})
 	}
 }
 
@@ -652,29 +722,25 @@ func (cw *ChatWindow) startAutoTask(i int) {
 	if cw.autoRunning[t.ID] {
 		return
 	}
+	if cw.autoRunning == nil {
+		cw.autoRunning = map[string]bool{}
+	}
 	if strings.HasPrefix(t.Agent, "a2a:") {
 		cw.startAutoA2ATask(i)
 		return
 	}
 	client, react, groupClient, groupReact, err := cw.taskClient(t.Agent, t.Workspace)
 	if err != nil {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: " + err.Error()
-		_ = config.SaveConfig(cw.cfg)
-		cw.toast("任务失败: "+err.Error(), mcore.SeverityError)
+		cw.failAutoTaskStart(t.ID, err.Error())
 		return
 	}
 	conv, err := cw.ensureTaskConv(&cw.cfg.AutoTasks[i])
 	if err != nil {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: " + err.Error()
-		_ = config.SaveConfig(cw.cfg)
+		cw.failAutoTaskStart(t.ID, err.Error())
 		return
 	}
 	if !cw.retainLocalRun(conv.ID) {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: 会话正在运行"
-		_ = config.SaveConfig(cw.cfg)
+		cw.failAutoTaskStart(t.ID, "会话正在运行")
 		return
 	}
 	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
@@ -690,42 +756,17 @@ func (cw *ChatWindow) startAutoTask(i int) {
 	go func() {
 		reply := ""
 		reasoning := ""
-		var runErr error
 		ctx := llm.WithToolResultHook(runCtx, cw.toolResultHook())
 		resp, err := chatLocal(ctx, client, react, groupClient, groupReact, msgs, nil, nil)
 		if resp != nil {
 			reply = resp.Content
 			reasoning = resp.Reasoning
 		}
-		runErr = err
+		if runCtx.Err() != nil {
+			err = runCtx.Err()
+		}
 		cw.postMain(func() {
-			if runErr != nil {
-				reply = "⚠️ " + runErr.Error()
-				cw.cfg.AutoTasks[i].LastNote = "失败: " + runErr.Error()
-				conv.TaskStatus = "failed"
-			} else {
-				cw.cfg.AutoTasks[i].LastNote = "成功"
-				conv.TaskStatus = "success"
-			}
-			m := conv.NewAgentMessage(cw.newID(), t.Agent, authorNameOf(t.Agent), time.Now())
-			m.Content, m.Reasoning = reply, reasoning
-			conv.Messages = append(conv.Messages, m)
-			_ = cw.convManager.SaveConversation(conv)
-			cw.syncLocalRun(conv)
-			cw.cfg.AutoTasks[i].LastRun = time.Now()
-			cw.autoRunning[t.ID] = false
-			_ = config.SaveConfig(cw.cfg)
-			cw.clearLocalRunStop(conv.ID)
-			cw.releaseLocalRun(conv.ID)
-			cw.reloadConvs()
-			cw.invalidate()
-			cw.notifySessionComplete(conv, reply)
-			cw.relayNotify(relay.Notification{Kind: "task_done", SessionID: conv.ID, Title: t.Name})
-			payload := map[string]any{"taskId": t.ID, "name": t.Name, "ok": runErr == nil, "note": cw.cfg.AutoTasks[i].LastNote}
-			if runErr != nil {
-				payload["error"] = runErr.Error()
-			}
-			cw.emit("task.finished", payload)
+			cw.finishAutoTask(t, conv, reply, reasoning, err)
 		})
 	}()
 }
@@ -735,23 +776,16 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 	t := cw.cfg.AutoTasks[i]
 	conn, ok := cw.findA2AConn(strings.TrimPrefix(t.Agent, "a2a:"))
 	if !ok {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: 未找到 A2A 连接"
-		_ = config.SaveConfig(cw.cfg)
-		cw.toast("任务失败: 未找到 A2A 连接", mcore.SeverityError)
+		cw.failAutoTaskStart(t.ID, "未找到 A2A 连接")
 		return
 	}
 	conv, err := cw.ensureTaskConv(&cw.cfg.AutoTasks[i])
 	if err != nil {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: " + err.Error()
-		_ = config.SaveConfig(cw.cfg)
+		cw.failAutoTaskStart(t.ID, err.Error())
 		return
 	}
 	if !cw.retainLocalRun(conv.ID) {
-		cw.cfg.AutoTasks[i].LastRun = time.Now()
-		cw.cfg.AutoTasks[i].LastNote = "失败: 会话正在运行"
-		_ = config.SaveConfig(cw.cfg)
+		cw.failAutoTaskStart(t.ID, "会话正在运行")
 		return
 	}
 	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
@@ -777,48 +811,64 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 			}, nil)
 			res, runErr = &r, err
 		}
+		if runCtx.Err() != nil {
+			runErr = runCtx.Err()
+		}
 		cw.postMain(func() {
 			reply := ""
 			if res != nil {
 				reply = res.Text
 				applyA2AResult(conv, res)
 			}
-			if runErr != nil {
-				if strings.TrimSpace(reply) == "" {
-					reply = "⚠️ " + runErr.Error()
-				} else {
-					reply += "\n\n⚠️ " + runErr.Error()
-				}
-				cw.cfg.AutoTasks[i].LastNote = "失败: " + runErr.Error()
-				conv.TaskStatus = "failed"
-			} else {
-				if strings.TrimSpace(reply) == "" {
-					reply = "（Agent 没有文本输出）"
-				}
-				cw.cfg.AutoTasks[i].LastNote = "成功"
-				conv.TaskStatus = "success"
+			if runErr == nil && strings.TrimSpace(reply) == "" {
+				reply = "（Agent 没有文本输出）"
 			}
-			m := conv.NewAgentMessage(cw.newID(), t.Agent, authorNameOf(t.Agent), time.Now())
-			m.Content = reply
-			conv.Messages = append(conv.Messages, m)
-			_ = cw.convManager.SaveConversation(conv)
-			cw.syncLocalRun(conv)
-			cw.cfg.AutoTasks[i].LastRun = time.Now()
-			cw.autoRunning[t.ID] = false
-			_ = config.SaveConfig(cw.cfg)
-			cw.clearLocalRunStop(conv.ID)
-			cw.releaseLocalRun(conv.ID)
-			cw.reloadConvs()
-			cw.invalidate()
-			cw.notifySessionComplete(conv, reply)
-			cw.relayNotify(relay.Notification{Kind: "task_done", SessionID: conv.ID, Title: t.Name})
-			payload := map[string]any{"taskId": t.ID, "name": t.Name, "ok": runErr == nil, "note": cw.cfg.AutoTasks[i].LastNote}
-			if runErr != nil {
-				payload["error"] = runErr.Error()
-			}
-			cw.emit("task.finished", payload)
+			cw.finishAutoTask(t, conv, reply, "", runErr)
 		})
 	}()
+}
+
+func (cw *ChatWindow) failAutoTaskStart(id, reason string) {
+	cw.toast("任务失败: "+reason, mcore.SeverityError)
+	cw.recordTaskResult(id, false, "失败: "+reason)
+}
+
+func (cw *ChatWindow) finishAutoTask(t config.AutoTask, conv *models.Conversation, reply, reasoning string, runErr error) {
+	note := "成功"
+	conv.TaskStatus = "success"
+	if runErr != nil {
+		conv.TaskStatus = "failed"
+		note = "失败: " + runErr.Error()
+		detail := "⚠️ " + runErr.Error()
+		if errors.Is(runErr, context.Canceled) {
+			note, detail = "已停止", "（已停止）"
+		}
+		if strings.TrimSpace(reply) == "" {
+			reply = detail
+		} else {
+			reply += "\n\n" + detail
+		}
+	}
+	m := conv.NewAgentMessage(cw.newID(), t.Agent, authorNameOf(t.Agent), time.Now())
+	m.Content, m.Reasoning = reply, reasoning
+	conv.Messages = append(conv.Messages, m)
+	_ = cw.convManager.SaveConversation(conv)
+	cw.syncLocalRun(conv)
+	cw.clearLocalRunStop(conv.ID)
+	cw.releaseLocalRun(conv.ID)
+	cw.reloadConvs()
+	// Keep a channel delivery warning visible if the desktop notice uses
+	// the same in-app toast slot.
+	if cw.window != nil {
+		cw.notifySessionComplete(conv, reply)
+	}
+	cw.recordTaskResult(t.ID, runErr == nil, note)
+	cw.relayNotify(relay.Notification{Kind: "task_done", SessionID: conv.ID, Title: t.Name})
+	payload := map[string]any{"taskId": t.ID, "name": t.Name, "ok": runErr == nil, "note": note}
+	if runErr != nil {
+		payload["error"] = runErr.Error()
+	}
+	cw.emit("task.finished", payload)
 }
 
 // ensureTaskConv returns the task's conversation, creating one when needed.

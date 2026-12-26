@@ -15,6 +15,8 @@ type SelectOption[T comparable] struct {
 	Value    T
 	Label    string
 	Disabled bool
+	// Leading draws a mark beside the label in the list and selected value.
+	Leading func()
 }
 
 // SelectOptions configure a Select.
@@ -66,9 +68,10 @@ func Select[T comparable](c *mgo.Context, value *T, opts []SelectOption[T], o Se
 		label = "请选择…"
 	}
 	chosen := false
+	var leading func()
 	for _, opt := range opts {
 		if opt.Value == *value {
-			label, chosen = opt.Label, true
+			label, leading, chosen = opt.Label, opt.Leading, true
 			break
 		}
 	}
@@ -87,8 +90,17 @@ func Select[T comparable](c *mgo.Context, value *T, opts []SelectOption[T], o Se
 	if trigger.Hovered() && !o.Disabled {
 		trigger.Background(k.SurfaceHover)
 	}
+	optionLabel := func(label string, mark func()) mgo.Element {
+		if mark == nil {
+			return mgo.Text(c, label).SingleLine()
+		}
+		return mgo.Row(c).AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+			mark()
+			mgo.Text(c, label).SingleLine()
+		})
+	}
 	trigger.Children(func() {
-		text := mgo.Text(c, label).SingleLine()
+		text := optionLabel(label, leading)
 		if !chosen {
 			text.TextColor(k.TextMuted)
 		}
@@ -120,7 +132,7 @@ func Select[T comparable](c *mgo.Context, value *T, opts []SelectOption[T], o Se
 					case opt.Value == *value:
 						item.Background(k.Surface)
 					}
-					item.Children(func() { mgo.Text(c, opt.Label).SingleLine() })
+					item.Children(func() { optionLabel(opt.Label, opt.Leading) })
 				}
 			})
 		})

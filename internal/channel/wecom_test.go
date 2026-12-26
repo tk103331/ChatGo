@@ -70,7 +70,7 @@ func TestWeComSubscribesReceivesAndReplies(t *testing.T) {
 
 	select {
 	case in := <-got:
-		if in.Text != "hi there" || in.ChatID != "chat-1" || in.FromUser != "u1" {
+		if in.Text != "hi there" || in.ChatID != "chat-1" || in.FromUser != "u1" || in.ChatType != "private" {
 			t.Fatalf("unexpected inbound: %+v", in)
 		}
 		if in.ReplyToken != "req-1" {
@@ -103,6 +103,18 @@ func TestWeComSubscribesReceivesAndReplies(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no reply frame written")
+	}
+	if err := d.Send(ctx, "another-chat", "task finished"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case frame := <-replies:
+		body, _ := frame["body"].(map[string]any)
+		if frame["cmd"] != "aibot_send_msg" || body["chatid"] != "another-chat" {
+			t.Fatalf("notification was not addressed to the selected chat: %v", frame)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no notification frame written")
 	}
 }
 

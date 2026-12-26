@@ -167,8 +167,19 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, errors.New("task not found"))
 		return
 	}
+	if !tr.StartTask(task.ID) {
+		writeError(w, http.StatusConflict, errors.New("task is running"))
+		return
+	}
+	target, err := s.turnTarget(task.Agent, "", "")
+	if err != nil {
+		tr.MarkTask(task.ID, false, "失败: "+err.Error())
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	conv, err := s.ensureTaskConv(task, tr)
 	if err != nil {
+		tr.MarkTask(task.ID, false, "失败: "+err.Error())
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -187,16 +198,7 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 		conv.Workspace = task.Workspace
 	}
 	conv.UpdatedAt = now
-	target, err := s.turnTarget(task.Agent, "", "")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
 	req := RunRequest{Agent: task.Agent, Workspace: task.Workspace}
-	if !tr.StartTask(task.ID) {
-		writeError(w, http.StatusConflict, errors.New("task is running"))
-		return
-	}
 	s.beginTaskRun(w, conv, len(conv.Messages)-1, len(conv.Turns)-1, target, req, task.ID)
 }
 
@@ -234,6 +236,9 @@ func (s *Server) beginTaskRun(w http.ResponseWriter, conv *models.Conversation, 
 	}
 	if !s.state.addRun(rs) {
 		cancel()
+		if tr, ok := s.runner.(TaskRunner); ok {
+			tr.MarkTask(taskID, false, "失败: 会话正在运行")
+		}
 		writeError(w, http.StatusConflict, errors.New("a reply is already running"))
 		return
 	}
@@ -241,7 +246,7 @@ func (s *Server) beginTaskRun(w http.ResponseWriter, conv *models.Conversation, 
 		s.state.removeRun(rs)
 		cancel()
 		if tr, ok := s.runner.(TaskRunner); ok {
-			tr.MarkTask(taskID, false, "启动失败: "+err.Error())
+			tr.MarkTask(taskID, false, "失败: "+err.Error())
 		}
 		writeError(w, http.StatusInternalServerError, err)
 		return

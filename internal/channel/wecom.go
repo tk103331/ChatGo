@@ -23,6 +23,7 @@ const (
 	wecomCmdCallback  = "aibot_msg_callback"
 	wecomCmdEvent     = "aibot_event_callback"
 	wecomCmdRespond   = "aibot_respond_msg"
+	wecomCmdSend      = "aibot_send_msg"
 	wecomCmdPing      = "ping"
 )
 
@@ -262,18 +263,22 @@ func (w *WeCom) handleMessage(frame wecomFrame, onMessage func(Inbound)) {
 	if chatID == "" {
 		chatID = body.From.UserID
 	}
+	kind := body.ChatType
+	if kind == "single" || body.ChatID == "" {
+		kind = "private"
+	}
 	onMessage(Inbound{
-		Text: text, ChatID: chatID, FromUser: body.From.UserID,
+		Text: text, ChatID: chatID, ChatType: kind, FromUser: body.From.UserID,
 		ReplyToken: frame.Headers["req_id"],
 	})
 }
 
-// Send implements Driver, replying in the conversation the message came from.
+// Send addresses a chat directly. Only a reply can use a callback's req_id.
 func (w *WeCom) Send(ctx context.Context, target, markdown string) error {
 	if target == "" {
 		return fmt.Errorf("channel: 企业微信缺少会话 ID")
 	}
-	return w.sendMarkdown(target, markdown)
+	return w.sendMarkdownWithReq(target, "", markdown)
 }
 
 // SendReply answers the callback whose req_id is given. The platform requires
@@ -282,26 +287,22 @@ func (w *WeCom) SendReply(ctx context.Context, chatID, reqID, markdown string) e
 	return w.sendMarkdownWithReq(chatID, reqID, markdown)
 }
 
-func (w *WeCom) sendMarkdown(chatID, markdown string) error {
-	return w.sendMarkdownWithReq(chatID, "", markdown)
-}
-
 func (w *WeCom) sendMarkdownWithReq(chatID, reqID, markdown string) error {
+	cmd := wecomCmdRespond
+	body := map[string]any{
+		"msgtype":  "markdown",
+		"markdown": map[string]string{"content": markdown},
+	}
 	if reqID == "" {
+		cmd = wecomCmdSend
 		reqID = w.nextReqID("send")
+		body["chatid"] = chatID
 	}
-	frame := map[string]any{
-		"cmd":     wecomCmdRespond,
+	return w.writeJSON(map[string]any{
+		"cmd":     cmd,
 		"headers": map[string]string{"req_id": reqID},
-		"body": map[string]any{
-			"msgtype":  "markdown",
-			"markdown": map[string]string{"content": markdown},
-		},
-	}
-	if err := w.writeJSON(frame); err != nil {
-		return err
-	}
-	return nil
+		"body":    body,
+	})
 }
 
 // writeJSON serializes frame writes: gorilla allows one concurrent writer.

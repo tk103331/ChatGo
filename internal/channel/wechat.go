@@ -95,13 +95,31 @@ func (c *WeChatClient) SendText(ctx context.Context, toUserID, text, contextToke
 	defer cancel()
 
 	data, _ := json.Marshal(reqBody)
-	req, _ := http.NewRequestWithContext(sendCtx, "POST", c.baseURL+"/ilink/bot/sendmessage", strings.NewReader(string(data)))
+	req, err := http.NewRequestWithContext(sendCtx, "POST", c.baseURL+"/ilink/bot/sendmessage", strings.NewReader(string(data)))
+	if err != nil {
+		return err
+	}
 	c.setHeaders(req)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("channel: 微信消息发送失败 HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength != 0 {
+		var result struct {
+			Ret     int `json:"ret"`
+			ErrCode int `json:"errcode"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			return err
+		}
+		if result.Ret != 0 || result.ErrCode != 0 {
+			return fmt.Errorf("channel: 微信消息发送失败 ret=%d errcode=%d", result.Ret, result.ErrCode)
+		}
+	}
 	return nil
 }
 

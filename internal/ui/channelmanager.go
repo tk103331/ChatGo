@@ -30,10 +30,11 @@ type channelRuntime struct {
 type channelManager struct {
 	mu       sync.Mutex
 	runtimes map[string]*channelRuntime
+	targets  *channelTargets
 }
 
 func newChannelManager() *channelManager {
-	return &channelManager{runtimes: map[string]*channelRuntime{}}
+	return &channelManager{runtimes: map[string]*channelRuntime{}, targets: loadChannelTargets()}
 }
 
 // start brings up every enabled channel, replacing whatever was running.
@@ -84,7 +85,9 @@ func (cw *ChatWindow) startChannel(ch config.Channel) {
 	}
 	channelID := ch.ID
 	if err := driver.Start(ctx, cfg, func(in channel.Inbound) {
-		cw.onChannelInbound(channelID, in)
+		if ctx.Err() == nil {
+			cw.onChannelInbound(channelID, in)
+		}
 	}); err != nil {
 		cw.setChannelNote(channelID, channel.StateError, channel.DetailError(err))
 	}
@@ -155,7 +158,7 @@ func (cw *ChatWindow) onChannelInbound(channelID string, in channel.Inbound) {
 	if text == "" {
 		return
 	}
-	cw.notifyChannelMessage(channelID, text)
+	cw.notifyChannelMessage(channelID, in)
 	cw.emit("channel.message.received", map[string]any{
 		"channelId": channelID, "chatId": in.ChatID, "fromUser": in.FromUser,
 		"text": shorten(text, 4000),

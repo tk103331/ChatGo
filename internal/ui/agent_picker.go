@@ -117,27 +117,14 @@ func (cw *ChatWindow) agentPickMark(c *mgo.Context, ref string, size float32) {
 	}
 }
 
-// agentPickerButton draws an agent control: a button naming the current agent,
-// opening the searchable picker popover. The model stays in its own picker.
-// The trigger matches the project and worktree pickers beside it: same
-// emphasis, width and height, no leading mark.
-func (cw *ChatWindow) agentPickerButton(c *mgo.Context, current *string, onPick func(string), width float32) {
-	b := kit.Button(c, agentPickLabel(*current), kit.ButtonOptions{Variant: kit.Secondary})
-	b.MinWidth(width).MaxWidth(width).MinHeight(createPickerHeight).
-		Justify(mgo.Start)
-	cw.agentPickerPopover(c, b, current, onPick)
-}
-
-// agentPickerChip is agentPickerButton as a borderless inline chip: the
-// agent's own mark, its name and no fixed width, for the immersive picker row
-// on the new-session page.
+// agentPickerChip opens the searchable agent list from the new-session row.
 func (cw *ChatWindow) agentPickerChip(c *mgo.Context, current *string, onPick func(string)) {
 	b := kit.Button(c, agentPickLabel(*current), kit.ButtonOptions{
 		Variant: kit.Ghost, Foreground: mcore.Tokens(c).Text, Chevron: true,
 		Leading: func() { cw.agentPickMark(c, *current, 16) },
 	})
-	b.MinHeight(createPickerHeight).MaxWidth(createPickerWidth * 1.6).
-		Justify(mgo.Start)
+	b.MinHeight(createPickerHeight).MaxWidth(createPickerWidth).
+		Justify(mgo.Start).Description("Agent").Tooltip("选择 Agent")
 	cw.agentPickerPopover(c, b, current, onPick)
 }
 

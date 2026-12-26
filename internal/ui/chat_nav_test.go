@@ -24,6 +24,50 @@ func navTestConversation(turns int) *models.Conversation {
 	return conv
 }
 
+func TestChatNavUniformTicks(t *testing.T) {
+	cw := testWindow()
+	cw.mode, cw.quickMode = modeChat, true
+	cw.cur = navTestConversation(10)
+	cw.cur.Messages[1].Content = "好"
+	cw.cur.Messages[3].Content = strings.Repeat("长回复", 100)
+	cw.cur.Messages[19].Content = ""
+	cw.convs = []models.Conversation{*cw.cur}
+	tr := mgo.NewTester(cw.view, 720, 560)
+	for range 4 {
+		tr.Frame()
+	}
+	// Measure the painted lines, since the surrounding hit targets always
+	// span the gutter regardless of the actual tick width.
+	var ticks []mgo.Rect
+	for i := 1; i <= 10; i++ {
+		r, ok := tr.Find(fmt.Sprintf("跳转到提问：问题 %d", i))
+		if !ok {
+			t.Fatalf("missing tick %d", i)
+		}
+		ticks = append(ticks, r)
+	}
+	for _, hover := range []bool{false, true} {
+		if hover {
+			tr.Move(ticks[0].X+10, ticks[0].Y+5)
+			tr.Frame()
+		}
+		img := tr.Image()
+		for i, r := range ticks {
+			y := int(r.Y + r.H/2)
+			bg := img.RGBAAt(int(r.X), y)
+			width := 0
+			for x := int(r.X); x < int(r.X+r.W); x++ {
+				if img.RGBAAt(x, y) != bg {
+					width++
+				}
+			}
+			if width != int(chatNavTickWidth) {
+				t.Fatalf("tick %d (hover=%v) painted %d pixels, want %v", i+1, hover, width, chatNavTickWidth)
+			}
+		}
+	}
+}
+
 func TestChatNavPreviewsAndJumps(t *testing.T) {
 	cw := testWindow()
 	cw.mode, cw.quickMode = modeChat, true
@@ -123,6 +167,20 @@ func TestChatNavKeepsListHeightOnJump(t *testing.T) {
 	// belongs near the bottom of that area, not just below the message text.
 	if jump.Y < 540 || jump.Y+jump.H > 720 {
 		t.Fatalf("message list did not fill the reading area: button=%+v", jump)
+	}
+}
+
+func TestChatNavPreviewCleansMarkdown(t *testing.T) {
+	title := chatNavTitle("**未在设置中开启** `允许后台运行` 时\n补充说明")
+	if title != "未在设置中开启 允许后台运行 时" {
+		t.Fatalf("title = %q", title)
+	}
+	body := chatNavExcerpt("已修复：\n\n- **未开启「允许后台运行」**时，点击 `关闭` 按钮。\n- 更多见 [文档](https://example.com)。")
+	if body != "已修复： 未开启「允许后台运行」时，点击 关闭 按钮。 更多见 文档。" {
+		t.Fatalf("excerpt = %q", body)
+	}
+	if strings.ContainsAny(body, "*`") || strings.Contains(body, "](") {
+		t.Fatalf("Markdown syntax leaked into preview: %q", body)
 	}
 }
 
