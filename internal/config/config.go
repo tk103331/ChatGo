@@ -93,7 +93,13 @@ type Config struct {
 	ToolApproval string `yaml:"tool_approval,omitempty"`
 	// ApprovedTools are tool names the user chose to always allow.
 	ApprovedTools []string `yaml:"approved_tools,omitempty"`
+	// MemoryEnabled turns on local long-term memory extraction and retrieval.
+	// Default true.
+	MemoryEnabled *bool `yaml:"memory_enabled,omitempty"`
 }
+
+// MemoryOn reports whether long-term memory is enabled.
+func (c *Config) MemoryOn() bool { return boolValue(c.MemoryEnabled, true) }
 
 // ToolApprovalMode returns the normalized approval policy.
 func (c *Config) ToolApprovalMode() string {
@@ -949,6 +955,7 @@ func GetAvailableBuiltinTools() []string {
 		"jssandbox",
 		"webview",
 		"knowledge_search",
+		"memory",
 		"update_plan",
 		"ask_question",
 		"a2ui",
@@ -970,6 +977,7 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"jssandbox":          "JS 沙箱",
 		"webview":            "WebView 浏览器",
 		"knowledge_search":   "知识库检索",
+		"memory":             "长期记忆",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
 		"a2ui":               "A2UI 界面",
@@ -995,6 +1003,7 @@ func GetBuiltinToolDescription(toolType string) string {
 		"jssandbox":          "JS Sandbox - Run JavaScript/TypeScript code in a secure sandbox (powered by moejs)",
 		"webview":            "WebView - Open a URL or local HTML in the app's web view, read the page, click and type in it",
 		"knowledge_search":   "Knowledge Search - Search the local knowledge bases built from indexed text documents, returning the matching passages with their source",
+		"memory":             "Memory - Save, search, list or forget long-term memories (preferences, project facts, decisions) scoped to the workspace and agent",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
 		"a2ui":               "A2UI - Render a declarative interactive interface (cards, forms, charts) in the conversation. Provide a flat component list with a root component; the app draws it with its own widgets",
@@ -1030,6 +1039,8 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 		return []string{"allow_remote"}
 	case "knowledge_search":
 		return []string{"knowledge_base", "top_k"}
+	case "memory":
+		return []string{"top_k"}
 	case "update_plan":
 		return []string{}
 	case "ask_question":
@@ -1499,6 +1510,9 @@ func defaultBuiltinTool(toolType string) BuiltinTool {
 		t.Enabled = true
 		t.Config = map[string]string{"allow_remote": "true"}
 	case "knowledge_search":
+		t.Enabled = true
+		t.Config = map[string]string{"top_k": "5"}
+	case "memory":
 		t.Enabled = true
 		t.Config = map[string]string{"top_k": "5"}
 	case "update_plan":

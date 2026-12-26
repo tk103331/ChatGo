@@ -418,6 +418,9 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 			}
 			cw.finishReply(conv, m, err, false)
 			cw.generateTitle(conv)
+			if err == nil {
+				go cw.extractMemories(conv, lastUserText(conv, upto), m.Content)
+			}
 			if err != nil {
 				cw.emit("turn.failed", map[string]any{"conversationId": conv.ID, "error": err.Error()})
 			} else {
@@ -674,6 +677,12 @@ func (cw *ChatWindow) chatMessages(conv *models.Conversation, upto int) []llm.Ch
 	}
 	// Context a view sent for this conversation goes in before the turn, so
 	// the model sees what the user did in the app.
+	if mem := cw.memoryPrompt(conv, lastHumanText(conv)); mem != "" {
+		if sys != "" {
+			sys += "\n\n"
+		}
+		sys += mem
+	}
 	if extra := cw.appModelContext[conv.ID]; extra != "" {
 		if sys != "" {
 			sys += "\n\n"

@@ -19,6 +19,7 @@ import (
 	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
 	"chatgo/internal/mcp"
+	memstore "chatgo/internal/memory"
 	"chatgo/internal/plugin"
 	"chatgo/internal/ui/assets"
 	"chatgo/internal/webui"
@@ -90,6 +91,8 @@ type ChatWindow struct {
 	pluginUI pluginUIState
 	// hooks loads ~/.chatgo/hooks.json for PreToolUse/PostToolUse command hooks.
 	hooks *hooks.Manager
+	// memStore is the local long-term memory database.
+	memStore *memstore.Store
 
 	winMu  sync.Mutex
 	window *mygo.Window
@@ -440,6 +443,11 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	// agents and themes are merged into the live config here.
 	cw.plugins = plugin.NewManager(cfg)
 	cw.plugins.LoadAll()
+	if st, err := memstore.OpenDefault(); err == nil {
+		cw.memStore = st
+	} else {
+		log.Printf("open memory store: %v", err)
+	}
 	// Releases before the catalog materialised every shipped plugin under
 	// plugins/.builtin; those copies are gone from the app, so remove them
 	// and leave the enabled flags for the install-on-demand catalog.

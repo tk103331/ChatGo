@@ -60,6 +60,15 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"knowledge_base": {Type: schema.String, Desc: "知识库名称，留空检索全部知识库"},
 			"top_k":          {Type: schema.Integer, Desc: "返回片段数，默认 5，最多 20"},
 		}
+	case "memory":
+		return map[string]*schema.ParameterInfo{
+			"action":  {Type: schema.String, Desc: "操作：remember（记住）/ search（检索）/ list（列出）/ forget（删除）", Required: true},
+			"content": {Type: schema.String, Desc: "action=remember 时要记住的内容"},
+			"query":   {Type: schema.String, Desc: "action=search 时的检索问题"},
+			"kind":    {Type: schema.String, Desc: "记忆类型：preference / project / decision / fact，可选"},
+			"id":      {Type: schema.String, Desc: "action=forget 时要删除的记忆 ID"},
+			"top_k":   {Type: schema.Integer, Desc: "返回条数，默认 5"},
+		}
 	case "update_plan":
 		return map[string]*schema.ParameterInfo{
 			"entries": {Type: schema.Array, Desc: "完整任务列表，每次提交全部条目：content（任务描述）、priority（high/medium/low）、status（pending/in_progress/completed）", Required: true},
@@ -234,6 +243,8 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.webviewTool
 	case "knowledge_search":
 		return cw.knowledgeSearchTool(tool.Config)
+	case "memory":
+		return cw.memoryTool(tool.Config, conv...)
 	case "ask_question":
 		return cw.askQuestionTool(env, conv...)
 	case "a2ui":

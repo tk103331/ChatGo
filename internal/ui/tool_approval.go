@@ -173,7 +173,7 @@ func (cw *ChatWindow) toolNeedsApproval(name, args string) bool {
 	}
 	// MCP and other external tools may have side effects outside the app.
 	switch name {
-	case "skill", "ask_question", "update_plan", "a2ui", "knowledge_search":
+	case "skill", "ask_question", "update_plan", "a2ui", "knowledge_search", "memory":
 		return false
 	case "web_search", "duckduckgo_search", "bing_search", "google_search", "wikipedia", "http_request", "webview":
 		return false
