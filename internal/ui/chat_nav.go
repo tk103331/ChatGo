@@ -219,7 +219,7 @@ func chatNavActive(c *mgo.Context, list *chatListState, turns []chatNavTurn, sho
 func (cw *ChatWindow) chatNavTick(c *mgo.Context, list *chatListState, turn chatNavTurn, height float32, active bool, tipW float32) {
 	k, u := mcore.Tokens(c), mcore.Unit(c)
 	label := "跳转到提问：" + turn.title
-	b := mgo.ButtonBase(c).Key("chat-nav:"+turn.id).Width(chatNavGutter).Height(height).Shrink(0).
+	b := mgo.ButtonBase(c).Key("chat-nav:" + turn.id).Width(chatNavGutter).Height(height).Shrink(0).
 		Justify(mgo.Center).AlignItems(mgo.Center).
 		Label(label).Cursor(mgo.CursorPointer).FocusRing(false).Background(mgo.Transparent)
 	color := k.TextMuted.Alpha(0.42)
