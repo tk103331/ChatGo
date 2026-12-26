@@ -6,6 +6,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"sort"
@@ -25,6 +26,7 @@ import (
 	"chatgo/internal/plugin"
 	"chatgo/internal/ui/assets"
 	usagestore "chatgo/internal/usage"
+	"chatgo/internal/voice"
 	"chatgo/internal/webui"
 	"chatgo/pkg/a2ui"
 	"chatgo/pkg/a2ui/hybrid"
@@ -100,6 +102,9 @@ type ChatWindow struct {
 	usageStore *usagestore.Store
 	// browserHub is the local bridge the browser extension connects to.
 	browserHub *browserrelay.Hub
+	// voice speaks messages via TTS; ttsCancel stops the current speech.
+	voice     *voice.Service
+	ttsCancel context.CancelFunc
 	// msgIndex is the SQLite FTS5 message index for sidebar search.
 	msgIndex      *msgindex.Index
 	msgIndexReady atomic.Bool

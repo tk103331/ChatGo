@@ -9,6 +9,7 @@ import (
 	"chatgo/internal/shellenv"
 	"chatgo/internal/ui"
 	"chatgo/internal/ui/assets"
+	"chatgo/internal/voicecli"
 	"fmt"
 	"log"
 	"os"
@@ -33,6 +34,13 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if err := backupcli.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "voice" {
+		if err := voicecli.Run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

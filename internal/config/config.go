@@ -113,6 +113,20 @@ type Config struct {
 	ApprovalRules []ApprovalRule `yaml:"approval_rules,omitempty"`
 	// BrowserRelay enables the local bridge the browser extension connects to.
 	BrowserRelay BrowserRelayConfig `yaml:"browser_relay,omitempty"`
+	// Voice configures text-to-speech and speech-to-text backends.
+	Voice VoiceConfig `yaml:"voice,omitempty"`
+}
+
+// VoiceConfig configures TTS/STT. Provider fields may name "system"/"whisper"
+// or a configured provider (OpenAI-compatible /audio/speech and
+// /audio/transcriptions).
+type VoiceConfig struct {
+	TTSProvider    string `yaml:"tts_provider,omitempty"`
+	TTSModel       string `yaml:"tts_model,omitempty"`
+	TTSVoice       string `yaml:"tts_voice,omitempty"`
+	STTProvider    string `yaml:"stt_provider,omitempty"`
+	STTModel       string `yaml:"stt_model,omitempty"`
+	WhisperCommand string `yaml:"whisper_command,omitempty"`
 }
 
 // PromptTemplate is a named prompt snippet.
@@ -1039,6 +1053,7 @@ func GetAvailableBuiltinTools() []string {
 		"knowledge_search",
 		"memory",
 		"browser",
+		"voice",
 		"subagent",
 		"update_plan",
 		"ask_question",
@@ -1063,6 +1078,7 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"knowledge_search":   "知识库检索",
 		"memory":             "长期记忆",
 		"browser":            "浏览器扩展",
+		"voice":              "语音",
 		"subagent":           "子代理",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
@@ -1091,6 +1107,7 @@ func GetBuiltinToolDescription(toolType string) string {
 		"knowledge_search":   "Knowledge Search - Search the local knowledge bases built from indexed text documents, returning the matching passages with their source",
 		"memory":             "Memory - Save, search, list or forget long-term memories (preferences, project facts, decisions) scoped to the workspace and agent",
 		"browser":            "Browser Relay - Drive the user's Chrome/Edge through the ChatGo browser extension (open, snapshot, click, type, screenshot)",
+		"voice":              "Voice - Speak text with system TTS or an OpenAI-compatible audio endpoint, and transcribe audio files to text",
 		"subagent":           "Subagent - Delegate a self-contained task to a child conversation with its own context window and tools, and get its final answer",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
@@ -1130,6 +1147,8 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 	case "memory":
 		return []string{"top_k"}
 	case "browser":
+		return []string{}
+	case "voice":
 		return []string{}
 	case "subagent":
 		return []string{}

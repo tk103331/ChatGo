@@ -566,6 +566,12 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int,
 			}
 			return
 		}
+		if msg.Role == "assistant" && strings.TrimSpace(msg.Content) != "" {
+			if mcore.IconAction(c, icons.Must("play"), "朗读").Tooltip("朗读这条回复").Clicked() {
+				cw.speakMessage(msg.Content)
+				return
+			}
+		}
 		if msg.Role == "assistant" && i > 0 && mcore.IconAction(c, icons.Must("refresh-cw"), "重新生成").Tooltip("重新生成").Clicked() {
 			cw.regenerate(i)
 		}

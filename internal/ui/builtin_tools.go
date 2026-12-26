@@ -82,6 +82,12 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"enter":  {Type: schema.Boolean, Desc: "action=type 后是否按回车"},
 			"format": {Type: schema.String, Desc: "action=screenshot 时的格式：png（默认）或 jpeg"},
 		}
+	case "voice":
+		return map[string]*schema.ParameterInfo{
+			"action": {Type: schema.String, Desc: "操作：speak（朗读）/ transcribe（转写音频文件）", Required: true},
+			"text":   {Type: schema.String, Desc: "action=speak 时要朗读的文本"},
+			"path":   {Type: schema.String, Desc: "action=transcribe 时的本地音频文件路径"},
+		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{
 			"task":      {Type: schema.String, Desc: "交给子代理的完整任务说明（子代理看不到当前对话，需要把所有必要背景写清楚）", Required: true},
@@ -267,6 +273,8 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.memoryTool(tool.Config, conv...)
 	case "browser":
 		return cw.browserTool(conv...)
+	case "voice":
+		return cw.voiceTool()
 	case "subagent":
 		return cw.subagentTool(env, conv...)
 	case "ask_question":
