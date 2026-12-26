@@ -25,6 +25,7 @@ const (
 	settingsWebTab
 	settingsMobileTab
 	settingsPluginsTab
+	settingsMemoryTab
 )
 
 // settingsTabMeta is one settings tab by stable name. Jumps from elsewhere
@@ -38,7 +39,6 @@ type settingsTabMeta struct {
 var settingsTabMetas = []settingsTabMeta{
 	{"models", "模型"},
 	{"tools", "工具"},
-	{"memory", "记忆"},
 	{"acp", "ACP"},
 	{"a2a", "A2A"},
 	{"agui", "AG-UI"},
@@ -51,6 +51,7 @@ var settingsTabMetas = []settingsTabMeta{
 	{"web", "Web"},
 	{"mobile", "手机"},
 	{"plugins", "插件"},
+	{"memory", "记忆"},
 }
 
 // settingsTabIndex returns the position of a named settings tab, or the
