@@ -104,6 +104,54 @@ type Config struct {
 	ModelCaps []ModelCapability `yaml:"model_caps,omitempty"`
 	// Folders are user-defined sidebar folder names conversations can move to.
 	Folders []string `yaml:"folders,omitempty"`
+	// Prompts are saved prompt snippets insertable from the composer slash menu.
+	Prompts []PromptTemplate `yaml:"prompts,omitempty"`
+	// PromptApps are reusable fill-in-the-blank prompt templates.
+	PromptApps []PromptApp `yaml:"prompt_apps,omitempty"`
+	// ApprovalRules match tool calls by tool name and optional argument regex
+	// to allow, deny or ask before falling back to tool_approval.
+	ApprovalRules []ApprovalRule `yaml:"approval_rules,omitempty"`
+	// BrowserRelay enables the local bridge the browser extension connects to.
+	BrowserRelay BrowserRelayConfig `yaml:"browser_relay,omitempty"`
+}
+
+// PromptTemplate is a named prompt snippet.
+type PromptTemplate struct {
+	Name    string `yaml:"name"`
+	Content string `yaml:"content"`
+}
+
+// PromptApp is a prompt template with form fields, rendered with {{name}}.
+type PromptApp struct {
+	ID          string           `yaml:"id,omitempty"`
+	Name        string           `yaml:"name"`
+	Description string           `yaml:"description,omitempty"`
+	Template    string           `yaml:"template"`
+	Fields      []PromptAppField `yaml:"fields,omitempty"`
+}
+
+// PromptAppField is one input of a PromptApp.
+type PromptAppField struct {
+	Name     string   `yaml:"name"`
+	Label    string   `yaml:"label,omitempty"`
+	Type     string   `yaml:"type,omitempty"` // text | textarea | select | checkbox | number
+	Options  []string `yaml:"options,omitempty"`
+	Default  string   `yaml:"default,omitempty"`
+	Required bool     `yaml:"required,omitempty"`
+}
+
+// ApprovalRule matches a tool call before the default approval policy.
+type ApprovalRule struct {
+	Tool        string `yaml:"tool"`                   // tool name or "*"
+	ArgsPattern string `yaml:"args_pattern,omitempty"` // regexp matched against JSON args
+	Decision    string `yaml:"decision"`               // allow | deny | ask
+}
+
+// BrowserRelayConfig configures the browser extension bridge.
+type BrowserRelayConfig struct {
+	Enabled bool   `yaml:"enabled,omitempty"`
+	Listen  string `yaml:"listen,omitempty"` // default 127.0.0.1:8423
+	Token   string `yaml:"token,omitempty"`  // empty generates one per run
 }
 
 // ModelCapability describes one model's context window and prices (USD per

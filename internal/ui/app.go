@@ -104,6 +104,7 @@ type ChatWindow struct {
 	showArchived  bool
 	folderFilter  string
 	ctxUsageCache map[string]ctxUsageMemo
+	promptApp     promptAppState
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -719,6 +720,7 @@ func (cw *ChatWindow) view(c *mgo.Context) {
 	kit.SetPreviewLinkOpener(c, openLink)
 	cw.confirmDialog(c)
 	cw.inputDialog(c)
+	cw.promptAppDialog(c)
 	cw.filePickDialog(c)
 	cw.flushToast(c)
 	kit.Toaster(c)

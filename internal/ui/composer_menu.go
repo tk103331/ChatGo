@@ -27,11 +27,25 @@ func (cw *ChatWindow) chatMenus(c *mgo.Context, in kit.InputResult) {
 	default:
 		cmds, tokens := cw.slashSkills()
 		cmds = append(cmds, kit.SlashCommand{Name: "compact", Description: "压缩当前会话的历史上下文"})
+		cmds = append(cmds, cw.promptSlashCommands()...)
+		cmds = append(cmds, cw.promptAppSlashCommands()...)
 		cmds = append(cmds, cw.pluginSlashCommands()...)
 		if cmd, ok := kit.SlashCommandMenu(c, in, &cw.draft, cmds).Chosen(); ok {
 			if cmd.Name == "compact" {
 				cw.draft = ""
 				cw.compactConversationNow()
+				in.Input.Focus()
+				return
+			}
+			if p, ok := findPromptBySlash(cw.cfg, cmd.Name); ok {
+				cw.draft = p.Content
+				in.Input.Focus()
+				cw.invalidate()
+				return
+			}
+			if idx, app, ok := findPromptAppBySlash(cw.cfg, cmd.Name); ok {
+				cw.draft = ""
+				cw.openPromptApp(idx, app)
 				in.Input.Focus()
 				return
 			}
