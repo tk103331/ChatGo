@@ -191,14 +191,7 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 // desktop tools. It mirrors runPlain but writes through the headless live so
 // protocol clients receive the same streaming updates.
 func (s *Server) runPlainExternal(ctx context.Context, conv *models.Conversation, replyIdx int, target config.Provider, live *headlessLive) error {
-	msgs := make([]llm.ChatMessage, 0, replyIdx)
-	for i := 0; i < replyIdx && i < len(conv.Messages); i++ {
-		m := conv.Messages[i]
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		msgs = append(msgs, llm.ChatMessage{Role: m.Role, Content: m.Content})
-	}
+	msgs := llm.ProjectConversation(conv, replyIdx, llm.DefaultProjectOptions())
 	client, err := llm.NewClient(target)
 	if err != nil {
 		return err

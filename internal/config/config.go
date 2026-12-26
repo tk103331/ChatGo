@@ -81,7 +81,45 @@ type Config struct {
 	// version checks. Off by default; when off, the environment's proxy
 	// variables keep their usual effect.
 	Proxy ProxyConfig `yaml:"proxy,omitempty"`
+	// Context controls conversation compaction and old tool-output clearing.
+	Context ContextConfig `yaml:"context,omitempty"`
 }
+
+// ContextConfig configures model context management.
+type ContextConfig struct {
+	// AutoCompact compacts a conversation before a turn when the estimated
+	// context reaches Threshold percent of the context window. Default true.
+	AutoCompact *bool `yaml:"auto_compact,omitempty"`
+	// Threshold is the percent of the context window that triggers auto
+	// compaction. Default 80.
+	Threshold int `yaml:"compact_threshold,omitempty"`
+	// KeepRecentTurns is the number of newest human turns kept verbatim when
+	// compacting. Default 4.
+	KeepRecentTurns int `yaml:"keep_recent_turns,omitempty"`
+	// MaxContextTokens is the fallback context window for providers that do
+	// not define context_window. Default 128000.
+	MaxContextTokens int `yaml:"max_context_tokens,omitempty"`
+}
+
+// Ensure fills zero values with the shipped defaults.
+func (c *ContextConfig) Ensure() {
+	if c.AutoCompact == nil {
+		v := true
+		c.AutoCompact = &v
+	}
+	if c.Threshold <= 0 || c.Threshold > 100 {
+		c.Threshold = 80
+	}
+	if c.KeepRecentTurns <= 0 {
+		c.KeepRecentTurns = 4
+	}
+	if c.MaxContextTokens <= 0 {
+		c.MaxContextTokens = 128000
+	}
+}
+
+// AutoCompactEnabled reports whether automatic compaction is enabled.
+func (c ContextConfig) AutoCompactEnabled() bool { return boolValue(c.AutoCompact, true) }
 
 // RelayConfig connects this desktop to a self-hosted ChatGo relay. The relay
 // is a transport: it knows the desktop id, the desktop secret and the paired
@@ -561,6 +599,9 @@ type Provider struct {
 	// Headers are static request headers, used by plugin-contributed providers
 	// that need a version or tenant header. Empty for user providers.
 	Headers map[string]string `yaml:"headers,omitempty"`
+	// ContextWindow overrides the model's context window (tokens) for
+	// compaction thresholds. Zero falls back to context.max_context_tokens.
+	ContextWindow int `yaml:"context_window,omitempty"`
 	// Source names the plugin that contributed this provider; empty for a user
 	// provider. Plugin providers are rebuilt at startup, never persisted.
 	Source string `yaml:"-"`
@@ -1094,6 +1135,7 @@ func LoadConfig() (*Config, error) {
 			Locale:            "zh-CN",
 		}
 		defaultConfig.QuickPanel.Ensure()
+		defaultConfig.Context.Ensure()
 
 		data, err := yaml.Marshal(defaultConfig)
 		if err != nil {
@@ -1129,6 +1171,7 @@ func loadFile(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, err
 	}
+	config.Context.Ensure()
 
 	// Ensure all built-in tools exist (for backwards compatibility)
 	if config.BuiltinTools == nil {
@@ -1167,6 +1210,7 @@ func loadFile(path string) (*Config, error) {
 	}
 
 	config.QuickPanel.Ensure()
+	config.Context.Ensure()
 
 	applyProxy(&config)
 

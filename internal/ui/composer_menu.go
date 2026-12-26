@@ -26,8 +26,15 @@ func (cw *ChatWindow) chatMenus(c *mgo.Context, in kit.InputResult) {
 		// A remote agent brings its own commands and tools.
 	default:
 		cmds, tokens := cw.slashSkills()
+		cmds = append(cmds, kit.SlashCommand{Name: "compact", Description: "压缩当前会话的历史上下文"})
 		cmds = append(cmds, cw.pluginSlashCommands()...)
 		if cmd, ok := kit.SlashCommandMenu(c, in, &cw.draft, cmds).Chosen(); ok {
+			if cmd.Name == "compact" {
+				cw.draft = ""
+				cw.compactConversationNow()
+				in.Input.Focus()
+				return
+			}
 			if id, ok := tokens[cmd.Name]; ok {
 				cw.selectSkill(id)
 			} else if pc, ok := cw.findPluginCommand(cmd.Name); ok {

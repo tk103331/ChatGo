@@ -200,6 +200,14 @@ type Conversation struct {
 	// one.
 	NextSeq int `json:"next_seq,omitempty"`
 
+	// ContextSummary is a compacted summary of messages up to
+	// ContextSummaryThrough (the message's Seq). Projection replaces those
+	// messages with this summary when ContextSummaryLastID still exists.
+	ContextSummary          string `json:"context_summary,omitempty"`
+	ContextSummaryThrough   int    `json:"context_summary_through,omitempty"`
+	ContextSummaryLastID    string `json:"context_summary_last_id,omitempty"`
+	ContextSummaryUpdatedAt int64  `json:"context_summary_updated_at,omitempty"`
+
 	// RoomID names the group room this conversation belongs to, empty for a
 	// one-to-one conversation. A room conversation is listed on the room's
 	// own page, never in the chat session list, the same way a scheduled

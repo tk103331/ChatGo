@@ -1250,14 +1250,7 @@ func (s *Server) run(ctx context.Context, rs *runState, replyIdx, turnIdx int) {
 // runPlain is the standalone server's turn: one plain chat client, no tools.
 func (s *Server) runPlain(ctx context.Context, rs *runState, replyIdx int) error {
 	rs.mu.Lock()
-	msgs := make([]llm.ChatMessage, 0, replyIdx)
-	for i := 0; i < replyIdx && i < len(rs.conv.Messages); i++ {
-		m := rs.conv.Messages[i]
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		msgs = append(msgs, llm.ChatMessage{Role: m.Role, Content: m.Content})
-	}
+	msgs := llm.ProjectConversation(rs.conv, replyIdx, llm.DefaultProjectOptions())
 	rs.mu.Unlock()
 
 	client, err := llm.NewClient(rs.target)

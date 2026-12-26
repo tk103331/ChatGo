@@ -185,6 +185,11 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 		return
 	}
 	conv := cw.cur
+	if fromComposer && text == "/compact" && !isRemoteAgentRef(conv.Agent) {
+		cw.draft = ""
+		cw.compactConversationNow()
+		return
+	}
 	if !cw.retainLocalRun(conv.ID) {
 		return
 	}
@@ -242,7 +247,7 @@ func (cw *ChatWindow) streamFrom(conv *models.Conversation, idx int) {
 	}
 	msgs := cw.chatMessages(conv, idx)
 	ctx = llm.WithToolResultHook(ctx, cw.toolResultHook())
-	cw.runStream(ctx, conv, replyID, msgs)
+	cw.runStream(ctx, conv, replyID, idx, msgs)
 }
 
 // applyConversationAgent restores the client state for a conversation's agent.
@@ -332,7 +337,7 @@ func (cw *ChatWindow) applyApp(id string) {
 
 // runStream drives one assistant reply, updating state on the main thread.
 
-func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, replyID string, msgs []llm.ChatMessage) {
+func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, replyID string, upto int, msgs []llm.ChatMessage) {
 	ctx = withA2UISink(ctx, func(raws []json.RawMessage) {
 		cw.postMain(func() {
 			if m := cw.activeReply(replyID); m != nil {
@@ -385,8 +390,13 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 	}
 	// Capture the clients before a tab switch can replace them.
 	client, react, group, groupReact := cw.llmClient, cw.reactClient, cw.groupClient, cw.groupReact
+	snap := snapshotConversation(conv, upto)
 	go func() {
-		resp, err := chatLocal(ctx, client, react, group, groupReact, msgs, onChunk, onTool, onReasoning)
+		requestMsgs := msgs
+		if !isRemoteAgentRef(conv.Agent) {
+			requestMsgs, _ = cw.autoCompactTurn(ctx, conv, snap, upto, requestMsgs)
+		}
+		resp, err := chatLocal(ctx, client, react, group, groupReact, requestMsgs, onChunk, onTool, onReasoning)
 		cw.postMain(func() {
 			m := cw.activeReply(replyID)
 			if m == nil {
@@ -675,18 +685,10 @@ func (cw *ChatWindow) chatMessages(conv *models.Conversation, upto int) []llm.Ch
 	return out
 }
 
-// buildMessages converts stored messages up to upto into LLM chat messages.
-
+// buildMessages converts stored messages up to upto into LLM chat messages,
+// replaying tool calls/results and using the stored compaction summary.
 func buildMessages(conv *models.Conversation, upto int) []llm.ChatMessage {
-	out := make([]llm.ChatMessage, 0, upto)
-	for i := 0; i < upto && i < len(conv.Messages); i++ {
-		m := conv.Messages[i]
-		if strings.TrimSpace(m.Content) == "" {
-			continue
-		}
-		out = append(out, llm.ChatMessage{Role: m.Role, Content: m.Content})
-	}
-	return out
+	return llm.ProjectConversation(conv, upto, llm.DefaultProjectOptions())
 }
 
 // selectedDir is the directory the right panel's Git tab describes: the

@@ -188,12 +188,6 @@ func firstLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// ChatMessage represents a chat message
-type ChatMessage struct {
-	Role    string // user, assistant, system
-	Content string
-}
-
 // ChatResponse represents the response from a chat completion
 type ChatResponse struct {
 	Content   string
@@ -214,10 +208,7 @@ func (c *Client) Chat(ctx context.Context, messages []ChatMessage, onChunk func(
 		// Convert messages to eino format
 		einoMessages := make([]*schema.Message, len(messages))
 		for i, msg := range messages {
-			einoMessages[i] = &schema.Message{
-				Role:    schema.RoleType(msg.Role),
-				Content: msg.Content,
-			}
+			einoMessages[i] = toEinoMessage(msg)
 		}
 		chunk := wrapContentEmitter(ctx, mws, onChunk)
 		reasoning := wrapReasoningEmitters(ctx, mws, onReasoning)

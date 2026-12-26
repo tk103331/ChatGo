@@ -194,7 +194,7 @@ func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
 	cw.beginReply(conv, idx, cancel)
 	cw.markQuickRunning(replyID)
 	cw.invalidate()
-	cw.runStream(ctx, conv, replyID, cw.chatMessages(conv, idx))
+	cw.runStream(ctx, conv, replyID, idx, cw.chatMessages(conv, idx))
 }
 
 // quickWorktree creates an isolated working tree of repo for one task. It
