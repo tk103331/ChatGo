@@ -554,6 +554,10 @@ func (cw *ChatWindow) messageActions(c *mgo.Context, list *chatListState, i int,
 				cw.branchFromMessage(i, false)
 				return
 			}
+			if mcore.IconAction(c, icons.Must("message-square"), "旁路对话").Tooltip("从此消息开启旁路对话").Clicked() {
+				cw.branchFromMessage(i, true)
+				return
+			}
 		}
 		cw.copyQuoteActions(c, list, i, msg)
 		if msg.Role == "user" {
