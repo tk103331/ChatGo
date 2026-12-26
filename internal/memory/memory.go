@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +31,10 @@ CREATE TABLE IF NOT EXISTS memories (
 	created_at   INTEGER NOT NULL,
 	updated_at   INTEGER NOT NULL,
 	last_used_at INTEGER NOT NULL DEFAULT 0,
-	use_count    INTEGER NOT NULL DEFAULT 0
+	use_count    INTEGER NOT NULL DEFAULT 0,
+	importance   REAL NOT NULL DEFAULT 0.5,
+	durability   TEXT NOT NULL DEFAULT 'permanent',
+	tags         TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS memories_scope ON memories(workspace, agent);
 CREATE INDEX IF NOT EXISTS memories_updated ON memories(updated_at);
@@ -44,8 +48,12 @@ type Memory struct {
 	Workspace  string    `json:"workspace,omitempty"`
 	Agent      string    `json:"agent,omitempty"`
 	SourceConv string    `json:"source_conv,omitempty"`
+	Importance float64   `json:"importance"`
+	Durability string    `json:"durability"` // permanent | temporary
+	Tags       []string  `json:"tags,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	LastUsedAt time.Time `json:"last_used_at,omitempty"`
 }
 
 // Store is the SQLite-backed memory store.
@@ -67,6 +75,14 @@ func Open(path string) (*Store, error) {
 	if _, err := conn.Exec(schema); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("初始化记忆表结构失败: %w", err)
+	}
+	// Lightweight migrations for databases created before these columns.
+	for _, stmt := range []string{
+		`ALTER TABLE memories ADD COLUMN importance REAL NOT NULL DEFAULT 0.5`,
+		`ALTER TABLE memories ADD COLUMN durability TEXT NOT NULL DEFAULT 'permanent'`,
+		`ALTER TABLE memories ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`,
+	} {
+		_, _ = conn.Exec(stmt)
 	}
 	return &Store{conn: conn, path: path}, nil
 }
@@ -91,9 +107,14 @@ func (s *Store) Close() error {
 // Path returns the database path.
 func (s *Store) Path() string { return s.path }
 
-// Remember stores content in scope. Exact duplicates (after trimming and
-// lowercasing) update the existing row instead of creating a second copy.
+// Remember stores content in scope with defaults derived from kind.
 func (s *Store) Remember(workspace, agent, content, kind, sourceConv string) (Memory, error) {
+	return s.RememberFull(workspace, agent, content, kind, sourceConv, 0, "", nil)
+}
+
+// RememberFull stores content with explicit importance (0..1), durability
+// ("permanent" or "temporary") and tags. Zero values fall back to defaults.
+func (s *Store) RememberFull(workspace, agent, content, kind, sourceConv string, importance float64, durability string, tags []string) (Memory, error) {
 	content = normalizeContent(content)
 	if content == "" {
 		return Memory{}, fmt.Errorf("记忆内容为空")
@@ -103,40 +124,68 @@ func (s *Store) Remember(workspace, agent, content, kind, sourceConv string) (Me
 		ws = ""
 	}
 	ag := strings.TrimSpace(agent)
+	if importance <= 0 {
+		switch kind {
+		case "preference", "project":
+			importance = 0.7
+		case "decision":
+			importance = 0.6
+		default:
+			importance = 0.5
+		}
+	}
+	if importance > 1 {
+		importance = 1
+	}
+	durability = strings.ToLower(strings.TrimSpace(durability))
+	if durability != "temporary" {
+		durability = "permanent"
+	}
+	tags = normalizeTags(tags)
+	tagsJSON, _ := json.Marshal(tags)
 	now := time.Now()
 	var existingID string
+	// Exact duplicates anywhere in the same workspace may still be owned by a
+	// different agent; match within the exact scope first.
 	err := s.conn.QueryRow(`SELECT id FROM memories WHERE workspace=? AND agent=? AND lower(trim(content))=lower(?) LIMIT 1`,
 		ws, ag, content).Scan(&existingID)
 	if err == nil && existingID != "" {
-		_, err = s.conn.Exec(`UPDATE memories SET updated_at=?, kind=CASE WHEN ?<>'' THEN ? ELSE kind END WHERE id=?`,
-			now.Unix(), kind, kind, existingID)
+		_, err = s.conn.Exec(`UPDATE memories SET updated_at=?, kind=CASE WHEN ?<>'' THEN ? ELSE kind END,
+			importance=MAX(importance, ?), durability=?, tags=? WHERE id=?`,
+			now.Unix(), kind, kind, importance, durability, string(tagsJSON), existingID)
 		if err != nil {
 			return Memory{}, err
 		}
 		return s.Get(existingID)
 	}
 	id := newID()
-	_, err = s.conn.Exec(`INSERT INTO memories(id, content, kind, workspace, agent, source_conv, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?)`,
-		id, content, kind, ws, ag, sourceConv, now.Unix(), now.Unix())
+	_, err = s.conn.Exec(`INSERT INTO memories(id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		id, content, kind, ws, ag, sourceConv, now.Unix(), now.Unix(), importance, durability, string(tagsJSON))
 	if err != nil {
 		return Memory{}, err
 	}
-	return Memory{ID: id, Content: content, Kind: kind, Workspace: ws, Agent: ag, SourceConv: sourceConv, CreatedAt: now, UpdatedAt: now}, nil
+	return Memory{ID: id, Content: content, Kind: kind, Workspace: ws, Agent: ag, SourceConv: sourceConv,
+		Importance: importance, Durability: durability, Tags: tags, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // Get loads one memory by id.
 func (s *Store) Get(id string) (Memory, error) {
 	var m Memory
 	var created, updated int64
-	err := s.conn.QueryRow(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at
+	var importance float64
+	var durability, tags string
+	err := s.conn.QueryRow(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
 		FROM memories WHERE id=?`, id).
-		Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated)
+		Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags)
 	if err != nil {
 		return Memory{}, err
 	}
 	m.CreatedAt = time.Unix(created, 0)
 	m.UpdatedAt = time.Unix(updated, 0)
+	m.Importance = importance
+	m.Durability = durability
+	m.Tags = parseTags(tags)
 	return m, nil
 }
 
@@ -148,7 +197,7 @@ func (s *Store) scoped(workspace, agent string) ([]Memory, error) {
 		ws = filepath.Clean(workspace)
 	}
 	ag := strings.TrimSpace(agent)
-	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at
+	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
 		FROM memories
 		WHERE (workspace=? OR workspace='')
 		  AND (agent=? OR agent='' OR agent='*')
@@ -161,11 +210,16 @@ func (s *Store) scoped(workspace, agent string) ([]Memory, error) {
 	for rows.Next() {
 		var m Memory
 		var created, updated int64
-		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated); err != nil {
+		var importance float64
+		var durability, tags string
+		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = time.Unix(created, 0)
 		m.UpdatedAt = time.Unix(updated, 0)
+		m.Importance = importance
+		m.Durability = durability
+		m.Tags = parseTags(tags)
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -194,23 +248,33 @@ func (s *Store) Search(workspace, agent, query string, limit int) ([]Memory, err
 	now := time.Now().Unix()
 	for i, m := range all {
 		score := 0.0
+		matched := false
 		if len(tokens) > 0 {
-			hay := strings.ToLower(m.Content)
+			hay := strings.ToLower(m.Content + " " + strings.Join(m.Tags, " "))
+			hits := 0
 			for _, tk := range tokens {
 				if strings.Contains(hay, tk) {
-					score += 1
+					hits++
 				}
 			}
+			if hits > 0 {
+				score += float64(hits) / float64(len(tokens)) * 4
+				matched = true
+			}
 		}
-		if len(tokens) > 0 && score == 0 {
+		if len(tokens) > 0 && !matched {
 			continue
 		}
-		// Recency tie-break (max ~0.5).
+		// Importance, durability and recency shape the ranking.
+		score += m.Importance
+		if m.Durability == "permanent" {
+			score += 0.2
+		}
 		ageDays := float64(now-m.UpdatedAt.Unix()) / 86400
 		if ageDays < 0 {
 			ageDays = 0
 		}
-		score += 0.5 / (1 + ageDays/30)
+		score += 0.3 / (1 + ageDays/30)
 		ranked = append(ranked, scored{m: m, score: score, order: i})
 	}
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -265,6 +329,194 @@ func (s *Store) Clear(workspace string) error {
 func (s *Store) Count(workspace, agent string) (int, error) {
 	all, err := s.scoped(workspace, agent)
 	return len(all), err
+}
+
+// All returns every memory regardless of workspace, newest first.
+func (s *Store) All(limit int) ([]Memory, error) {
+	if s == nil {
+		return nil, nil
+	}
+	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
+		FROM memories ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Memory
+	for rows.Next() {
+		var m Memory
+		var created, updated int64
+		var importance float64
+		var durability, tags string
+		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = time.Unix(created, 0)
+		m.UpdatedAt = time.Unix(updated, 0)
+		m.Importance = importance
+		m.Durability = durability
+		m.Tags = parseTags(tags)
+		out = append(out, m)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, rows.Err()
+}
+
+// SetMeta updates a memory's importance, durability and tags.
+func (s *Store) SetMeta(id string, importance float64, durability string, tags []string) error {
+	if importance < 0 {
+		importance = 0
+	}
+	if importance > 1 {
+		importance = 1
+	}
+	durability = strings.ToLower(strings.TrimSpace(durability))
+	if durability != "temporary" {
+		durability = "permanent"
+	}
+	data, _ := json.Marshal(normalizeTags(tags))
+	_, err := s.conn.Exec(`UPDATE memories SET importance=?, durability=?, tags=?, updated_at=? WHERE id=?`,
+		importance, durability, string(data), time.Now().Unix(), id)
+	return err
+}
+
+// Consolidate runs a lightweight "sleep" pass: temporary memories older than
+// ttlDays are removed and near-duplicate memories in the same scope are
+// merged (Jaccard similarity of token sets >= 0.75), keeping the higher
+// importance/newer survivor and unioning tags.
+func (s *Store) Consolidate(now time.Time, ttlDays int) (expired, merged int, err error) {
+	if s == nil {
+		return 0, 0, nil
+	}
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
+	all, err := s.All(0)
+	if err != nil {
+		return 0, 0, err
+	}
+	cutoff := now.AddDate(0, 0, -ttlDays).Unix()
+	dead := map[string]bool{}
+	for _, m := range all {
+		if m.Durability == "temporary" && m.UpdatedAt.Unix() < cutoff {
+			if e := s.Delete(m.ID); e == nil {
+				expired++
+				dead[m.ID] = true
+			}
+		}
+	}
+	var alive []Memory
+	for _, m := range all {
+		if !dead[m.ID] {
+			alive = append(alive, m)
+		}
+	}
+	type key struct{ ws, ag string }
+	byScope := map[key][]Memory{}
+	for _, m := range alive {
+		k := key{m.Workspace, m.Agent}
+		byScope[k] = append(byScope[k], m)
+	}
+	for _, list := range byScope {
+		removed := map[string]bool{}
+		for i := 0; i < len(list); i++ {
+			if removed[list[i].ID] {
+				continue
+			}
+			for j := i + 1; j < len(list); j++ {
+				if removed[list[j].ID] {
+					continue
+				}
+				if jaccard(memoryTokens(list[i].Content), memoryTokens(list[j].Content)) < 0.75 {
+					continue
+				}
+				keep, drop := list[i], list[j]
+				if drop.Importance > keep.Importance ||
+					(drop.Importance == keep.Importance && drop.UpdatedAt.After(keep.UpdatedAt)) {
+					keep, drop = drop, keep
+				}
+				tags := keep.Tags
+				for _, t := range drop.Tags {
+					if !containsString(tags, t) {
+						tags = append(tags, t)
+					}
+				}
+				if err := s.SetMeta(keep.ID, keep.Importance, keep.Durability, tags); err != nil {
+					return expired, merged, err
+				}
+				if err := s.Delete(drop.ID); err != nil {
+					return expired, merged, err
+				}
+				removed[drop.ID] = true
+				merged++
+				if keep.ID == list[i].ID {
+					list[i].Tags = tags
+				}
+			}
+		}
+	}
+	return expired, merged, nil
+}
+
+func normalizeTags(tags []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range tags {
+		t = strings.TrimSpace(t)
+		if t == "" || seen[strings.ToLower(t)] {
+			continue
+		}
+		seen[strings.ToLower(t)] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+func parseTags(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var tags []string
+	if json.Unmarshal([]byte(raw), &tags) != nil {
+		return nil
+	}
+	return tags
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func memoryTokens(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, tk := range queryTokens(s) {
+		out[tk] = true
+	}
+	return out
+}
+
+func jaccard(a, b map[string]bool) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	inter := 0
+	for k := range a {
+		if b[k] {
+			inter++
+		}
+	}
+	union := len(a) + len(b) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
 }
 
 // ExtractCandidates applies conservative heuristics to one user/assistant

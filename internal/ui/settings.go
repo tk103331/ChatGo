@@ -38,6 +38,7 @@ type settingsTabMeta struct {
 var settingsTabMetas = []settingsTabMeta{
 	{"models", "模型"},
 	{"tools", "工具"},
+	{"memory", "记忆"},
 	{"acp", "ACP"},
 	{"a2a", "A2A"},
 	{"agui", "AG-UI"},
@@ -223,6 +224,8 @@ func (cw *ChatWindow) settingsTabPanel(c *mgo.Context, id string) {
 		cw.providersTab(c)
 	case "tools":
 		cw.builtinTab(c)
+	case "memory":
+		cw.memoryTab(c)
 	case "acp":
 		cw.acpTab(c)
 	case "a2a":

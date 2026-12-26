@@ -62,12 +62,15 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "memory":
 		return map[string]*schema.ParameterInfo{
-			"action":  {Type: schema.String, Desc: "操作：remember（记住）/ search（检索）/ list（列出）/ forget（删除）", Required: true},
-			"content": {Type: schema.String, Desc: "action=remember 时要记住的内容"},
-			"query":   {Type: schema.String, Desc: "action=search 时的检索问题"},
-			"kind":    {Type: schema.String, Desc: "记忆类型：preference / project / decision / fact，可选"},
-			"id":      {Type: schema.String, Desc: "action=forget 时要删除的记忆 ID"},
-			"top_k":   {Type: schema.Integer, Desc: "返回条数，默认 5"},
+			"action":     {Type: schema.String, Desc: "操作：remember / update / search / list / forget", Required: true},
+			"content":    {Type: schema.String, Desc: "action=remember 时要记住的内容"},
+			"query":      {Type: schema.String, Desc: "action=search 时的检索问题"},
+			"kind":       {Type: schema.String, Desc: "记忆类型：preference / project / decision / fact，可选"},
+			"id":         {Type: schema.String, Desc: "action=forget/update 时的记忆 ID"},
+			"top_k":      {Type: schema.Integer, Desc: "返回条数，默认 5"},
+			"importance": {Type: schema.Number, Desc: "重要度 0~1，可选"},
+			"durability": {Type: schema.String, Desc: "permanent 或 temporary，可选"},
+			"tags":       {Type: schema.Array, Desc: "标签列表，可选"},
 		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{

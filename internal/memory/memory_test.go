@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStoreRememberDedupeScopeAndSearch(t *testing.T) {
@@ -84,5 +85,57 @@ func TestExtractCandidates(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing kind %s in %+v", want, cands)
 		}
+	}
+}
+
+func TestMemoryMetaAndConsolidate(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a, err := st.RememberFull("/w", "", "部署服务使用 docker compose 配置", "project", "c1", 0.6, "permanent", []string{"deploy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Importance != 0.6 || len(a.Tags) != 1 {
+		t.Fatalf("meta lost: %+v", a)
+	}
+	// Near duplicate in same scope should merge during consolidation.
+	b, err := st.RememberFull("/w", "", "部署服务使用 docker compose 配置文件", "project", "c2", 0.9, "permanent", []string{"ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := st.RememberFull("/w", "", "临时旧记忆内容很多很多", "fact", "c3", 0.3, "temporary", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Backdate the temporary memory beyond the TTL.
+	if _, err := st.conn.Exec(`UPDATE memories SET updated_at=? WHERE id=?`, time.Now().AddDate(0, 0, -40).Unix(), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	expired, merged, err := st.Consolidate(time.Now(), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expired != 1 {
+		t.Fatalf("expired = %d, want 1", expired)
+	}
+	if merged != 1 {
+		t.Fatalf("merged = %d, want 1 (a,b near duplicates), a=%+v b=%+v", merged, a, b)
+	}
+	all, _ := st.All(0)
+	if len(all) != 1 {
+		t.Fatalf("remaining = %+v", all)
+	}
+	if all[0].ID != b.ID || !containsString(all[0].Tags, "deploy") {
+		t.Fatalf("survivor/tags wrong: %+v", all[0])
+	}
+	if err := st.SetMeta(b.ID, 0.2, "temporary", []string{"x"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.Get(b.ID)
+	if got.Importance != 0.2 || got.Durability != "temporary" || len(got.Tags) != 1 {
+		t.Fatalf("set meta failed: %+v", got)
 	}
 }

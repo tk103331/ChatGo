@@ -105,6 +105,7 @@ type ChatWindow struct {
 	folderFilter  string
 	ctxUsageCache map[string]ctxUsageMemo
 	promptApp     promptAppState
+	memPage       memoryPageState
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -459,6 +460,11 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.plugins.LoadAll()
 	if st, err := memstore.OpenDefault(); err == nil {
 		cw.memStore = st
+		go func() {
+			if _, _, err := st.Consolidate(time.Now(), 30); err != nil {
+				log.Printf("consolidate memories: %v", err)
+			}
+		}()
 	} else {
 		log.Printf("open memory store: %v", err)
 	}

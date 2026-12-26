@@ -56,7 +56,17 @@ func (cw *ChatWindow) extractMemories(conv *models.Conversation, user, assistant
 	ws, agent, convID := conv.Workspace, conv.Agent, conv.ID
 	for _, c := range cands {
 		c.Content = cw.redactSecrets(c.Content)
-		if _, err := cw.memStore.Remember(ws, agent, c.Content, c.Kind, convID); err != nil {
+		importance := 0.5
+		durability := "permanent"
+		switch c.Kind {
+		case "preference", "project":
+			importance = 0.7
+		case "decision":
+			importance = 0.6
+		case "temporary":
+			durability = "temporary"
+		}
+		if _, err := cw.memStore.RememberFull(ws, agent, c.Content, c.Kind, convID, importance, durability, nil); err != nil {
 			log.Printf("[memory] remember: %v", err)
 		}
 	}
@@ -81,12 +91,15 @@ func (cw *ChatWindow) memoryTool(cfg map[string]string, conv ...*models.Conversa
 	}
 	return func(_ context.Context, args string) (string, error) {
 		var in struct {
-			Action  string `json:"action"`
-			Content string `json:"content"`
-			Query   string `json:"query"`
-			Kind    string `json:"kind"`
-			ID      string `json:"id"`
-			TopK    int    `json:"top_k"`
+			Action     string   `json:"action"`
+			Content    string   `json:"content"`
+			Query      string   `json:"query"`
+			Kind       string   `json:"kind"`
+			ID         string   `json:"id"`
+			TopK       int      `json:"top_k"`
+			Importance float64  `json:"importance"`
+			Durability string   `json:"durability"`
+			Tags       []string `json:"tags"`
 		}
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
 			return "", fmt.Errorf("参数解析失败: %w", err)
@@ -102,11 +115,35 @@ func (cw *ChatWindow) memoryTool(cfg map[string]string, conv ...*models.Conversa
 			if content == "" {
 				return "", fmt.Errorf("缺少必填参数 content")
 			}
-			m, err := cw.memStore.Remember(ws, agent, content, strings.TrimSpace(in.Kind), convID)
+			m, err := cw.memStore.RememberFull(ws, agent, content, strings.TrimSpace(in.Kind), convID, in.Importance, in.Durability, in.Tags)
 			if err != nil {
 				return "", err
 			}
 			return "已记住：" + m.Content, nil
+		case "update":
+			if strings.TrimSpace(in.ID) == "" {
+				return "", fmt.Errorf("缺少必填参数 id")
+			}
+			old, err := cw.memStore.Get(strings.TrimSpace(in.ID))
+			if err != nil {
+				return "", err
+			}
+			importance := old.Importance
+			if in.Importance > 0 {
+				importance = in.Importance
+			}
+			durability := old.Durability
+			if strings.TrimSpace(in.Durability) != "" {
+				durability = in.Durability
+			}
+			tags := old.Tags
+			if in.Tags != nil {
+				tags = in.Tags
+			}
+			if err := cw.memStore.SetMeta(old.ID, importance, durability, tags); err != nil {
+				return "", err
+			}
+			return "已更新记忆", nil
 		case "search", "recall":
 			topK := in.TopK
 			if topK <= 0 {
@@ -147,7 +184,11 @@ func formatMemories(items []memstore.Memory) string {
 		if label == "" {
 			label = "fact"
 		}
-		fmt.Fprintf(&b, "- [%s] (%s) %s\n", label, m.ID, m.Content)
+		meta := fmt.Sprintf("%s %.1f %s", label, m.Importance, m.Durability)
+		if len(m.Tags) > 0 {
+			meta += " #" + strings.Join(m.Tags, " #")
+		}
+		fmt.Fprintf(&b, "- [%s] (%s) %s\n", meta, m.ID, m.Content)
 	}
 	return strings.TrimSpace(b.String())
 }
