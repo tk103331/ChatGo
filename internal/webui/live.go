@@ -25,6 +25,14 @@ func (l *liveTurn) Update(fn func(*models.Conversation)) {
 		l.rs.lastPublish = now
 	}
 	server := l.rs.server
+	// Persist partial streaming content once a second so a crash keeps the
+	// work done so far instead of losing the whole reply.
+	if server != nil && server.cm != nil && (l.rs.lastSave.IsZero() || now.Sub(l.rs.lastSave) >= time.Second) {
+		l.rs.lastSave = now
+		if err := server.cm.SaveConversation(l.rs.conv); err != nil {
+			// Keep running; the final save will try again.
+		}
+	}
 	l.rs.mu.Unlock()
 	if publish && server != nil {
 		server.Publish("session.updated", convID, "", map[string]any{"running": true})

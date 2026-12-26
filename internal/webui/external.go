@@ -97,6 +97,7 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), text, now)
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), now)
+	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)
 	turn := models.Turn{
 		ID:         newID(),
@@ -156,6 +157,7 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 
 	live.mu.Lock()
 	m := &conv.Messages[replyIdx]
+	m.Streaming = false
 	canceled := errors.Is(err, context.Canceled) || errors.Is(runCtx.Err(), context.Canceled)
 	if canceled && strings.TrimSpace(m.Content) == "" {
 		m.Content = "（已停止）"

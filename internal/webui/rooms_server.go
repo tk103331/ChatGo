@@ -232,6 +232,12 @@ func (s *Server) runRoom(ctx context.Context, rs *runState, rr RoomRunner, roomI
 		msg.Content = "⚠️ " + err.Error()
 		rs.conv.Messages = append(rs.conv.Messages, msg)
 	}
+	for i := range rs.conv.Messages {
+		if rs.conv.Messages[i].Streaming {
+			rs.conv.Messages[i].Streaming = false
+			rs.conv.Messages[i].Stopped = true
+		}
+	}
 	rs.conv.UpdatedAt = time.Now()
 	saveErr := s.cm.SaveConversation(rs.conv)
 	rs.mu.Unlock()

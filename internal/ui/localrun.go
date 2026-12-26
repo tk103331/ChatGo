@@ -16,6 +16,7 @@ type localRunLease struct {
 	state       *webui.RuntimeState
 	lease       *webui.SessionLease
 	lastPublish time.Time
+	lastSave    time.Time
 }
 
 // retainLocalRun reserves convID in the shared runtime state, or increments
@@ -70,6 +71,12 @@ func (cw *ChatWindow) syncLocalRun(conv *models.Conversation) {
 		return
 	}
 	now := time.Now()
+	// Persist partial streaming content at most once a second so a crash
+	// keeps nearly everything the model already produced.
+	if cw.convManager != nil && (l.lastSave.IsZero() || now.Sub(l.lastSave) >= time.Second) {
+		l.lastSave = now
+		_ = cw.convManager.SaveConversation(conv)
+	}
 	if !l.lastPublish.IsZero() && now.Sub(l.lastPublish) < 200*time.Millisecond {
 		return
 	}

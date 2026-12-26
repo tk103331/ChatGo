@@ -373,6 +373,9 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create conversation manager: %w", err)
 	}
+	if err := cm.RecoverInterrupted(); err != nil {
+		log.Printf("recover interrupted conversations: %v", err)
+	}
 	cw := &ChatWindow{
 		cfg:             cfg,
 		convManager:     cm,

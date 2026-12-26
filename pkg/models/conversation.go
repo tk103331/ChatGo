@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -61,6 +62,9 @@ type Message struct {
 	// quoting and continuing the conversation use the original text.
 	Stopped    bool   `json:"stopped,omitempty"`
 	ReplyError string `json:"reply_error,omitempty"`
+	// Streaming marks a reply that is still being generated. It is persisted
+	// with partial content so a crash can be recovered on startup.
+	Streaming bool `json:"streaming,omitempty"`
 
 	// A2UI holds the A2UI 1.0 envelopes a remote agent sent for this reply.
 	// The UI replays them into its renderer and keeps updating the surface
@@ -374,7 +378,9 @@ func (cm *ConversationManager) LoadConversation(id string) (*Conversation, error
 	return &conv, nil
 }
 
-// SaveConversation saves a conversation
+// SaveConversation saves a conversation atomically: the JSON is written to a
+// temp file in the same directory and renamed over the target, so a crash
+// mid-write cannot leave a truncated conversation file.
 func (cm *ConversationManager) SaveConversation(conv *Conversation) error {
 	conv.UpdatedAt = time.Now()
 
@@ -382,8 +388,77 @@ func (cm *ConversationManager) SaveConversation(conv *Conversation) error {
 	if err != nil {
 		return err
 	}
+	target := filepath.Join(cm.dataDir, conv.ID+".json")
+	tmp, err := os.CreateTemp(cm.dataDir, "."+conv.ID+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, target)
+}
 
-	return os.WriteFile(filepath.Join(cm.dataDir, conv.ID+".json"), data, 0644)
+// RecoverInterrupted fixes conversations left mid-stream by a crash or quit:
+// every reply marked Streaming is marked stopped (partial content is kept,
+// and an empty reply gets a clear error so the user can retry), and its turn
+// gets an end time. It is safe to call on every startup.
+func (cm *ConversationManager) RecoverInterrupted() error {
+	all, err := cm.ListConversations()
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		conv := &all[i]
+		changed := false
+		var interruptedIDs = map[string]bool{}
+		for j := range conv.Messages {
+			m := &conv.Messages[j]
+			if !m.Streaming {
+				continue
+			}
+			m.Streaming = false
+			m.Stopped = true
+			if strings.TrimSpace(m.Content) == "" && strings.TrimSpace(m.ReplyError) == "" {
+				m.ReplyError = "应用在生成过程中退出，本次回复已中断，可点击重试"
+			}
+			interruptedIDs[m.ID] = true
+			changed = true
+		}
+		for j := range conv.Turns {
+			t := &conv.Turns[j]
+			if interruptedIDs[t.ReplyMsgID] && t.EndedAt.IsZero() {
+				t.EndedAt = time.Now()
+				if t.Assistant == "" {
+					for k := range conv.Messages {
+						if conv.Messages[k].ID == t.ReplyMsgID {
+							t.Assistant = conv.Messages[k].Content
+							break
+						}
+					}
+				}
+			}
+		}
+		if changed {
+			if err := cm.SaveConversation(conv); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // DeleteConversation deletes a conversation

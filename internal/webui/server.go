@@ -82,6 +82,7 @@ type runState struct {
 	// a streaming model produces.
 	server      *Server
 	lastPublish time.Time
+	lastSave    time.Time
 }
 
 func (rs *runState) sessionID() string {
@@ -110,6 +111,11 @@ func NewServerWithRunner(cfg *config.Config, cm *models.ConversationManager, web
 func NewServerWithState(cfg *config.Config, cm *models.ConversationManager, webDir string, runner Runner, state *RuntimeState) (*Server, error) {
 	if state == nil {
 		state = NewRuntimeState()
+	}
+	if cm != nil {
+		if err := cm.RecoverInterrupted(); err != nil {
+			log.Printf("recover interrupted conversations: %v", err)
+		}
 	}
 	target, err := pickTarget(cfg)
 	s := &Server{
@@ -753,6 +759,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), text, now)
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), now)
+	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)
 	conv.Provider = target.Name
 	conv.Model = target.Model
@@ -1086,6 +1093,7 @@ func prepareEdit(conv *models.Conversation, idx int, text string, target config.
 	dropOrphanTurns(conv)
 
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), at)
+	reply.Streaming = true
 	conv.Messages = append(conv.Messages, reply)
 	conv.Provider = target.Name
 	conv.Model = target.Model
@@ -1114,6 +1122,7 @@ func prepareRegenerate(conv *models.Conversation, idx int, target config.Provide
 	if reply.AuthorName == "" {
 		reply.AuthorID, reply.AuthorName = conv.Agent, authorName(conv.Agent)
 	}
+	reply.Streaming = true
 	conv.Messages = append(conv.Messages, reply)
 	conv.Provider = target.Name
 	conv.Model = target.Model
@@ -1192,6 +1201,7 @@ func (s *Server) run(ctx context.Context, rs *runState, replyIdx, turnIdx int) {
 
 	rs.mu.Lock()
 	m := &rs.conv.Messages[replyIdx]
+	m.Streaming = false
 	canceled := errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)
 	switch {
 	case canceled:

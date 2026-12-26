@@ -226,6 +226,7 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 // New turns, edited prompts and retries use the same runtime and tools.
 func (cw *ChatWindow) streamFrom(conv *models.Conversation, idx int) {
 	replyID := conv.Messages[idx].ID
+	conv.Messages[idx].Streaming = true
 	_ = cw.convManager.SaveConversation(conv)
 	cw.scrollChatToEnd()
 	ctx, cancel := context.WithCancel(context.Background())

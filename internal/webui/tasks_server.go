@@ -186,6 +186,7 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), task.Prompt, now)
 	reply := conv.NewAgentMessage(newID(), task.Agent, authorName(task.Agent), now)
+	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)
 	turn := models.Turn{
 		ID: newID(), UserMsgID: user.ID, ReplyMsgID: reply.ID,

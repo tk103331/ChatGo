@@ -75,6 +75,7 @@ func (cw *ChatWindow) liveConversation(id string) *models.Conversation {
 
 func recordReplyEnd(conv *models.Conversation, m *models.Message, err error, stopped bool) {
 	m.Stopped = stopped
+	m.Streaming = false
 	if err != nil && !stopped {
 		if strings.TrimSpace(m.Content) == "" {
 			// Preserve the existing empty-error format for older readers.
