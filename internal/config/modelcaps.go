@@ -8,7 +8,16 @@ type ModelCapabilityInfo struct {
 	InputPricePerM       float64
 	OutputPricePerM      float64
 	CachedInputPricePerM float64
+	Vision               *bool
 }
+
+// SupportsVision reports whether the model can accept images. Unknown models
+// default to true so screenshots still work unless explicitly disabled.
+func (info ModelCapabilityInfo) SupportsVision() bool {
+	return info.Vision == nil || *info.Vision
+}
+
+func boolPtr(v bool) *bool { return &v }
 
 // builtinModelCaps matches model names by lowercase substring. Values are
 // approximate list prices in USD per million tokens and common context
@@ -17,27 +26,27 @@ var builtinModelCaps = []struct {
 	match string
 	info  ModelCapabilityInfo
 }{
-	{"gpt-4o-mini", ModelCapabilityInfo{128000, 0.15, 0.60, 0.075}},
-	{"gpt-4.1-mini", ModelCapabilityInfo{1000000, 0.40, 1.60, 0.10}},
-	{"gpt-4.1-nano", ModelCapabilityInfo{1000000, 0.10, 0.40, 0.025}},
-	{"gpt-4.1", ModelCapabilityInfo{1000000, 2.00, 8.00, 0.50}},
-	{"gpt-4o", ModelCapabilityInfo{128000, 2.50, 10.00, 1.25}},
-	{"o3-mini", ModelCapabilityInfo{200000, 1.10, 4.40, 0.55}},
-	{"o1", ModelCapabilityInfo{200000, 15.00, 60.00, 7.50}},
-	{"claude-opus-4", ModelCapabilityInfo{200000, 15.00, 75.00, 1.50}},
-	{"claude-sonnet-4", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30}},
-	{"claude-3-7-sonnet", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30}},
-	{"claude-3-5-sonnet", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30}},
-	{"claude-3-5-haiku", ModelCapabilityInfo{200000, 0.80, 4.00, 0.08}},
-	{"claude-haiku-4", ModelCapabilityInfo{200000, 1.00, 5.00, 0.10}},
-	{"deepseek-chat", ModelCapabilityInfo{64000, 0.27, 1.10, 0.07}},
-	{"deepseek-reasoner", ModelCapabilityInfo{64000, 0.55, 2.19, 0.14}},
-	{"gemini-2.5-pro", ModelCapabilityInfo{1000000, 1.25, 10.00, 0.31}},
-	{"gemini-2.5-flash", ModelCapabilityInfo{1000000, 0.30, 2.50, 0.075}},
-	{"gemini-2.0-flash", ModelCapabilityInfo{1000000, 0.10, 0.40, 0.025}},
-	{"qwen-max", ModelCapabilityInfo{32000, 1.60, 6.40, 0.40}},
-	{"qwen-plus", ModelCapabilityInfo{128000, 0.40, 1.20, 0.10}},
-	{"llama", ModelCapabilityInfo{128000, 0, 0, 0}},
+	{"gpt-4o-mini", ModelCapabilityInfo{128000, 0.15, 0.60, 0.075, boolPtr(true)}},
+	{"gpt-4.1-mini", ModelCapabilityInfo{1000000, 0.40, 1.60, 0.10, boolPtr(true)}},
+	{"gpt-4.1-nano", ModelCapabilityInfo{1000000, 0.10, 0.40, 0.025, boolPtr(true)}},
+	{"gpt-4.1", ModelCapabilityInfo{1000000, 2.00, 8.00, 0.50, boolPtr(true)}},
+	{"gpt-4o", ModelCapabilityInfo{128000, 2.50, 10.00, 1.25, boolPtr(true)}},
+	{"o3-mini", ModelCapabilityInfo{200000, 1.10, 4.40, 0.55, nil}},
+	{"o1", ModelCapabilityInfo{200000, 15.00, 60.00, 7.50, nil}},
+	{"claude-opus-4", ModelCapabilityInfo{200000, 15.00, 75.00, 1.50, boolPtr(true)}},
+	{"claude-sonnet-4", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30, boolPtr(true)}},
+	{"claude-3-7-sonnet", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30, boolPtr(true)}},
+	{"claude-3-5-sonnet", ModelCapabilityInfo{200000, 3.00, 15.00, 0.30, boolPtr(true)}},
+	{"claude-3-5-haiku", ModelCapabilityInfo{200000, 0.80, 4.00, 0.08, nil}},
+	{"claude-haiku-4", ModelCapabilityInfo{200000, 1.00, 5.00, 0.10, nil}},
+	{"deepseek-chat", ModelCapabilityInfo{64000, 0.27, 1.10, 0.07, boolPtr(false)}},
+	{"deepseek-reasoner", ModelCapabilityInfo{64000, 0.55, 2.19, 0.14, boolPtr(false)}},
+	{"gemini-2.5-pro", ModelCapabilityInfo{1000000, 1.25, 10.00, 0.31, boolPtr(true)}},
+	{"gemini-2.5-flash", ModelCapabilityInfo{1000000, 0.30, 2.50, 0.075, boolPtr(true)}},
+	{"gemini-2.0-flash", ModelCapabilityInfo{1000000, 0.10, 0.40, 0.025, boolPtr(true)}},
+	{"qwen-max", ModelCapabilityInfo{32000, 1.60, 6.40, 0.40, nil}},
+	{"qwen-plus", ModelCapabilityInfo{128000, 0.40, 1.20, 0.10, nil}},
+	{"llama", ModelCapabilityInfo{128000, 0, 0, 0, nil}},
 }
 
 // LookupModelCapability resolves a model's capabilities: user overrides in
@@ -71,6 +80,9 @@ func (c *Config) LookupModelCapability(provider, model string) ModelCapabilityIn
 				}
 				if mc.CachedInputPricePerM > 0 {
 					info.CachedInputPricePerM = mc.CachedInputPricePerM
+				}
+				if mc.Vision != nil {
+					info.Vision = mc.Vision
 				}
 				return info
 			}

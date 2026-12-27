@@ -207,6 +207,9 @@ type ModelCapability struct {
 	InputPricePerM       float64 `yaml:"input_price_per_m,omitempty"`
 	OutputPricePerM      float64 `yaml:"output_price_per_m,omitempty"`
 	CachedInputPricePerM float64 `yaml:"cached_input_price_per_m,omitempty"`
+	// Vision overrides whether the model accepts image input (screenshots).
+	// Unset keeps the built-in/default assumption (true).
+	Vision *bool `yaml:"vision,omitempty"`
 }
 
 // MemoryOn reports whether long-term memory is enabled.

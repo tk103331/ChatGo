@@ -734,3 +734,81 @@ end tell`
 		return "", fmt.Errorf("当前平台暂不支持可访问性树: %s", runtime.GOOS)
 	}
 }
+
+// Windows lists visible top-level windows (best effort per platform).
+func (s *Service) Windows(ctx context.Context) ([]WindowInfo, error) {
+	if err := s.begin(ctx, "windows", false, nil); err != nil {
+		return nil, err
+	}
+	var out []WindowInfo
+	switch runtime.GOOS {
+	case "darwin":
+		script := `tell application "System Events"
+  set out to ""
+  repeat with p in (application processes whose visible is true)
+    try
+      set pn to name of p
+      repeat with w in windows of p
+        try
+          set wt to name of w
+          if wt is not "" then set out to out & pn & "\t" & wt & linefeed
+        end try
+      end repeat
+    end try
+  end repeat
+  return out
+end tell`
+		raw, err := s.run(ctx, "osascript", "-e", script)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+			parts := strings.SplitN(line, "\t", 2)
+			if len(parts) == 2 {
+				out = append(out, WindowInfo{App: strings.TrimSpace(parts[0]), Title: strings.TrimSpace(parts[1])})
+			}
+		}
+	case "linux":
+		if s.hasBinary("wmctrl") {
+			raw, err := s.run(ctx, "wmctrl", "-l")
+			if err == nil {
+				for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 4 {
+						title := strings.Join(fields[3:], " ")
+						out = append(out, WindowInfo{App: fields[2], Title: title})
+					}
+				}
+			}
+		}
+		if len(out) == 0 {
+			raw, err := s.run(ctx, "xdotool", "search", "--onlyvisible", "--name", "", "getwindowname", "%@")
+			if err != nil {
+				return nil, err
+			}
+			for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+				if strings.TrimSpace(line) != "" {
+					out = append(out, WindowInfo{Title: strings.TrimSpace(line)})
+				}
+			}
+		}
+	case "windows":
+		script := `Get-Process | Where-Object { $_.MainWindowTitle -ne '' } | ForEach-Object { $_.ProcessName + "\t" + $_.MainWindowTitle }`
+		raw, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+			parts := strings.SplitN(line, "\t", 2)
+			if len(parts) == 2 {
+				out = append(out, WindowInfo{App: strings.TrimSpace(parts[0]), Title: strings.TrimSpace(parts[1])})
+			}
+		}
+	default:
+		return nil, fmt.Errorf("当前平台不支持窗口列表: %s", runtime.GOOS)
+	}
+	if len(out) > 80 {
+		out = out[:80]
+	}
+	return out, nil
+}

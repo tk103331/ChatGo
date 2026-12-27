@@ -24,3 +24,21 @@ func TestLookupModelCapabilityAndCost(t *testing.T) {
 		t.Fatalf("unknown model should be zero: %+v", got)
 	}
 }
+
+func TestVisionCapabilityOverride(t *testing.T) {
+	cfg := &Config{}
+	if !cfg.LookupModelCapability("p", "gpt-4o").SupportsVision() {
+		t.Fatal("gpt-4o should support vision")
+	}
+	if cfg.LookupModelCapability("p", "deepseek-chat").SupportsVision() {
+		t.Fatal("deepseek-chat should be text-only")
+	}
+	if !cfg.LookupModelCapability("p", "unknown-model").SupportsVision() {
+		t.Fatal("unknown model defaults to vision-capable")
+	}
+	f := false
+	cfg.ModelCaps = []ModelCapability{{Model: "p::gpt-4o", Vision: &f}}
+	if cfg.LookupModelCapability("p", "gpt-4o").SupportsVision() {
+		t.Fatal("override false ignored")
+	}
+}

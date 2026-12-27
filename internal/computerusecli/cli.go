@@ -81,6 +81,15 @@ func Run(args []string) error {
 			return svc.Move(ctx, x, y)
 		}
 		return svc.Click(ctx, x, y)
+	case "windows":
+		list, err := svc.Windows(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range list {
+			fmt.Printf("%s — %s\n", w.App, w.Title)
+		}
+		return nil
 	case "active-window":
 		info, err := svc.ActiveWindow(ctx)
 		if err != nil {
@@ -139,5 +148,5 @@ func Run(args []string) error {
 }
 
 func usage() error {
-	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | screenshot [目录] | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
+	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | screenshot [目录] | windows | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
 }
