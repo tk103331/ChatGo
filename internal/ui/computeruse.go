@@ -2,10 +2,14 @@ package ui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cloudwego/eino/schema"
 
 	"chatgo/internal/computeruse"
 	"chatgo/pkg/models"
@@ -18,30 +22,45 @@ func (cw *ChatWindow) computerUseService() *computeruse.Service {
 	return cw.computerUse
 }
 
-// computerUseTool is the builtin `computeruse` tool. Every call goes through
-// the normal approval layer; screenshot files are saved under the
-// conversation workspace (or a temp directory without one).
-func (cw *ChatWindow) computerUseTool(conv ...*models.Conversation) func(context.Context, string) (string, error) {
+type computerUseInput struct {
+	Action string `json:"action"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+	X2     int    `json:"x2"`
+	Y2     int    `json:"y2"`
+	Delta  int    `json:"delta"`
+	Text   string `json:"text"`
+	Key    string `json:"key"`
+}
+
+// computerUseEnhancedTool returns the multimodal implementation: screenshot
+// results include the PNG as an image part so a vision model can actually see
+// the screen.
+func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*models.Conversation) func(context.Context, string) (*schema.ToolResult, error) {
 	var convPtr *models.Conversation
 	if len(conv) > 0 {
 		convPtr = conv[0]
 	}
-	return func(ctx context.Context, args string) (string, error) {
-		var in struct {
-			Action string `json:"action"`
-			X      int    `json:"x"`
-			Y      int    `json:"y"`
-			Text   string `json:"text"`
-			Key    string `json:"key"`
+	return func(ctx context.Context, args string) (*schema.ToolResult, error) {
+		if env != nil && (env.unattended || env.channel != nil) {
+			return nil, fmt.Errorf("无人值守任务不允许使用桌面自动化（computeruse）")
 		}
+		var in computerUseInput
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
-			return "", fmt.Errorf("参数解析失败: %w", err)
+			return nil, fmt.Errorf("参数解析失败: %w", err)
 		}
 		svc := cw.computerUseService()
 		switch strings.ToLower(strings.TrimSpace(in.Action)) {
 		case "status":
 			out, _ := json.MarshalIndent(svc.Info(), "", "  ")
-			return string(out), nil
+			return textToolResult(string(out)), nil
+		case "active_window":
+			info, err := svc.ActiveWindow(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out, _ := json.Marshal(info)
+			return textToolResult(string(out)), nil
 		case "screenshot":
 			dir := ""
 			if convPtr != nil && convPtr.Workspace != "" {
@@ -49,31 +68,78 @@ func (cw *ChatWindow) computerUseTool(conv ...*models.Conversation) func(context
 			}
 			path, err := svc.Screenshot(ctx, dir)
 			if err != nil {
-				return "", err
+				return nil, err
 			}
-			return "截图已保存：" + path, nil
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			const maxImage = 8 << 20
+			if len(data) > maxImage {
+				return textToolResult(fmt.Sprintf("截图已保存：%s（文件超过 8MB，未回传为图片）", path)), nil
+			}
+			b64 := base64.StdEncoding.EncodeToString(data)
+			return &schema.ToolResult{Parts: []schema.ToolOutputPart{
+				{Type: schema.ToolPartTypeText, Text: "截图已捕获（" + path + "），以下为当前屏幕："},
+				{Type: schema.ToolPartTypeImage, Image: &schema.ToolOutputImage{
+					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
+				}},
+			}}, nil
 		case "click":
 			if err := svc.Click(ctx, in.X, in.Y); err != nil {
-				return "", err
+				return nil, err
 			}
-			return fmt.Sprintf("已点击 (%d, %d)", in.X, in.Y), nil
+			return textToolResult(fmt.Sprintf("已点击 (%d, %d)", in.X, in.Y)), nil
+		case "rightclick":
+			if err := svc.RightClick(ctx, in.X, in.Y); err != nil {
+				return nil, err
+			}
+			return textToolResult(fmt.Sprintf("已右键点击 (%d, %d)", in.X, in.Y)), nil
+		case "doubleclick":
+			if err := svc.DoubleClick(ctx, in.X, in.Y); err != nil {
+				return nil, err
+			}
+			return textToolResult(fmt.Sprintf("已双击 (%d, %d)", in.X, in.Y)), nil
 		case "move":
 			if err := svc.Move(ctx, in.X, in.Y); err != nil {
-				return "", err
+				return nil, err
 			}
-			return fmt.Sprintf("已移动到 (%d, %d)", in.X, in.Y), nil
+			return textToolResult(fmt.Sprintf("已移动到 (%d, %d)", in.X, in.Y)), nil
+		case "drag":
+			if err := svc.Drag(ctx, in.X, in.Y, in.X2, in.Y2); err != nil {
+				return nil, err
+			}
+			return textToolResult(fmt.Sprintf("已从 (%d, %d) 拖拽到 (%d, %d)", in.X, in.Y, in.X2, in.Y2)), nil
+		case "scroll":
+			if err := svc.Scroll(ctx, in.Delta); err != nil {
+				return nil, err
+			}
+			return textToolResult(fmt.Sprintf("已滚动 %d", in.Delta)), nil
 		case "type":
 			if err := svc.Type(ctx, in.Text); err != nil {
-				return "", err
+				return nil, err
 			}
-			return "已输入文本", nil
+			return textToolResult("已输入文本"), nil
 		case "key":
 			if err := svc.Key(ctx, in.Key); err != nil {
-				return "", err
+				return nil, err
 			}
-			return "已发送按键 " + in.Key, nil
+			return textToolResult("已发送按键 " + in.Key), nil
 		default:
-			return "", fmt.Errorf("未知 action %q（应为 status/screenshot/click/move/type/key）", in.Action)
+			return nil, fmt.Errorf("未知 action %q（应为 status/screenshot/active_window/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
 		}
+	}
+}
+
+// computerUseTool is the text-only wrapper used by non-enhanced paths.
+func (cw *ChatWindow) computerUseTool(env *builtinToolEnv, conv ...*models.Conversation) func(context.Context, string) (string, error) {
+	enh := cw.computerUseEnhancedTool(env, conv...)
+	return func(ctx context.Context, args string) (string, error) {
+		res, err := enh(ctx, args)
+		if err != nil {
+			return "", err
+		}
+		text, _ := summarizeToolResultParts(res)
+		return text, nil
 	}
 }

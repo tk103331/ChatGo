@@ -403,3 +403,12 @@ func (d darwinCapture) Watch(fn func(Selection)) (stop func()) {
 		block.Release()
 	}
 }
+
+// SecureInputEnabled reports whether macOS secure event input is active
+// (for example while typing a password); keyboard simulation should pause.
+func SecureInputEnabled() bool {
+	if err := loadNative(); err != nil {
+		return false
+	}
+	return isSecureEventInputEnabled()
+}

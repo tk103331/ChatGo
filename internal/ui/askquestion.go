@@ -40,6 +40,8 @@ type builtinToolEnv struct {
 	tools []string
 	// depth is the subagent nesting level: 0 for the top-level conversation.
 	depth int
+	// unattended marks scheduled/background runs that have no human watching.
+	unattended bool
 }
 
 // askQuestion is one pending ask from an agent, blocking its tool call until

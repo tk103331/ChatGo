@@ -54,3 +54,6 @@ func (c clipboardCapture) Directory() (string, error) {
 	}
 	return "", ErrNoDirectory
 }
+
+// SecureInputEnabled is only meaningful on macOS.
+func SecureInputEnabled() bool { return false }

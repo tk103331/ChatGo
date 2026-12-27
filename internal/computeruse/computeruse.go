@@ -7,6 +7,7 @@ package computeruse
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,13 +16,87 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"chatgo/internal/capture"
 )
 
 // Service executes desktop actions.
 type Service struct {
 	// Run runs an external command (injectable in tests).
 	Run func(ctx context.Context, name string, args ...string) (string, error)
+	// MaxPerMinute caps automation actions per rolling minute (default 60).
+	MaxPerMinute int
+	// AuditPath is the JSONL audit log path (default
+	// ~/.chatgo/computeruse-audit.log).
+	AuditPath string
+	mu        sync.Mutex
+	actions   []time.Time
+}
+
+// WindowInfo describes the foreground window.
+type WindowInfo struct {
+	App   string `json:"app"`
+	Title string `json:"title"`
+}
+
+func (s *Service) auditPath() string {
+	if strings.TrimSpace(s.AuditPath) != "" {
+		return s.AuditPath
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".chatgo", "computeruse-audit.log")
+}
+
+// begin enforces permissions, secure-input and rate limits and appends an
+// audit record for every action attempt.
+func (s *Service) begin(ctx context.Context, action string, input bool, detail map[string]any) error {
+	if s.Run == nil {
+		if input && capture.SecureInputEnabled() {
+			return errors.New("当前处于安全输入状态（例如密码输入），已拒绝模拟输入")
+		}
+		if input && capture.New().Permission().State != capture.PermissionGranted {
+			return errors.New("缺少辅助功能权限：请在系统设置 → 隐私与安全性 → 辅助功能中授权 ChatGo")
+		}
+	}
+	s.mu.Lock()
+	now := time.Now()
+	cut := now.Add(-time.Minute)
+	kept := s.actions[:0]
+	for _, t := range s.actions {
+		if t.After(cut) {
+			kept = append(kept, t)
+		}
+	}
+	s.actions = kept
+	max := s.MaxPerMinute
+	if max <= 0 {
+		max = 60
+	}
+	if len(s.actions) >= max {
+		s.mu.Unlock()
+		return fmt.Errorf("Computer Use 操作过于频繁（每分钟上限 %d 次）", max)
+	}
+	s.actions = append(s.actions, now)
+	s.mu.Unlock()
+	if path := s.auditPath(); path != "" {
+		rec := map[string]any{"time": now.UTC().Format(time.RFC3339), "action": action}
+		for k, v := range detail {
+			rec[k] = v
+		}
+		if data, err := json.Marshal(rec); err == nil {
+			_ = os.MkdirAll(filepath.Dir(path), 0o700)
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = f.Write(append(data, '\n'))
+				_ = f.Close()
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -46,17 +121,29 @@ func (s *Service) hasBinary(name string) bool {
 
 // Info describes supported capabilities for the current platform.
 func (s *Service) Info() map[string]any {
+	perm := "unsupported"
+	switch capture.New().Permission().State {
+	case capture.PermissionGranted:
+		perm = "granted"
+	case capture.PermissionDenied:
+		perm = "denied"
+	}
 	return map[string]any{
-		"platform":   runtime.GOOS,
-		"cliclick":   s.hasBinary("cliclick"),
-		"osascript":  s.hasBinary("osascript"),
-		"xdotool":    s.hasBinary("xdotool"),
-		"screenshot": runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows",
+		"platform":      runtime.GOOS,
+		"cliclick":      s.hasBinary("cliclick"),
+		"osascript":     s.hasBinary("osascript"),
+		"xdotool":       s.hasBinary("xdotool"),
+		"screenshot":    runtime.GOOS == "darwin" || runtime.GOOS == "linux" || runtime.GOOS == "windows",
+		"accessibility": perm,
+		"secure_input":  capture.SecureInputEnabled(),
 	}
 }
 
 // Screenshot captures the main display to a PNG file and returns its path.
 func (s *Service) Screenshot(ctx context.Context, dir string) (string, error) {
+	if err := s.begin(ctx, "screenshot", false, nil); err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(dir) == "" {
 		dir = os.TempDir()
 	}
@@ -105,6 +192,9 @@ func (s *Service) Screenshot(ctx context.Context, dir string) (string, error) {
 
 // Move moves the pointer to (x, y).
 func (s *Service) Move(ctx context.Context, x, y int) error {
+	if err := s.begin(ctx, "move", true, map[string]any{"x": x, "y": y}); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
@@ -126,6 +216,9 @@ func (s *Service) Move(ctx context.Context, x, y int) error {
 
 // Click clicks at (x, y).
 func (s *Service) Click(ctx context.Context, x, y int) error {
+	if err := s.begin(ctx, "click", true, map[string]any{"x": x, "y": y}); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
@@ -151,6 +244,9 @@ func (s *Service) Click(ctx context.Context, x, y int) error {
 func (s *Service) Type(ctx context.Context, text string) error {
 	if text == "" {
 		return errors.New("输入文本为空")
+	}
+	if err := s.begin(ctx, "type", true, map[string]any{"length": len([]rune(text))}); err != nil {
+		return err
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -192,6 +288,9 @@ func (s *Service) Key(ctx context.Context, combo string) error {
 	combo = strings.ToLower(strings.TrimSpace(combo))
 	if combo == "" {
 		return errors.New("按键不能为空")
+	}
+	if err := s.begin(ctx, "key", true, map[string]any{"key": combo}); err != nil {
+		return err
 	}
 	parts := strings.Split(combo, "+")
 	key := strings.TrimSpace(parts[len(parts)-1])
@@ -255,5 +354,172 @@ func (s *Service) Key(ctx context.Context, combo string) error {
 		return err
 	default:
 		return fmt.Errorf("当前平台不支持按键模拟: %s", runtime.GOOS)
+	}
+}
+
+// ActiveWindow returns the frontmost application and window title.
+func (s *Service) ActiveWindow(ctx context.Context) (WindowInfo, error) {
+	if err := s.begin(ctx, "active_window", false, nil); err != nil {
+		return WindowInfo{}, err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		script := `tell application "System Events" to set frontApp to first application process whose frontmost is true
+set appName to name of frontApp
+try
+  set winTitle to name of front window of frontApp
+on error
+  set winTitle to ""
+end try
+return appName & "
+" & winTitle`
+		out, err := s.run(ctx, "osascript", "-e", script)
+		if err != nil {
+			return WindowInfo{}, err
+		}
+		parts := strings.SplitN(strings.TrimSpace(out), "\n", 2)
+		info := WindowInfo{App: parts[0]}
+		if len(parts) > 1 {
+			info.Title = parts[1]
+		}
+		return info, nil
+	case "linux":
+		app, _ := s.run(ctx, "xdotool", "getactivewindow", "getwindowclassname")
+		title, err := s.run(ctx, "xdotool", "getactivewindow", "getwindowname")
+		if err != nil {
+			return WindowInfo{}, err
+		}
+		return WindowInfo{App: strings.TrimSpace(app), Title: strings.TrimSpace(title)}, nil
+	case "windows":
+		script := `Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class W {
+ [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+}
+'@
+$h=[W]::GetForegroundWindow(); $sb=New-Object System.Text.StringBuilder 512; [W]::GetWindowText($h,$sb,512) | Out-Null; $pid=0; [W]::GetWindowThreadProcessId($h,[ref]$pid) | Out-Null; $p=Get-Process -Id $pid -ErrorAction SilentlyContinue; Write-Output $p.ProcessName; Write-Output $sb.ToString()`
+		out, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		if err != nil {
+			return WindowInfo{}, err
+		}
+		parts := strings.SplitN(strings.TrimSpace(out), "\n", 2)
+		info := WindowInfo{App: strings.TrimSpace(parts[0])}
+		if len(parts) > 1 {
+			info.Title = strings.TrimSpace(parts[1])
+		}
+		return info, nil
+	default:
+		return WindowInfo{}, fmt.Errorf("当前平台不支持获取前台窗口: %s", runtime.GOOS)
+	}
+}
+
+// RightClick right-clicks at (x, y).
+func (s *Service) RightClick(ctx context.Context, x, y int) error {
+	if err := s.begin(ctx, "rightclick", true, map[string]any{"x": x, "y": y}); err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if s.hasBinary("cliclick") {
+			_, err := s.run(ctx, "cliclick", fmt.Sprintf("rc:%d,%d", x, y))
+			return err
+		}
+		return errors.New("macOS 右键点击需要 cliclick（brew install cliclick）")
+	case "linux":
+		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "3")
+		return err
+	case "windows":
+		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [M]::mouse_event(8,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(16,0,0,0,[UIntPtr]::Zero)`, x, y)
+		_, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		return err
+	default:
+		return fmt.Errorf("当前平台不支持右键点击: %s", runtime.GOOS)
+	}
+}
+
+// DoubleClick double-clicks at (x, y).
+func (s *Service) DoubleClick(ctx context.Context, x, y int) error {
+	if err := s.begin(ctx, "doubleclick", true, map[string]any{"x": x, "y": y}); err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if s.hasBinary("cliclick") {
+			_, err := s.run(ctx, "cliclick", fmt.Sprintf("dc:%d,%d", x, y))
+			return err
+		}
+		return errors.New("macOS 双击需要 cliclick（brew install cliclick）")
+	case "linux":
+		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "--repeat", "2", "--delay", "80", "1")
+		return err
+	case "windows":
+		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`, x, y)
+		_, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		return err
+	default:
+		return fmt.Errorf("当前平台不支持双击: %s", runtime.GOOS)
+	}
+}
+
+// Drag drags from (x1, y1) to (x2, y2).
+func (s *Service) Drag(ctx context.Context, x1, y1, x2, y2 int) error {
+	if err := s.begin(ctx, "drag", true, map[string]any{"x1": x1, "y1": y1, "x2": x2, "y2": y2}); err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if s.hasBinary("cliclick") {
+			_, err := s.run(ctx, "cliclick",
+				fmt.Sprintf("dd:%d,%d", x1, y1), "w:80", fmt.Sprintf("dm:%d,%d", x2, y2), "w:80", fmt.Sprintf("du:%d,%d", x2, y2))
+			return err
+		}
+		return errors.New("macOS 拖拽需要 cliclick（brew install cliclick）")
+	case "linux":
+		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x1), strconv.Itoa(y1),
+			"mousedown", "1", "mousemove", "--sync", strconv.Itoa(x2), strconv.Itoa(y2), "mouseup", "1")
+		return err
+	case "windows":
+		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Start-Sleep -Milliseconds 80; [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`, x1, y1, x2, y2)
+		_, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		return err
+	default:
+		return fmt.Errorf("当前平台不支持拖拽: %s", runtime.GOOS)
+	}
+}
+
+// Scroll scrolls the wheel by delta wheel clicks (positive scrolls down).
+func (s *Service) Scroll(ctx context.Context, delta int) error {
+	if delta == 0 {
+		return nil
+	}
+	if err := s.begin(ctx, "scroll", true, map[string]any{"delta": delta}); err != nil {
+		return err
+	}
+	dir := "5"
+	if delta < 0 {
+		dir = "4"
+	}
+	n := delta
+	if n < 0 {
+		n = -n
+	}
+	switch runtime.GOOS {
+	case "linux":
+		_, err := s.run(ctx, "xdotool", "click", "--repeat", strconv.Itoa(n), dir)
+		return err
+	case "windows":
+		amount := 120 * n
+		if delta < 0 {
+			amount = -amount
+		}
+		script := fmt.Sprintf(`Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,int d,UIntPtr e);' -Name M; [M]::mouse_event(2048,0,0,%d,[UIntPtr]::Zero)`, amount)
+		_, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		return err
+	default:
+		return fmt.Errorf("当前平台暂不支持滚轮滚动: %s", runtime.GOOS)
 	}
 }

@@ -192,7 +192,11 @@ func (cw *ChatWindow) buildEinoToolsEnv(toolIDs []string, root string, conv *mod
 			if err != nil {
 				continue
 			}
-			einoTools = append(einoTools, newBuiltinToolWrapper(def))
+			if def.EnhancedHandler != nil {
+				einoTools = append(einoTools, newEnhancedBuiltinToolWrapper(def))
+			} else {
+				einoTools = append(einoTools, newBuiltinToolWrapper(def))
+			}
 		case strings.HasPrefix(toolID, "mcp:"):
 			mcpServers[strings.TrimPrefix(toolID, "mcp:")] = true
 		}
@@ -330,12 +334,16 @@ func (cw *ChatWindow) createBuiltinToolDefinition(toolName, root string, conv *m
 	if builtin == nil {
 		return llm.ToolDefinition{}, fmt.Errorf("builtin tool %s not found or disabled", toolName)
 	}
-	return llm.ToolDefinition{
+	def := llm.ToolDefinition{
 		Name:        builtin.Name,
 		Description: config.GetBuiltinToolDescription(builtin.Type),
 		Parameters:  builtinToolParams(builtin.Type),
 		Handler:     cw.builtinToolHandler(builtin, root, env, conv),
-	}, nil
+	}
+	if builtin.Type == "computeruse" {
+		def.EnhancedHandler = cw.computerUseEnhancedTool(env, conv)
+	}
+	return def, nil
 }
 
 // postMain runs fn on the main thread and redraws, if the window exists yet.
@@ -364,6 +372,38 @@ func (w *builtinToolWrapper) InvokableRun(ctx context.Context, arguments string,
 
 func (w *builtinToolWrapper) StreamableRun(ctx context.Context, arguments string) (*schema.StreamReader[string], error) {
 	return nil, fmt.Errorf("streaming not supported for this tool")
+}
+
+// enhancedBuiltinToolWrapper adapts an llm.ToolDefinition with an
+// EnhancedHandler into eino's EnhancedInvokableTool.
+type enhancedBuiltinToolWrapper struct {
+	info    *schema.ToolInfo
+	handler func(ctx context.Context, arguments string) (*schema.ToolResult, error)
+	plain   func(ctx context.Context, arguments string) (string, error)
+}
+
+func newEnhancedBuiltinToolWrapper(def llm.ToolDefinition) tool.BaseTool {
+	return &enhancedBuiltinToolWrapper{
+		info: &schema.ToolInfo{
+			Name:        def.Name,
+			Desc:        def.Description,
+			ParamsOneOf: schema.NewParamsOneOfByParams(def.Parameters),
+		},
+		handler: def.EnhancedHandler,
+		plain:   def.Handler,
+	}
+}
+
+func (w *enhancedBuiltinToolWrapper) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return w.info, nil
+}
+
+func (w *enhancedBuiltinToolWrapper) InvokableRun(ctx context.Context, arg *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+	args := ""
+	if arg != nil {
+		args = arg.Text
+	}
+	return w.handler(ctx, args)
 }
 
 // MCPManagerWrapper wraps the MCP manager for the UI.

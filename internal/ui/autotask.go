@@ -729,7 +729,7 @@ func (cw *ChatWindow) startAutoTask(i int) {
 		cw.startAutoA2ATask(i)
 		return
 	}
-	client, react, groupClient, groupReact, err := cw.taskClient(t.Agent, t.Workspace)
+	client, react, groupClient, groupReact, err := cw.taskClientWithEnvModel(t.Agent, t.Workspace, "", &builtinToolEnv{unattended: true}, nil)
 	if err != nil {
 		cw.failAutoTaskStart(t.ID, err.Error())
 		return

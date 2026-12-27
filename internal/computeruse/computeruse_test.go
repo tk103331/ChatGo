@@ -2,6 +2,7 @@ package computeruse
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -33,4 +34,30 @@ func TestActionsUsePlatformCommands(t *testing.T) {
 	if !strings.Contains(all, "10") || !strings.Contains(all, "hello") || !strings.Contains(strings.ToLower(all), "c") {
 		t.Fatalf("command arguments missing: %s", all)
 	}
+}
+
+func TestAuditAndRateLimit(t *testing.T) {
+	audit := t.TempDir() + "/audit.log"
+	svc := &Service{MaxPerMinute: 2, AuditPath: audit, Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		return "ok", nil
+	}}
+	if err := svc.Click(context.Background(), 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Type(context.Background(), "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Key(context.Background(), "enter"); err == nil {
+		t.Fatal("third action in a minute should be rate limited")
+	}
+	data, err := os.ReadFile(audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "\n") < 2 || !strings.Contains(string(data), `"action":"click"`) {
+		t.Fatalf("audit log = %s", data)
+	}
+	info, err := svc.ActiveWindow(context.Background())
+	_ = info
+	_ = err
 }

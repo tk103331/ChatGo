@@ -44,6 +44,48 @@ func Run(args []string) error {
 			return svc.Move(ctx, x, y)
 		}
 		return svc.Click(ctx, x, y)
+	case "active-window":
+		info, err := svc.ActiveWindow(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s — %s\n", info.App, info.Title)
+		return nil
+	case "rightclick", "doubleclick":
+		if len(args) < 3 {
+			return fmt.Errorf("用法: chatgo computeruse %s <x> <y>", args[0])
+		}
+		x, err1 := strconv.Atoi(args[1])
+		y, err2 := strconv.Atoi(args[2])
+		if err1 != nil || err2 != nil {
+			return fmt.Errorf("坐标必须是整数")
+		}
+		if args[0] == "rightclick" {
+			return svc.RightClick(ctx, x, y)
+		}
+		return svc.DoubleClick(ctx, x, y)
+	case "drag":
+		if len(args) < 5 {
+			return fmt.Errorf("用法: chatgo computeruse drag <x1> <y1> <x2> <y2>")
+		}
+		nums := make([]int, 4)
+		for i := 0; i < 4; i++ {
+			n, err := strconv.Atoi(args[i+1])
+			if err != nil {
+				return fmt.Errorf("坐标必须是整数")
+			}
+			nums[i] = n
+		}
+		return svc.Drag(ctx, nums[0], nums[1], nums[2], nums[3])
+	case "scroll":
+		if len(args) < 2 {
+			return fmt.Errorf("用法: chatgo computeruse scroll <delta>")
+		}
+		delta, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("滚动量必须是整数")
+		}
+		return svc.Scroll(ctx, delta)
 	case "type":
 		if len(args) < 2 {
 			return fmt.Errorf("用法: chatgo computeruse type <文本>")
@@ -60,5 +102,5 @@ func Run(args []string) error {
 }
 
 func usage() error {
-	return fmt.Errorf("用法: chatgo computeruse <status | screenshot [目录] | move <x> <y> | click <x> <y> | type <文本> | key <组合>>")
+	return fmt.Errorf("用法: chatgo computeruse <status | screenshot [目录] | active-window | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
 }

@@ -90,9 +90,12 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "computeruse":
 		return map[string]*schema.ParameterInfo{
-			"action": {Type: schema.String, Desc: "操作：status / screenshot / click / move / type / key", Required: true},
-			"x":      {Type: schema.Integer, Desc: "屏幕坐标 X（click / move）"},
-			"y":      {Type: schema.Integer, Desc: "屏幕坐标 Y（click / move）"},
+			"action": {Type: schema.String, Desc: "操作：status / screenshot / active_window / click / rightclick / doubleclick / move / drag / scroll / type / key", Required: true},
+			"x":      {Type: schema.Integer, Desc: "屏幕坐标 X（click / move / drag 起点）"},
+			"y":      {Type: schema.Integer, Desc: "屏幕坐标 Y（click / move / drag 起点）"},
+			"x2":     {Type: schema.Integer, Desc: "drag 终点 X"},
+			"y2":     {Type: schema.Integer, Desc: "drag 终点 Y"},
+			"delta":  {Type: schema.Integer, Desc: "scroll 滚动量，正数向下"},
 			"text":   {Type: schema.String, Desc: "action=type 时要输入的文字"},
 			"key":    {Type: schema.String, Desc: "action=key 时的按键或组合，如 enter、cmd+c、cmd+shift+p"},
 		}
@@ -292,7 +295,7 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 	case "voice":
 		return cw.voiceTool()
 	case "computeruse":
-		return cw.computerUseTool(conv...)
+		return cw.computerUseTool(env, conv...)
 	case "remotehost":
 		return cw.remoteHostTool()
 	case "subagent":

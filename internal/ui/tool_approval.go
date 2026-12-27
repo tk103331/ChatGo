@@ -31,7 +31,121 @@ func (cw *ChatWindow) wrapToolRuntime(t tool.BaseTool, env *builtinToolEnv) tool
 	if t == nil {
 		return nil
 	}
+	if et, ok := t.(tool.EnhancedInvokableTool); ok {
+		return &enhancedRuntimeTool{inner: et, cw: cw, env: env}
+	}
 	return &runtimeTool{inner: t, cw: cw, env: env}
+}
+
+// enhancedRuntimeTool applies the same hooks/approval/redaction to an
+// EnhancedInvokableTool, preserving multimodal ToolResult parts.
+type enhancedRuntimeTool struct {
+	inner tool.EnhancedInvokableTool
+	cw    *ChatWindow
+	env   *builtinToolEnv
+}
+
+func (t *enhancedRuntimeTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return t.inner.Info(ctx)
+}
+
+func (t *enhancedRuntimeTool) InvokableRun(ctx context.Context, arg *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+	info, _ := t.inner.Info(ctx)
+	name := ""
+	if info != nil {
+		name = info.Name
+	}
+	args := ""
+	if arg != nil {
+		args = arg.Text
+	}
+	pre, herr := t.cw.hooksManager().Run(ctx, "PreToolUse", name, map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": name, "tool_input": rawJSONOrString(args),
+	})
+	if herr == nil {
+		if pre.Blocked {
+			reason := pre.Reason
+			if reason == "" {
+				reason = "hook 阻止了工具调用"
+			}
+			return nil, fmt.Errorf("工具调用被 hook 阻止: %s", reason)
+		}
+		if len(pre.UpdatedInput) > 0 {
+			var obj map[string]any
+			if json.Unmarshal(pre.UpdatedInput, &obj) == nil {
+				if b, err := json.Marshal(obj); err == nil {
+					args = string(b)
+					arg = &schema.ToolArgument{Text: args}
+				}
+			}
+		}
+	}
+	switch t.cw.toolApprovalDecision(name, args) {
+	case "deny":
+		return textToolResult("工具调用被审批规则拒绝：" + name + "。请换一种方式继续，或向用户说明原因。"), nil
+	case "ask":
+		ok, err := t.cw.requestToolApproval(ctx, t.env, name, args)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return textToolResult("用户拒绝了工具调用：" + name + "。请换一种不需要该工具的方式继续，或向用户说明原因。"), nil
+		}
+	}
+	res, err := t.inner.InvokableRun(ctx, arg, opts...)
+	if err != nil {
+		return nil, err
+	}
+	summary, _ := summarizeToolResultParts(res)
+	// Redact configured secrets in text parts.
+	if res != nil {
+		for i := range res.Parts {
+			if res.Parts[i].Type == schema.ToolPartTypeText {
+				res.Parts[i].Text = t.cw.redactSecrets(res.Parts[i].Text)
+			}
+		}
+		summary, _ = summarizeToolResultParts(res)
+	}
+	post, perr := t.cw.hooksManager().Run(ctx, "PostToolUse", name, map[string]any{
+		"hook_event_name": "PostToolUse", "tool_name": name,
+		"tool_input": rawJSONOrString(args), "tool_result": summary,
+	})
+	if perr == nil && post.Blocked {
+		reason := post.Reason
+		if reason == "" {
+			reason = "hook 阻止了工具结果"
+		}
+		return textToolResult("工具结果被 hook 拦截: " + reason), nil
+	}
+	return res, nil
+}
+
+func textToolResult(text string) *schema.ToolResult {
+	return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}}
+}
+
+func summarizeToolResultParts(res *schema.ToolResult) (string, int) {
+	if res == nil {
+		return "", 0
+	}
+	var b strings.Builder
+	images := 0
+	for _, p := range res.Parts {
+		switch p.Type {
+		case schema.ToolPartTypeText:
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(p.Text)
+		case schema.ToolPartTypeImage:
+			images++
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString("[图片]")
+		}
+	}
+	return b.String(), images
 }
 
 type runtimeTool struct {

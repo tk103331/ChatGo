@@ -46,6 +46,8 @@ type ToolCallInfo struct {
 	Result    string
 	Error     error
 	Duration  time.Duration
+	// Images counts image parts returned by an enhanced (multimodal) tool.
+	Images int
 }
 
 // ToolCallCallback is called when a tool is invoked
@@ -154,9 +156,82 @@ type observedTool struct {
 }
 
 // ObserveTool wraps a tool so its calls are reported to WithToolObserver.
+// Enhanced (multimodal) tools keep their enhanced interface so image results
+// still reach the model.
 func ObserveTool(inner tool.BaseTool) tool.BaseTool {
 	info, _ := inner.Info(context.Background())
+	if et, ok := inner.(tool.EnhancedInvokableTool); ok {
+		return &observedEnhancedTool{inner: et, info: info}
+	}
 	return &observedTool{inner: inner, info: info}
+}
+
+// observedEnhancedTool reports an enhanced tool's calls; the observer sees a
+// text summary of the multimodal result.
+type observedEnhancedTool struct {
+	inner tool.EnhancedInvokableTool
+	info  *schema.ToolInfo
+}
+
+func (t *observedEnhancedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return t.inner.Info(ctx)
+}
+
+func (t *observedEnhancedTool) InvokableRun(ctx context.Context, arg *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+	cb := toolObserverOf(ctx)
+	id := compose.GetToolCallID(ctx)
+	name := ""
+	if t.info != nil {
+		name = t.info.Name
+	}
+	args := ""
+	if arg != nil {
+		args = arg.Text
+	}
+	if cb != nil {
+		cb(ToolCallInfo{ID: id, Name: name, Arguments: args})
+	}
+	start := time.Now()
+	res, err := t.inner.InvokableRun(ctx, arg, opts...)
+	summary, images := summarizeToolResult(res)
+	if err == nil {
+		if rewrite := toolResultHookOf(ctx); rewrite != nil {
+			summary = rewrite(ctx, name, args, summary)
+		}
+	}
+	if cb != nil {
+		cb(ToolCallInfo{ID: id, Name: name, Arguments: args, Result: summary, Error: err, Duration: time.Since(start), Images: images})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// summarizeToolResult flattens a ToolResult for logs/UI while preserving the
+// full parts for the model.
+func summarizeToolResult(res *schema.ToolResult) (string, int) {
+	if res == nil {
+		return "", 0
+	}
+	var b strings.Builder
+	images := 0
+	for _, p := range res.Parts {
+		switch p.Type {
+		case schema.ToolPartTypeText:
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(p.Text)
+		case schema.ToolPartTypeImage:
+			images++
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString("[图片]")
+		}
+	}
+	return b.String(), images
 }
 
 func (t *observedTool) Info(ctx context.Context) (*schema.ToolInfo, error) { return t.inner.Info(ctx) }
@@ -202,6 +277,10 @@ type ToolDefinition struct {
 	Description string
 	Parameters  map[string]*schema.ParameterInfo
 	Handler     func(ctx context.Context, arguments string) (string, error)
+	// EnhancedHandler returns multimodal content (such as screenshots). When
+	// set, the tool implements eino's EnhancedInvokableTool instead of the
+	// plain text-only InvokableTool.
+	EnhancedHandler func(ctx context.Context, arguments string) (*schema.ToolResult, error)
 }
 
 // NewReactClientWithEinoTools creates a new React Agent client with pre-built Eino tools
