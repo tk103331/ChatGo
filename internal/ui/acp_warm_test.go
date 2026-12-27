@@ -12,7 +12,7 @@ import (
 func TestACPWarmErrorShownInSettings(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = 2
+	cw.settings.tab = settingsAgentsTab
 	cw.cfg.ACPAgents = []config.ACPConnection{{Name: "Claude Code", Command: "claude-code-acp"}}
 	cw.acp.modelErrs["Claude Code"] = "启动超时"
 	cw.acpForm.editing = 0

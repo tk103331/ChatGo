@@ -16,7 +16,8 @@ func TestMobileTabShowsRelayCard(t *testing.T) {
 	cw.cfg.Relay.DesktopID = "d_test"
 	cw.cfg.Relay.AllowPairing = true
 	cw.section = sectionSettings
-	cw.settings.tab = settingsMobileTab
+	cw.settings.tab = settingsRemoteTab
+	cw.settings.remoteTab = 1
 	tr := mgo.NewTester(cw.view, 1000, 900)
 	for range 8 {
 		tr.Frame()
@@ -41,7 +42,8 @@ func TestMobileTabListsDisabledDevice(t *testing.T) {
 	})
 	cw.relay.conn = conn
 	cw.section = sectionSettings
-	cw.settings.tab = settingsMobileTab
+	cw.settings.tab = settingsRemoteTab
+	cw.settings.remoteTab = 1
 	tr := mgo.NewTester(cw.view, 1000, 900)
 	for range 8 {
 		tr.Frame()

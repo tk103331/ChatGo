@@ -128,7 +128,7 @@ func TestShortcutSettingsQuickChatOpenMode(t *testing.T) {
 	isolateHome(t)
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsShortcutsTab
+	cw.settings.tab = settingsQuickTab
 	tr := mgo.NewTester(cw.view, 900, 800)
 	for range 5 {
 		tr.Frame()

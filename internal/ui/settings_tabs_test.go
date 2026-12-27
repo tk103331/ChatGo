@@ -8,15 +8,15 @@ import (
 
 func TestSettingsTabsAreNamed(t *testing.T) {
 	for id, index := range map[string]int{
-		"models": settingsModelsTab, "tools": settingsToolsTab,
-		"acp": settingsACPTab, "a2a": settingsA2ATab, "agui": settingsAGUITab,
-		"channels": settingsChannelsTab, "shortcuts": settingsShortcutsTab,
-		"quick": settingsQuickTab, "appearance": settingsAppearanceTab,
-		"experimental": settingsExperimentalTab, "system": settingsSystemTab,
-		"web": settingsWebTab, "mobile": settingsMobileTab, "plugins": settingsPluginsTab,
-		"memory": settingsMemoryTab, "computeruse": settingsComputerUseTab,
-		"general": settingsGeneralTab, "prompts": settingsPromptsTab,
-		"voice": settingsVoiceTab, "browser": settingsBrowserTab, "data": settingsDataTab,
+		"general": settingsGeneralTab, "appearance": settingsAppearanceTab,
+		"quick": settingsQuickTab, "models": settingsModelsTab,
+		"memory": settingsMemoryTab, "prompts": settingsPromptsTab,
+		"tools": settingsToolsTab, "voice": settingsVoiceTab,
+		"computeruse": settingsComputerUseTab, "agents": settingsAgentsTab,
+		"channels": settingsChannelsTab, "plugins": settingsPluginsTab,
+		"browser": settingsBrowserTab, "remote": settingsRemoteTab,
+		"system": settingsSystemTab, "experimental": settingsExperimentalTab,
+		"data": settingsDataTab,
 	} {
 		if got := settingsTabIndex(id); got != index {
 			t.Errorf("settingsTabIndex(%q) = %d, want %d", id, got, index)
@@ -27,11 +27,11 @@ func TestSettingsTabsAreNamed(t *testing.T) {
 func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	tr := mgo.NewTester(cw.view, 1200, 800)
+	tr := mgo.NewTester(cw.view, 1200, 900)
 	for range 8 {
 		tr.Frame()
 	}
-	for _, group := range []string{"模型与代理", "渠道与交互", "外观与系统", "扩展与数据"} {
+	for _, group := range []string{"基础", "模型与智能", "工具与能力", "连接与扩展", "系统与数据"} {
 		if !tr.HasText(group) {
 			t.Fatalf("settings navigation lacks group %q; texts: %v", group, tr.Texts())
 		}
@@ -40,7 +40,7 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	if !ok {
 		t.Fatal("models tab not found")
 	}
-	tools, ok := tr.Find("工具")
+	tools, ok := tr.Find("工具与审批")
 	if !ok {
 		t.Fatal("tools tab not found")
 	}
@@ -74,7 +74,10 @@ func TestSettingsCompletedPagesRender(t *testing.T) {
 		want []string
 	}{
 		{"general", settingsGeneralTab, []string{"工具模型", "上下文压缩", "启用自动压缩", "测试工具模型"}},
+		{"quick", settingsQuickTab, []string{"快捷对话（紧凑窗口）", "快捷任务浮窗", "快捷任务快捷键"}},
 		{"tools", settingsToolsTab, []string{"工具审批", "危险工具", "全部询问"}},
+		{"agents", settingsAgentsTab, []string{"ACP", "A2A", "AG-UI"}},
+		{"remote", settingsRemoteTab, []string{"Web 服务", "手机连接"}},
 		{"appearance", settingsAppearanceTab, []string{"界面密度", "紧凑", "默认", "舒适"}},
 		{"memory", settingsMemoryTab, []string{"记忆设置", "启用长期记忆", "Embedding Provider", "相似度阈值"}},
 		{"prompts", settingsPromptsTab, []string{"提示词", "提示词应用", "新增提示词", "新增应用"}},
@@ -109,7 +112,7 @@ func TestSettingsSelectedTabStaysVisible(t *testing.T) {
 	for range 8 {
 		tr.Frame()
 	}
-	r, ok := tr.Find("数据")
+	r, ok := tr.Find("数据与备份")
 	if !ok || r.H <= 0 {
 		t.Fatalf("the selected settings tab is clipped: ok=%v rect=%+v", ok, r)
 	}

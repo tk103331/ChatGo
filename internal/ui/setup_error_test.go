@@ -39,7 +39,7 @@ func TestModelSetupErrorStaysOutOfUnrelatedTabs(t *testing.T) {
 
 	// The shortcut tab renders only its own failures.
 	cw.section = sectionSettings
-	cw.settings.tab = settingsShortcutsTab
+	cw.settings.tab = settingsQuickTab
 	if img := mgo.Render(cw.view, 1000, 700, 1); img == nil {
 		t.Fatal("shortcut tab render failed")
 	}

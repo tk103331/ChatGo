@@ -11,59 +11,50 @@ import (
 
 // Settings tab indexes, in the order settingsPage lists them.
 const (
-	settingsModelsTab = iota
-	settingsToolsTab
-	settingsACPTab
-	settingsA2ATab
-	settingsAGUITab
-	settingsChannelsTab
-	settingsShortcutsTab
-	settingsQuickTab
+	settingsGeneralTab = iota
 	settingsAppearanceTab
-	settingsExperimentalTab
-	settingsSystemTab
-	settingsWebTab
-	settingsMobileTab
-	settingsPluginsTab
+	settingsQuickTab
+	settingsModelsTab
 	settingsMemoryTab
-	settingsComputerUseTab
-	settingsGeneralTab
 	settingsPromptsTab
+	settingsToolsTab
 	settingsVoiceTab
+	settingsComputerUseTab
+	settingsAgentsTab
+	settingsChannelsTab
+	settingsPluginsTab
 	settingsBrowserTab
+	settingsRemoteTab
+	settingsSystemTab
+	settingsExperimentalTab
 	settingsDataTab
 )
 
 // settingsTabMeta is one settings tab by stable name. Jumps from elsewhere
-// use these names, never a numeric position: adding a tab must not move a
-// "from plugin" link to another page.
+// use these names, never a numeric position.
 type settingsTabMeta struct {
 	id    string
 	label string
 }
 
 var settingsTabMetas = []settingsTabMeta{
-	{"models", "模型"},
-	{"tools", "工具"},
-	{"acp", "ACP"},
-	{"a2a", "A2A"},
-	{"agui", "AG-UI"},
-	{"channels", "渠道"},
-	{"shortcuts", "快捷键"},
-	{"quick", "快捷任务"},
-	{"appearance", "外观"},
-	{"experimental", "实验"},
-	{"system", "系统"},
-	{"web", "Web"},
-	{"mobile", "手机"},
-	{"plugins", "插件"},
-	{"memory", "记忆"},
-	{"computeruse", "桌面自动化"},
 	{"general", "通用"},
+	{"appearance", "外观"},
+	{"quick", "快捷入口"},
+	{"models", "模型"},
+	{"memory", "记忆"},
 	{"prompts", "提示词"},
+	{"tools", "工具与审批"},
 	{"voice", "语音"},
+	{"computeruse", "桌面自动化"},
+	{"agents", "Agent 接入"},
+	{"channels", "渠道"},
+	{"plugins", "插件"},
 	{"browser", "浏览器扩展"},
-	{"data", "数据"},
+	{"remote", "远程访问"},
+	{"system", "系统"},
+	{"experimental", "实验"},
+	{"data", "数据与备份"},
 }
 
 // settingsTabIndex returns the position of a named settings tab, or the
@@ -79,6 +70,25 @@ func settingsTabIndex(id string) int {
 
 // openSettingsTab opens settings on the named page.
 func (cw *ChatWindow) openSettingsTab(id string) {
+	switch id {
+	case "acp":
+		cw.settings.agentsTab = 0
+		id = "agents"
+	case "a2a":
+		cw.settings.agentsTab = 1
+		id = "agents"
+	case "agui":
+		cw.settings.agentsTab = 2
+		id = "agents"
+	case "shortcuts":
+		id = "quick"
+	case "web":
+		cw.settings.remoteTab = 0
+		id = "remote"
+	case "mobile":
+		cw.settings.remoteTab = 1
+		id = "remote"
+	}
 	cw.settings.tab = settingsTabIndex(id)
 	cw.goConfigure(sectionSettings)
 }
@@ -105,6 +115,8 @@ type settingsState struct {
 	promptEdit     promptEditState
 	browserMsg     string
 	dataStatus     string
+	agentsTab      int
+	remoteTab      int
 }
 
 type channelForm struct {
@@ -217,33 +229,28 @@ type confirmState struct {
 var mcpTypes = []string{"stdio", "sse", "streamable_http"}
 
 // settingsTabGroups places each settings page under a section heading in
-// the vertical navigation. The groups follow settingsTabMetas order so the
-// stable tab indexes stay unchanged.
+// the vertical navigation.
 var settingsTabGroups = map[string]string{
-	"models":       "模型与代理",
-	"tools":        "模型与代理",
-	"acp":          "模型与代理",
-	"a2a":          "模型与代理",
-	"agui":         "模型与代理",
-	"channels":     "渠道与交互",
-	"shortcuts":    "渠道与交互",
-	"quick":        "渠道与交互",
-	"appearance":   "外观与系统",
-	"experimental": "外观与系统",
-	"system":       "外观与系统",
-	"web":          "外观与系统",
-	"mobile":       "外观与系统",
-	"plugins":      "扩展与数据",
-	"memory":       "扩展与数据",
-	"computeruse":  "扩展与数据",
-	"general":      "偏好与数据",
-	"prompts":      "偏好与数据",
-	"voice":        "偏好与数据",
-	"browser":      "偏好与数据",
-	"data":         "偏好与数据",
+	"general":      "基础",
+	"appearance":   "基础",
+	"quick":        "基础",
+	"models":       "模型与智能",
+	"memory":       "模型与智能",
+	"prompts":      "模型与智能",
+	"tools":        "工具与能力",
+	"voice":        "工具与能力",
+	"computeruse":  "工具与能力",
+	"agents":       "连接与扩展",
+	"channels":     "连接与扩展",
+	"plugins":      "连接与扩展",
+	"browser":      "连接与扩展",
+	"remote":       "系统与数据",
+	"system":       "系统与数据",
+	"experimental": "系统与数据",
+	"data":         "系统与数据",
 }
 
-// settingsPage shows the tabbed configuration page.
+// settingsPage shows the settings page with grouped vertical navigation.
 
 func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
@@ -274,46 +281,38 @@ func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 // settingsTabPanel draws the page a named settings tab holds.
 func (cw *ChatWindow) settingsTabPanel(c *mgo.Context, id string) {
 	switch id {
-	case "models":
-		cw.providersTab(c)
-	case "tools":
-		cw.builtinTab(c)
-	case "memory":
-		cw.memoryTab(c)
-	case "computeruse":
-		cw.computerUseTab(c)
-	case "acp":
-		cw.acpTab(c)
-	case "a2a":
-		cw.a2aTab(c)
-	case "agui":
-		cw.aguiTab(c)
-	case "channels":
-		cw.channelTab(c)
-	case "shortcuts":
-		cw.shortcutTab(c)
-	case "quick":
-		cw.quickPanelTab(c)
-	case "appearance":
-		cw.appearanceTab(c)
-	case "experimental":
-		cw.experimentalTab(c)
-	case "system":
-		cw.systemTab(c)
-	case "web":
-		cw.webTab(c)
-	case "mobile":
-		cw.mobileTab(c)
-	case "plugins":
-		cw.pluginsTab(c)
 	case "general":
 		cw.generalTab(c)
+	case "appearance":
+		cw.appearanceTab(c)
+	case "quick":
+		cw.quickAccessTab(c)
+	case "models":
+		cw.providersTab(c)
+	case "memory":
+		cw.memoryTab(c)
 	case "prompts":
 		cw.promptsTab(c)
+	case "tools":
+		cw.builtinTab(c)
 	case "voice":
 		cw.voiceTab(c)
+	case "computeruse":
+		cw.computerUseTab(c)
+	case "agents":
+		cw.agentsSettingsTab(c)
+	case "channels":
+		cw.channelTab(c)
+	case "plugins":
+		cw.pluginsTab(c)
 	case "browser":
 		cw.browserSettingsTab(c)
+	case "remote":
+		cw.remoteAccessTab(c)
+	case "system":
+		cw.systemTab(c)
+	case "experimental":
+		cw.experimentalTab(c)
 	case "data":
 		cw.dataTab(c)
 	}

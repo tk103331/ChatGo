@@ -217,8 +217,7 @@ func (cw *ChatWindow) openWebService() {
 	info := cw.webInfo()
 	if info.Address == "" {
 		cw.showMainWindow()
-		cw.settings.tab = settingsWebTab
-		cw.goConfigure(sectionSettings)
+		cw.openSettingsTab("web")
 		if info.Err != "" {
 			cw.toastErrorDetail("Web 服务不可用", info.Err)
 		}

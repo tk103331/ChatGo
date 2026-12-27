@@ -23,7 +23,7 @@ func TestQuickPanelSettingsShowSwitchLabels(t *testing.T) {
 		tr.Frame()
 	}
 	for _, want := range []string{
-		"快捷任务面板",
+		"快捷任务浮窗",
 		"启用浮窗（替代原来的紧凑窗口）",
 		"后台执行，不切换主窗口",
 		"没有辅助功能权限时读取剪贴板",
@@ -31,7 +31,7 @@ func TestQuickPanelSettingsShowSwitchLabels(t *testing.T) {
 		"默认 Agent",
 	} {
 		if !tr.HasText(want) {
-			t.Fatalf("the 快捷任务 tab lacks %q; texts: %v", want, tr.Texts())
+			t.Fatalf("the 快捷入口 tab lacks %q; texts: %v", want, tr.Texts())
 		}
 	}
 	// The panel has no worktree option left to configure.
@@ -51,7 +51,7 @@ func TestQuickPanelSettingsLeftSystemTab(t *testing.T) {
 	for range 6 {
 		tr.Frame()
 	}
-	if tr.HasText("快捷任务面板") {
+	if tr.HasText("快捷任务浮窗") {
 		t.Fatal("the 系统 tab still configures the quick task panel")
 	}
 	if !tr.HasText("更新") {

@@ -124,7 +124,7 @@ func TestAgentPageRenders(t *testing.T) {
 func TestACPPageRenders(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = 2
+	cw.settings.tab = settingsAgentsTab
 	cw.cfg.ACPAgents = []config.ACPConnection{
 		{Name: "Claude Code", Command: "claude-code-acp"},
 	}
@@ -142,7 +142,7 @@ func TestACPCatalogDialogRenders(t *testing.T) {
 	// there instead of opening a dialog.
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = 2
+	cw.settings.tab = settingsAgentsTab
 	img := mgo.Render(cw.view, 1280, 820, 1)
 	if img == nil || img.Bounds().Dx() != 1280 {
 		t.Fatalf("acp settings render failed: %v", img)
@@ -905,7 +905,7 @@ func TestProvidersTabShowsCards(t *testing.T) {
 	cw := testWindow()
 	cw.cfg.Providers = config.ProviderPresets()
 	cw.section = sectionSettings
-	cw.settings.tab = 0
+	cw.settings.tab = settingsModelsTab
 	img := mgo.Render(cw.view, 1000, 700, 1)
 	if img == nil || img.Bounds().Dx() != 1000 {
 		t.Fatalf("providers tab render failed: %v", img)
@@ -930,7 +930,7 @@ func TestProvidersTabShowsCards(t *testing.T) {
 func TestBuiltinTabShowsContent(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = 1
+	cw.settings.tab = settingsToolsTab
 	img := mgo.Render(cw.view, 1000, 700, 1)
 	if img == nil {
 		t.Fatal("builtin tab render failed")

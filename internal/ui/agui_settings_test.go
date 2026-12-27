@@ -15,7 +15,8 @@ func TestAGUISettingsSavesConnection(t *testing.T) {
 	home := isolateHome(t)
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsAGUITab
+	cw.settings.tab = settingsAgentsTab
+	cw.settings.agentsTab = 2
 	cw.cfg.AGUIAgents = []config.AGUIConnection{{
 		Name: "Local", URL: "https://agent.example.com/agui", Disabled: true,
 	}}

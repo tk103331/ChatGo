@@ -13,7 +13,7 @@ import (
 func TestModelRefreshTagSharesTheTitleLine(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = 0
+	cw.settings.tab = settingsModelsTab
 	cw.cfg.Providers = []config.Provider{{
 		Name: "p", Type: config.ProviderTypeOpenAI, APIKey: "k",
 		Model: "openai/gpt-4o", Models: []string{"openai/gpt-4o"}, Enabled: true,

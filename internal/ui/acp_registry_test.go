@@ -50,7 +50,7 @@ func acpRegistryWindow(t *testing.T) *ChatWindow {
 	isolateHome(t)
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsACPTab
+	cw.settings.tab = settingsAgentsTab
 	cw.acpReg.open = true
 	cw.acpReg.checked = true // the background refresh is started by hand
 	cw.acpReg.agents = registryAgents()
@@ -152,7 +152,7 @@ func TestACPRegistryOpensFromCache(t *testing.T) {
 	isolateHome(t)
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsACPTab
+	cw.settings.tab = settingsAgentsTab
 	// A previous launch cached the index document.
 	reg := acpregistry.Registry{Version: "1.0.0", Agents: registryAgents()}
 	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".chatgo"), 0o755); err != nil {
@@ -256,7 +256,7 @@ func TestACPRegistryIconFromDiskCache(t *testing.T) {
 
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsACPTab
+	cw.settings.tab = settingsAgentsTab
 	cw.acpReg.open = true
 	cw.acpReg.checked = true
 	cw.acpReg.agents = agents

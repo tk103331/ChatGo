@@ -17,7 +17,8 @@ func TestA2ASettingsSavesConnection(t *testing.T) {
 	home := isolateHome(t)
 	cw := testWindow()
 	cw.section = sectionSettings
-	cw.settings.tab = settingsA2ATab
+	cw.settings.tab = settingsAgentsTab
+	cw.settings.agentsTab = 1
 	cw.cfg.A2AAgents = []config.A2AConnection{{
 		Name: "Remote", URL: "https://a.example.com", Disabled: true,
 	}}
