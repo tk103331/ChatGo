@@ -115,8 +115,6 @@ type Config struct {
 	BrowserRelay BrowserRelayConfig `yaml:"browser_relay,omitempty"`
 	// Voice configures text-to-speech and speech-to-text backends.
 	Voice VoiceConfig `yaml:"voice,omitempty"`
-	// Team configures the optional shared-channel host.
-	Team TeamConfig `yaml:"team,omitempty"`
 	// RemoteHosts are other machines reachable over ssh for the remotehost tool.
 	RemoteHosts []RemoteHost `yaml:"remote_hosts,omitempty"`
 	// AutoBackup periodically exports config/conversations to a directory.
@@ -140,14 +138,6 @@ type AutoBackupConfig struct {
 	Dir           string `yaml:"dir,omitempty"`
 	IntervalHours int    `yaml:"interval_hours,omitempty"`
 	Keep          int    `yaml:"keep,omitempty"`
-}
-
-// TeamConfig configures hosting team channels from this machine.
-type TeamConfig struct {
-	Enabled bool   `yaml:"enabled,omitempty"`
-	Host    bool   `yaml:"host,omitempty"`
-	Name    string `yaml:"name,omitempty"`
-	Listen  string `yaml:"listen,omitempty"` // default 127.0.0.1:23111
 }
 
 // VoiceConfig configures TTS/STT. Provider fields may name "system"/"whisper"

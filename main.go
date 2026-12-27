@@ -9,7 +9,6 @@ import (
 	"chatgo/internal/plugincli"
 	"chatgo/internal/remotehostcli"
 	"chatgo/internal/shellenv"
-	"chatgo/internal/teamcli"
 	"chatgo/internal/ui"
 	"chatgo/internal/ui/assets"
 	"chatgo/internal/voicecli"
@@ -51,13 +50,6 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "computeruse" {
 		if err := computerusecli.Run(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "team" {
-		if err := teamcli.Run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

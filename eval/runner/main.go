@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,7 +28,6 @@ import (
 	"chatgo/internal/promptapps"
 	"chatgo/internal/remotehost"
 	"chatgo/internal/snapshot"
-	"chatgo/internal/team"
 	"chatgo/internal/voice"
 	"chatgo/pkg/models"
 )
@@ -57,7 +55,6 @@ func main() {
 		{"snapshot_diff_file_restore", evalSnapshotDiff},
 		{"memory_consolidate", evalMemoryConsolidate},
 		{"voice_http_roundtrip", evalVoiceHTTP},
-		{"team_invite_channel_flow", evalTeamFlow},
 		{"computeruse_command_build", evalComputerUse},
 		{"remotehost_command_build", evalRemoteHost},
 		{"autobackup_export", evalAutoBackup},
@@ -466,36 +463,6 @@ func evalVoiceHTTP() error {
 	return nil
 }
 
-func evalTeamFlow() error {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	h, err := team.NewHost(filepath.Join(tempDir(), "team.json"), "Eval")
-	if err != nil {
-		return err
-	}
-	url := h.StartOnListener(ln)
-	defer h.Close()
-	admin := &team.Client{URL: url, Token: h.AdminToken(), HTTP: srvClient()}
-	code, _, err := admin.CreateInvite(1)
-	if err != nil {
-		return err
-	}
-	member, _, err := team.Join(url, code, "Alice")
-	if err != nil {
-		return err
-	}
-	if _, err := member.Post("general", "hi", ""); err != nil {
-		return err
-	}
-	msgs, err := admin.Messages("general", 5)
-	if err != nil || len(msgs) != 1 || msgs[0].Author != "Alice" {
-		return fmt.Errorf("team messages: %v %+v", err, msgs)
-	}
-	return nil
-}
-
 func evalComputerUse() error {
 	calls := 0
 	svc := &computeruse.Service{Run: func(ctx context.Context, name string, args ...string) (string, error) {
@@ -540,5 +507,3 @@ func evalAutoBackup() error {
 	}
 	return nil
 }
-
-func srvClient() *http.Client { return &http.Client{Timeout: 5 * time.Second} }

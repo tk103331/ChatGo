@@ -25,7 +25,6 @@ import (
 	memstore "chatgo/internal/memory"
 	"chatgo/internal/msgindex"
 	"chatgo/internal/plugin"
-	"chatgo/internal/team"
 	"chatgo/internal/ui/assets"
 	usagestore "chatgo/internal/usage"
 	"chatgo/internal/voice"
@@ -104,8 +103,6 @@ type ChatWindow struct {
 	usageStore *usagestore.Store
 	// browserHub is the local bridge the browser extension connects to.
 	browserHub *browserrelay.Hub
-	// teamHost runs the optional shared-channel host.
-	teamHost *team.Host
 	// computerUse backs the desktop automation tool.
 	computerUse *computeruse.Service
 	// voice speaks messages via TTS; ttsCancel stops the current speech.
@@ -495,7 +492,6 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.syncPluginChannelTypes()
 	cw.reloadConvs()
 	cw.startBrowserRelay()
-	cw.startTeamHost()
 	cw.startAutoBackup()
 	go cw.startMessageIndex()
 	// Load the skill bodies once on the main thread: background tasks read
