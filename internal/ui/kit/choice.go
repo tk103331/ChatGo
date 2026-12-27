@@ -125,12 +125,14 @@ func Select[T comparable](c *mgo.Context, value *T, opts []SelectOption[T], o Se
 			mgo.Column(c).Children(func() {
 				for _, opt := range opts {
 					item := sel.Item(opt.Value).Padding(u*1.5, u*2.5).Radius(k.Radius).
-						Disabled(opt.Disabled)
+						Disabled(opt.Disabled).Background(mgo.Transparent).TextColor(k.Text)
 					switch {
 					case item.Highlighted():
 						item.Background(k.Accent).TextColor(k.AccentText)
 					case opt.Value == *value:
-						item.Background(k.Surface)
+						item.Background(k.Selection).TextColor(k.Text)
+					case item.Hovered():
+						item.Background(k.SurfaceHover).TextColor(k.Text)
 					}
 					item.Children(func() { optionLabel(opt.Label, opt.Leading) })
 				}
@@ -345,19 +347,17 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 				row := mgo.ButtonBase(c).FillWidth().MinHeight(uikit.Density(c).ControlHeight()).
 					Padding(u, u*2).Gap(u).AlignItems(mgo.Center).
 					Justify(mgo.Start).Radius(theme.ControlRadius).
-					Cursor(mgo.CursorPointer).Selected(selected)
+					Cursor(mgo.CursorPointer).Selected(selected).
+					Background(mgo.Transparent).TextColor(k.Text)
 				switch {
 				case active && selected:
-					row.Background(k.Accent.Alpha(0.18))
+					row.Background(k.Selection).Border(theme.BorderWidth, k.Accent.Alpha(0.55))
 				case active:
-					row.Background(k.Accent.Alpha(0.14))
+					row.Background(k.Selection)
 				case selected:
-					row.Background(k.Accent.Alpha(0.06))
+					row.Background(k.Accent.Alpha(0.08))
 				case row.Hovered():
 					row.Background(k.SurfaceHover)
-				}
-				if active {
-					row.Border(theme.BorderWidth, k.Accent)
 				}
 				if (up || down) && active {
 					row.ScrollIntoView()

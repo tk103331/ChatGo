@@ -126,7 +126,8 @@ func gitRow(c *mgo.Context, selected bool) mgo.Element {
 	d := uikit.Density(c)
 	row := mgo.Row(c).FillWidth().MinHeight(d.ControlHeight()-4).
 		Padding(0, d.Unit()*2).Gap(d.Unit() * 1.5).AlignItems(mgo.Center).
-		Radius(theme.ControlRadius).Cursor(mgo.CursorPointer).Selected(selected)
+		Radius(theme.ControlRadius).Cursor(mgo.CursorPointer).Selected(selected).
+		TextColor(k.Text)
 	switch {
 	case selected:
 		row.Background(k.Selection)
