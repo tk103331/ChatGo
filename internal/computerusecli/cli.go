@@ -3,6 +3,7 @@ package computerusecli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -18,8 +19,25 @@ func Run(args []string) error {
 	ctx := context.Background()
 	switch args[0] {
 	case "status":
-		fmt.Printf("platform=%s\n", svc.Info()["platform"])
+		out, _ := json.MarshalIndent(svc.Info(), "", "  ")
+		fmt.Println(string(out))
 		return nil
+	case "permissions":
+		info := svc.Info()
+		if len(args) > 1 && args[1] == "--request" {
+			info = svc.RequestPermissions()
+		}
+		out, _ := json.MarshalIndent(map[string]any{
+			"accessibility": info["accessibility"], "screen_recording": info["screen_recording"],
+			"secure_input": info["secure_input"],
+		}, "", "  ")
+		fmt.Println(string(out))
+		return nil
+	case "activate":
+		if len(args) < 2 {
+			return fmt.Errorf("用法: chatgo computeruse activate <应用名称>")
+		}
+		return svc.Activate(ctx, strings.Join(args[1:], " "))
 	case "screenshot":
 		dir := ""
 		if len(args) > 1 {
@@ -102,5 +120,5 @@ func Run(args []string) error {
 }
 
 func usage() error {
-	return fmt.Errorf("用法: chatgo computeruse <status | screenshot [目录] | active-window | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
+	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | screenshot [目录] | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -31,6 +30,7 @@ type computerUseInput struct {
 	Delta  int    `json:"delta"`
 	Text   string `json:"text"`
 	Key    string `json:"key"`
+	App    string `json:"app"`
 }
 
 // computerUseEnhancedTool returns the multimodal implementation: screenshot
@@ -54,6 +54,14 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "status":
 			out, _ := json.MarshalIndent(svc.Info(), "", "  ")
 			return textToolResult(string(out)), nil
+		case "request_permissions":
+			out, _ := json.MarshalIndent(svc.RequestPermissions(), "", "  ")
+			return textToolResult(string(out)), nil
+		case "activate":
+			if err := svc.Activate(ctx, in.App); err != nil {
+				return nil, err
+			}
+			return textToolResult("已激活应用 " + in.App), nil
 		case "active_window":
 			info, err := svc.ActiveWindow(ctx)
 			if err != nil {
@@ -70,19 +78,15 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			if err != nil {
 				return nil, err
 			}
-			data, err := os.ReadFile(path)
+			data, mime, err := computeruse.PrepareScreenshot(path, 1600, 3<<20)
 			if err != nil {
-				return nil, err
-			}
-			const maxImage = 8 << 20
-			if len(data) > maxImage {
-				return textToolResult(fmt.Sprintf("截图已保存：%s（文件超过 8MB，未回传为图片）", path)), nil
+				return textToolResult(fmt.Sprintf("截图已保存：%s（%v，未回传为图片）", path, err)), nil
 			}
 			b64 := base64.StdEncoding.EncodeToString(data)
 			return &schema.ToolResult{Parts: []schema.ToolOutputPart{
 				{Type: schema.ToolPartTypeText, Text: "截图已捕获（" + path + "），以下为当前屏幕："},
 				{Type: schema.ToolPartTypeImage, Image: &schema.ToolOutputImage{
-					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: "image/png"},
+					MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: mime},
 				}},
 			}}, nil
 		case "click":
@@ -126,7 +130,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			}
 			return textToolResult("已发送按键 " + in.Key), nil
 		default:
-			return nil, fmt.Errorf("未知 action %q（应为 status/screenshot/active_window/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
+			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/screenshot/active_window/activate/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
 		}
 	}
 }

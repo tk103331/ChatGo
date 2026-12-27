@@ -23,7 +23,7 @@
 - 🤝 **子代理与看板** - `subagent` 工具把独立任务交给拥有独立上下文的子会话；看板卡片一键开始会话并在回复结束后自动进入待验收
 - 🛡️ **安全与恢复** - 工具授权（一次/始终/拒绝）、参数级 `approval_rules`（allow/deny/ask）、统一 `/api/pending` 与授权撤销 API、`~/.chatgo/hooks.json` 命令式 Hooks、工具输出密钥脱敏、工作区原子快照与单文件差异恢复、备份导出导入（`chatgo backup`）与 MCP OAuth（`chatgo mcp login`）
 - ✨ **提示词与扩展** - `prompts` 提示词片段与带表单的 `prompt_apps` 斜杠命令；可选的浏览器扩展中继（`browser_relay` + `browser` 工具 + `chatgo browser` CLI）复用已登录浏览器
-- 🎙️ **语音与桌面自动化** - 消息朗读（系统 TTS 或 OpenAI 兼容 `/audio/speech`）、音频转写（Whisper 或 `/audio/transcriptions`）、`voice` 工具与 `chatgo voice` CLI；`computeruse` 工具与 `chatgo computeruse` CLI 提供截图（图片直接回传视觉模型）/前台窗口/点击/右键/双击/拖拽/滚动/输入/按键（走审批；含权限/安全输入/频率/审计/无人值守拦截）
+- 🎙️ **语音与桌面自动化** - 消息朗读（系统 TTS 或 OpenAI 兼容 `/audio/speech`）、音频转写（Whisper 或 `/audio/transcriptions`）、`voice` 工具与 `chatgo voice` CLI；`computeruse` 工具与 `chatgo computeruse` CLI 提供截图（自动缩放/压缩后以图片回传视觉模型）/前台窗口/激活应用/点击/右键/双击/拖拽/滚动/输入/按键（走审批；含辅助功能与屏幕录制权限检测、安全输入拦截、频率限制、审计日志与无人值守拦截）
 - 🌐 **远程主机与自动备份** - `remote_hosts` 配置 + `remotehost` 工具与 `chatgo remote` CLI 通过 ssh/scp 执行远程命令和传输文件；`auto_backup` 定时导出备份到同步目录
 - 🗂️ **工作区与面板** - 会话按工作区分组、可折叠；聊天/预览/文件面板可拖拽；多 Tab 文件预览与 Git 差异面板
 - 🌲 **Git Worktree** - 管理仓库的全部工作树：新建（签出已有分支或创建新分支）、锁定/解锁、删除、清理失效记录，并可把任一工作树设为当前工作区，让每个 Agent 在自己的工作树里互不干扰
