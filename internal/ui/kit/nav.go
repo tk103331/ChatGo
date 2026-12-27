@@ -205,14 +205,20 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 				for i, t := range tabs {
 					if opts.Vertical && t.Group != "" && t.Group != lastGroup {
 						if lastGroup != "" {
-							mgo.Spacer(c).Height(u)
+							mgo.Box(c).FillWidth().Height(1).Background(k.Border).
+								Margin(u*2, 0, u, 0)
 						}
-						mgo.Text(c, t.Group).
-							Padding(u, u*2, u/2, u*2).
-							FontSize(uikit.FontSize(c, theme.CaptionSize)).
-							FontWeight(600).
-							TextColor(k.TextMuted).
-							SingleLine()
+						mgo.Row(c).AlignItems(mgo.Center).Gap(u).
+							Padding(u*1.5, u*2, u, u*2).Children(func() {
+							mgo.Box(c).Width(2).Height(u * 2.5).Radius(1).
+								Background(k.Accent).Shrink(0)
+							mgo.Text(c, t.Group).
+								FontSize(uikit.FontSize(c, theme.CaptionSize)).
+								FontWeight(700).
+								LetterSpacing(0.3).
+								TextColor(k.TextMuted).
+								SingleLine()
+						})
 						lastGroup = t.Group
 					}
 					var tab mgo.Element
