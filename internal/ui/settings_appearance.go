@@ -106,6 +106,24 @@ func (cw *ChatWindow) appearanceTab(c *mgo.Context) {
 				cw.themeMode = mcore.Mode(mode)
 				cw.saveAppearance()
 			}
+			mgo.Text(c, "界面密度").FontWeight(600)
+			mgo.Text(c, "调整整体间距和控件高度；紧凑适合小屏幕，舒适留白更多。").
+				FontSize(small).TextColor(k.TextMuted)
+			densities := []mtheme.Density{mtheme.Compact, mtheme.DefaultDensity, mtheme.Comfortable}
+			densityIdx := 1
+			for i, d := range densities {
+				if d == cw.density {
+					densityIdx = i
+				}
+			}
+			kit.SegmentedControl(c, &densityIdx, []kit.Segment{
+				{Label: "紧凑"}, {Label: "默认"}, {Label: "舒适"},
+			}, kit.SegmentedControlOptions{Label: "界面密度", Equal: true})
+			if densities[densityIdx] != cw.density {
+				cw.density = densities[densityIdx]
+				cw.saveAppearance()
+				cw.toast("界面密度已更新", mcore.SeveritySuccess)
+			}
 			mgo.Text(c, "颜色主题").FontWeight(600)
 			mgo.Text(c, "每种颜色主题都提供浅色与深色两套配色，随「主题模式」自动切换。").
 				FontSize(small).TextColor(k.TextMuted)

@@ -54,6 +54,7 @@ func (cw *ChatWindow) memoryTab(c *mgo.Context) {
 	}
 	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 		mgo.Column(c).Gap(u * 2).MaxWidth(860).Children(func() {
+			cw.memorySettingsSection(c)
 			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 				mgo.Text(c, "记忆").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
 				mgo.Text(c, fmt.Sprintf("共 %d 条", len(cw.memPage.items))).FontSize(caption).TextColor(k.TextMuted)

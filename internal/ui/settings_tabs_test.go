@@ -14,6 +14,9 @@ func TestSettingsTabsAreNamed(t *testing.T) {
 		"quick": settingsQuickTab, "appearance": settingsAppearanceTab,
 		"experimental": settingsExperimentalTab, "system": settingsSystemTab,
 		"web": settingsWebTab, "mobile": settingsMobileTab, "plugins": settingsPluginsTab,
+		"memory": settingsMemoryTab, "computeruse": settingsComputerUseTab,
+		"general": settingsGeneralTab, "prompts": settingsPromptsTab,
+		"voice": settingsVoiceTab, "browser": settingsBrowserTab, "data": settingsDataTab,
 	} {
 		if got := settingsTabIndex(id); got != index {
 			t.Errorf("settingsTabIndex(%q) = %d, want %d", id, got, index)
@@ -61,5 +64,53 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	nav, _ := tr.Find("实验")
 	if content.X <= nav.X {
 		t.Fatalf("content panel is not to the right of the navigation: nav=%+v content=%+v", nav, content)
+	}
+}
+
+func TestSettingsCompletedPagesRender(t *testing.T) {
+	cases := []struct {
+		name string
+		tab  int
+		want []string
+	}{
+		{"general", settingsGeneralTab, []string{"工具模型", "上下文压缩", "启用自动压缩", "测试工具模型"}},
+		{"tools", settingsToolsTab, []string{"工具审批", "危险工具", "全部询问"}},
+		{"appearance", settingsAppearanceTab, []string{"界面密度", "紧凑", "默认", "舒适"}},
+		{"memory", settingsMemoryTab, []string{"记忆设置", "启用长期记忆", "Embedding Provider", "相似度阈值"}},
+		{"prompts", settingsPromptsTab, []string{"提示词", "提示词应用", "新增提示词", "新增应用"}},
+		{"voice", settingsVoiceTab, []string{"朗读（TTS）", "转写（STT）", "Whisper 命令"}},
+		{"browser", settingsBrowserTab, []string{"浏览器扩展中继", "启用浏览器中继", "访问 Token"}},
+		{"data", settingsDataTab, []string{"数据位置", "自动备份", "立即备份", "导出与导入"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			cw := testWindow()
+			cw.section = sectionSettings
+			cw.settings.tab = tc.tab
+			tr := mgo.NewTester(cw.view, 1200, 900)
+			for range 8 {
+				tr.Frame()
+			}
+			for _, want := range tc.want {
+				if !tr.HasText(want) {
+					t.Fatalf("settings page %s lacks %q; texts: %v", tc.name, want, tr.Texts())
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsSelectedTabStaysVisible(t *testing.T) {
+	cw := testWindow()
+	cw.section = sectionSettings
+	cw.settings.tab = settingsDataTab
+	tr := mgo.NewTester(cw.view, 1200, 850)
+	for range 8 {
+		tr.Frame()
+	}
+	r, ok := tr.Find("数据")
+	if !ok || r.H <= 0 {
+		t.Fatalf("the selected settings tab is clipped: ok=%v rect=%+v", ok, r)
 	}
 }

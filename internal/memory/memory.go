@@ -426,6 +426,15 @@ func (s *Store) Clear(workspace string) error {
 	return err
 }
 
+// ClearAll removes every memory across all workspaces and agents.
+func (s *Store) ClearAll() error {
+	if s == nil || s.conn == nil {
+		return nil
+	}
+	_, err := s.conn.Exec(`DELETE FROM memories`)
+	return err
+}
+
 // Count returns the number of memories in scope.
 func (s *Store) Count(workspace, agent string) (int, error) {
 	all, err := s.scoped(workspace, agent)

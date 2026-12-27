@@ -181,3 +181,20 @@ func TestHybridVectorSearch(t *testing.T) {
 		t.Fatal("drop row should be deleted")
 	}
 }
+
+func TestClearAllMemories(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_, _ = st.RememberFull("/w", "", "工作区记忆", "project", "", 0.5, "permanent", nil)
+	_, _ = st.RememberFull("", "", "全局记忆", "fact", "", 0.5, "permanent", nil)
+	if err := st.ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.All(10)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("after ClearAll: %+v err=%v", items, err)
+	}
+}

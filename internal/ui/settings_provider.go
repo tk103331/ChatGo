@@ -9,6 +9,7 @@ import (
 
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
+	"chatgo/internal/providerauth"
 	"chatgo/internal/ui/assets"
 
 	mgo "github.com/egoist/mygo/ui"
@@ -180,6 +181,40 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 		if r := kit.TextInput(c, &f.baseURL, kit.TextInputOptions{Label: "Base URL", Placeholder: "Base URL"}); r.Changed() {
 			changed = true
 		}
+		if r := kit.TextInput(c, &f.budget, kit.TextInputOptions{
+			Label: "月度预算（USD，可选）", Placeholder: "例如 20",
+		}); r.Changed() {
+			changed = true
+		}
+		if r := kit.TextInput(c, &f.contextWindow, kit.TextInputOptions{
+			Label: "上下文窗口覆盖（tokens，可选）", Placeholder: "留空使用模型能力表",
+		}); r.Changed() {
+			changed = true
+		}
+		if f.editing >= 0 && f.editing < len(cw.cfg.Providers) && cw.cfg.Providers[f.editing].OAuth != nil {
+			p := cw.cfg.Providers[f.editing]
+			mgo.Text(c, "OAuth 登录").FontWeight(600)
+			mgo.Text(c, providerOAuthStatus(p)).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
+			if f.oauthStatus != "" {
+				mgo.Text(c, f.oauthStatus).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
+			}
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
+				if kit.Button(c, "登录", kit.ButtonOptions{
+					Variant: kit.Secondary, Loading: f.oauthBusy, Disabled: f.oauthBusy,
+				}).Clicked() {
+					cw.loginProviderOAuth(f.editing)
+				}
+				if kit.Button(c, "退出登录", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+					providerauth.Logout(&cw.cfg.Providers[f.editing])
+					_ = config.SaveConfig(cw.cfg)
+					f.oauthStatus = "已退出登录"
+					if cw.provider == p.Name {
+						cw.clientDirty.Store(true)
+					}
+					cw.invalidate()
+				}
+			})
+		}
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			mgo.Text(c, "模型").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
 			mgo.Spacer(c)
@@ -346,10 +381,18 @@ func (cw *ChatWindow) loadProviderForm(i int) {
 	if p.Type == config.ProviderTypeCustom {
 		apiType = p.EffectiveAPIType()
 	}
+	budget := ""
+	if p.MonthlyBudgetUSD > 0 {
+		budget = strconv.FormatFloat(p.MonthlyBudgetUSD, 'f', -1, 64)
+	}
+	contextWindow := ""
+	if p.ContextWindow > 0 {
+		contextWindow = strconv.Itoa(p.ContextWindow)
+	}
 	cw.settings.prov = providerForm{
 		editing: i, name: p.Name, typ: p.Type, apiType: apiType, apiKey: p.APIKey,
 		baseURL: p.BaseURL, models: append([]string(nil), p.ModelsList()...), enabled: p.Enabled,
-		preset: p.Preset || providerIsPreset(p),
+		preset: p.Preset || providerIsPreset(p), budget: budget, contextWindow: contextWindow,
 	}
 }
 
@@ -385,10 +428,31 @@ func (cw *ChatWindow) persistProvider() bool {
 	if len(f.models) > 0 {
 		model = f.models[0]
 	}
-	p := config.Provider{
-		Name: f.name, Type: f.typ, APIType: f.apiType, APIKey: f.apiKey,
-		BaseURL: f.baseURL, Model: model, Models: append([]string(nil), f.models...), Enabled: f.enabled, Preset: f.preset,
+	p := config.Provider{}
+	if f.editing >= 0 && f.editing < len(cw.cfg.Providers) {
+		// Preserve fields not edited in the form (OAuth tokens, headers,
+		// model-list URL and plugin source) across saves.
+		p = cw.cfg.Providers[f.editing]
 	}
+	p.Name = f.name
+	p.Type = f.typ
+	p.APIKey = f.apiKey
+	p.BaseURL = f.baseURL
+	p.Model = model
+	p.Models = append([]string(nil), f.models...)
+	p.Enabled = f.enabled
+	p.Preset = f.preset
+	if raw := strings.TrimSpace(f.budget); raw == "" {
+		p.MonthlyBudgetUSD = 0
+	} else if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= 0 {
+		p.MonthlyBudgetUSD = v
+	}
+	if raw := strings.TrimSpace(f.contextWindow); raw == "" {
+		p.ContextWindow = 0
+	} else if v, err := strconv.Atoi(raw); err == nil && v >= 0 {
+		p.ContextWindow = v
+	}
+	p.APIType = f.apiType
 	if p.Type != config.ProviderTypeCustom {
 		p.APIType = ""
 	}
@@ -428,3 +492,65 @@ func (cw *ChatWindow) deleteProvider() {
 }
 
 // mcpTab shows the configured MCP servers as a card grid.
+
+// providerOAuthStatus describes a provider's saved OAuth token state.
+func providerOAuthStatus(p config.Provider) string {
+	if p.OAuth == nil {
+		return "未配置 OAuth"
+	}
+	if strings.TrimSpace(p.OAuth.AccessToken) == "" {
+		return "未登录"
+	}
+	if !p.OAuth.ExpiresAt.IsZero() {
+		if time.Now().After(p.OAuth.ExpiresAt) {
+			return "已过期（将自动刷新）"
+		}
+		return "已登录，有效期至 " + p.OAuth.ExpiresAt.Local().Format("01-02 15:04")
+	}
+	return "已登录"
+}
+
+// loginProviderOAuth runs the device-code login for one provider and saves
+// the resulting tokens into the config.
+func (cw *ChatWindow) loginProviderOAuth(index int) {
+	if cw.cfg == nil || index < 0 || index >= len(cw.cfg.Providers) {
+		return
+	}
+	f := &cw.settings.prov
+	if f.oauthBusy {
+		return
+	}
+	provider := cw.cfg.Providers[index]
+	if provider.OAuth == nil {
+		return
+	}
+	f.oauthBusy = true
+	f.oauthStatus = "正在请求设备码…"
+	cw.invalidate()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		err := providerauth.Login(ctx, &provider, nil, func(line string) {
+			cw.postMain(func() {
+				cw.settings.prov.oauthStatus = line
+				cw.invalidate()
+			})
+		}, openPath)
+		cw.postMain(func() {
+			cw.settings.prov.oauthBusy = false
+			if err != nil {
+				cw.settings.prov.oauthStatus = "登录失败：" + err.Error()
+				cw.toast("OAuth 登录失败："+err.Error(), mcore.SeverityError)
+			} else if index < len(cw.cfg.Providers) {
+				cw.cfg.Providers[index].OAuth = provider.OAuth
+				_ = config.SaveConfig(cw.cfg)
+				cw.settings.prov.oauthStatus = "登录成功"
+				cw.toast("OAuth 登录成功", mcore.SeveritySuccess)
+				if cw.provider == provider.Name {
+					cw.clientDirty.Store(true)
+				}
+			}
+			cw.invalidate()
+		})
+	}()
+}

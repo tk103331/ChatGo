@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"chatgo/internal/browserrelay"
+	"chatgo/internal/config"
 	"chatgo/pkg/models"
 )
 
@@ -19,14 +20,18 @@ func (cw *ChatWindow) startBrowserRelay() {
 	token := strings.TrimSpace(cw.cfg.BrowserRelay.Token)
 	if token == "" {
 		token = newWebToken()
+		cw.cfg.BrowserRelay.Token = token
+		_ = config.SaveConfig(cw.cfg)
 	}
 	hub := browserrelay.NewHub(token)
 	addr, err := hub.Start(cw.cfg.BrowserRelay.Listen)
 	if err != nil {
 		log.Printf("[browser-relay] start: %v", err)
+		cw.settings.browserMsg = "中继启动失败：" + err.Error()
 		return
 	}
 	cw.browserHub = hub
+	cw.settings.browserMsg = "中继已启动：" + addr
 	log.Printf("[browser-relay] listening on %s (token %s), extension path /browser/ws", addr, token)
 }
 
@@ -63,7 +68,7 @@ func (cw *ChatWindow) browserTool(conv ...*models.Conversation) func(context.Con
 			return "", fmt.Errorf("缺少必填参数 action")
 		}
 		if cw.browserHub == nil {
-			return "", fmt.Errorf("浏览器中继未启用：请在 config.yaml 设置 browser_relay.enabled: true 并重启应用")
+			return "", fmt.Errorf("浏览器中继未启用：请在 设置 → 浏览器扩展 中启用")
 		}
 		params := map[string]any{}
 		if in.URL != "" {

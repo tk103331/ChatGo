@@ -20,6 +20,7 @@ func (cw *ChatWindow) builtinTab(c *mgo.Context) {
 		mgo.Column(c).FillWidth().Shrink(0).Gap(u * 2).Padding(u).MaxWidth(640).Children(func() {
 			mgo.Text(c, "工具").
 				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
+			cw.toolApprovalSection(c)
 			if len(cw.cfg.BuiltinTools) == 0 {
 				mgo.Text(c, "暂无工具").TextColor(k.TextMuted).
 					FontSize(mcore.FontSize(c, mtheme.CaptionSize))

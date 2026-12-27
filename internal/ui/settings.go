@@ -27,6 +27,11 @@ const (
 	settingsPluginsTab
 	settingsMemoryTab
 	settingsComputerUseTab
+	settingsGeneralTab
+	settingsPromptsTab
+	settingsVoiceTab
+	settingsBrowserTab
+	settingsDataTab
 )
 
 // settingsTabMeta is one settings tab by stable name. Jumps from elsewhere
@@ -54,6 +59,11 @@ var settingsTabMetas = []settingsTabMeta{
 	{"plugins", "插件"},
 	{"memory", "记忆"},
 	{"computeruse", "桌面自动化"},
+	{"general", "通用"},
+	{"prompts", "提示词"},
+	{"voice", "语音"},
+	{"browser", "浏览器扩展"},
+	{"data", "数据"},
 }
 
 // settingsTabIndex returns the position of a named settings tab, or the
@@ -74,22 +84,27 @@ func (cw *ChatWindow) openSettingsTab(id string) {
 }
 
 type settingsState struct {
-	tab         int
-	prov        providerForm
-	group       groupForm
-	mcp         mcpForm
-	builtin     builtinForm
-	shortcut    shortcutForm
-	exclude     textForm
-	channel     channelForm
-	a2a         a2aForm
-	agui        aguiForm
-	proxy       proxyForm
-	webToken    textForm
-	relayURL    textForm
-	provList    mgo.ListState
-	builtinList mgo.ListState
-	channelList mgo.ListState
+	tab            int
+	prov           providerForm
+	group          groupForm
+	mcp            mcpForm
+	builtin        builtinForm
+	shortcut       shortcutForm
+	exclude        textForm
+	channel        channelForm
+	a2a            a2aForm
+	agui           aguiForm
+	proxy          proxyForm
+	webToken       textForm
+	relayURL       textForm
+	provList       mgo.ListState
+	builtinList    mgo.ListState
+	channelList    mgo.ListState
+	generalTest    string
+	generalTesting bool
+	promptEdit     promptEditState
+	browserMsg     string
+	dataStatus     string
 }
 
 type channelForm struct {
@@ -146,7 +161,11 @@ type providerForm struct {
 	testing bool
 	// probeResults is the last per-model probe: one entry per model that was
 	// tried, so a disabled model is named instead of failing the whole check.
-	probeResults map[string]modelProbe
+	probeResults  map[string]modelProbe
+	budget        string
+	contextWindow string
+	oauthBusy     bool
+	oauthStatus   string
 }
 
 // modelProbe is one model's connectivity result.
@@ -217,6 +236,11 @@ var settingsTabGroups = map[string]string{
 	"plugins":      "扩展与数据",
 	"memory":       "扩展与数据",
 	"computeruse":  "扩展与数据",
+	"general":      "偏好与数据",
+	"prompts":      "偏好与数据",
+	"voice":        "偏好与数据",
+	"browser":      "偏好与数据",
+	"data":         "偏好与数据",
 }
 
 // settingsPage shows the tabbed configuration page.
@@ -282,6 +306,16 @@ func (cw *ChatWindow) settingsTabPanel(c *mgo.Context, id string) {
 		cw.mobileTab(c)
 	case "plugins":
 		cw.pluginsTab(c)
+	case "general":
+		cw.generalTab(c)
+	case "prompts":
+		cw.promptsTab(c)
+	case "voice":
+		cw.voiceTab(c)
+	case "browser":
+		cw.browserSettingsTab(c)
+	case "data":
+		cw.dataTab(c)
 	}
 }
 

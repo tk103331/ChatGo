@@ -226,6 +226,13 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 					built[i] = tab
 				}
 			})
+			// Keep an externally selected tab (openSettingsTab, tests) in view
+			// without fighting the user scrolling the strip afterwards.
+			last := mgo.Local(list, "tabs.selected", func() int { return -1 })
+			if *last != *selected {
+				*last = *selected
+				built[*selected].ScrollIntoView()
+			}
 			if !list.IsDisabled() && list.Changed() {
 				*selected = enabled[at]
 				res = ChoiceResult{Element: res.Element, changed: true}

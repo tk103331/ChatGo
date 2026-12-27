@@ -19,12 +19,12 @@
 - 🧠 **上下文与记忆** - 总结历史上下文（自动阈值或 `/compact`，保留 active-work 与关键路径/标识符）、清理旧工具输出、回放工具调用历史、输入框上下文用量提示；本地长期记忆按工作区/Agent 隔离抽取与检索，支持重要度/持久性/标签、向量混合检索、LLM 抽取/查询改写/合并、整理与「设置 → 记忆」管理页
 - 🌿 **消息版本与分支** - 编辑/重新生成保留旧版本并可切换；支持从任意消息分支、旁路会话、复制会话；乐观消息使用稳定发送身份
 - 🗂️ **会话组织与搜索** - 置顶、归档、文件夹、复制会话；SQLite FTS5 消息索引搜索（CJK 二元分词）
-- 💰 **模型成本与工具小模型** - `tool_model` 用于标题/摘要/记忆抽取与整理等辅助调用，辅助调用用量单独记录；模型能力表提供上下文窗口/视觉/价格，支持 `chatgo models sync` 同步 models.dev 目录；`chatgo auth login` 提供通用 OAuth 设备码登录与自动刷新；统计页展示缓存/推理 token 与估算成本，`chatgo quota` 查看月度预算使用
+- 💰 **模型成本与工具小模型** - 「设置 → 通用」配置工具模型（支持在线测试）与上下文压缩；Provider 卡片支持 OAuth 登录、月度预算与上下文窗口覆盖；`tool_model` 用于标题/摘要/记忆抽取与整理等辅助调用，辅助调用用量单独记录；模型能力表提供上下文窗口/视觉/价格，支持 `chatgo models sync` 同步 models.dev 目录；`chatgo auth login` 提供通用 OAuth 设备码登录与自动刷新；统计页展示缓存/推理 token 与估算成本，`chatgo quota` 查看月度预算使用
 - 🤝 **子代理与看板** - `subagent` 支持同步/异步（spawn/list/read/wait/send/stop）、并行子任务、按分支创建 worktree、子代理完成后向父会话注入结果；看板支持自动并行拉取待办卡片后台执行并在完成后进入待验收
-- 🛡️ **安全与恢复** - 工具授权（一次/始终/拒绝）、参数级 `approval_rules`（allow/deny/ask）、统一 `/api/pending` 与授权撤销 API、`~/.chatgo/hooks.json` 命令式 Hooks、工具输出密钥脱敏、工作区原子快照与单文件差异恢复、备份导出导入（`chatgo backup`）与 MCP OAuth（`chatgo mcp login`）
-- ✨ **提示词与扩展** - `prompts` 提示词片段与带表单的 `prompt_apps` 斜杠命令；可选的浏览器扩展中继（`browser_relay` + `browser` 工具 + `chatgo browser` CLI）复用已登录浏览器
-- 🎙️ **语音与桌面自动化** - 消息朗读（系统 TTS 或 OpenAI 兼容 `/audio/speech`）、音频转写（Whisper 或 `/audio/transcriptions`）、`voice` 工具与 `chatgo voice` CLI；`computeruse` 工具与 `chatgo computeruse` CLI 提供截图（自动缩放/压缩后以图片回传视觉模型）/前台窗口/激活应用/点击/右键/双击/拖拽/滚动/输入/按键（走审批；含辅助功能与屏幕录制权限检测、安全输入拦截、频率限制、审计日志、无人值守拦截、可访问性树 `ax_snapshot`、窗口列表 `windows`、操作后自动观察截图 `observe`、按模型视觉能力自动降级、设置 → 桌面自动化页与全局紧急停止快捷键）
-- 💾 **自动备份** - `auto_backup` 定时导出备份到同步目录
+- 🛡️ **安全与恢复** - 工具授权（一次/始终/拒绝，模式与授权管理在「设置 → 工具」）、参数级 `approval_rules`（allow/deny/ask）、统一 `/api/pending` 与授权撤销 API、`~/.chatgo/hooks.json` 命令式 Hooks、工具输出密钥脱敏、工作区原子快照与单文件差异恢复、备份导出导入（`chatgo backup`）与 MCP OAuth（`chatgo mcp login`）
+- ✨ **提示词与扩展** - 「设置 → 提示词」管理 `prompts` 提示词片段与带表单的 `prompt_apps` 斜杠命令；可选的浏览器扩展中继（「设置 → 浏览器扩展」、`browser` 工具与 `chatgo browser` CLI）复用已登录浏览器
+- 🎙️ **语音与桌面自动化** - 消息朗读（系统 TTS 或 OpenAI 兼容 `/audio/speech`）、音频转写（Whisper 或 `/audio/transcriptions`）、「设置 → 语音」配置 TTS/STT 后端；`voice` 工具与 `chatgo voice` CLI；`computeruse` 工具与 `chatgo computeruse` CLI 提供截图（自动缩放/压缩后以图片回传视觉模型）/前台窗口/激活应用/点击/右键/双击/拖拽/滚动/输入/按键（走审批；含辅助功能与屏幕录制权限检测、安全输入拦截、频率限制、审计日志、无人值守拦截、可访问性树 `ax_snapshot`、窗口列表 `windows`、操作后自动观察截图 `observe`、按模型视觉能力自动降级、设置 → 桌面自动化页与全局紧急停止快捷键）
+- 💾 **数据与备份** - 「设置 → 数据」配置 `auto_backup`（目录、间隔、保留份数）、立即备份，以及完整备份 zip 的导出/导入
 - 🗂️ **工作区与面板** - 会话按工作区分组、可折叠；聊天/预览/文件面板可拖拽；多 Tab 文件预览与 Git 差异面板
 - 🌲 **Git Worktree** - 管理仓库的全部工作树：新建（签出已有分支或创建新分支）、锁定/解锁、删除、清理失效记录，并可把任一工作树设为当前工作区，让每个 Agent 在自己的工作树里互不干扰
 - 📱 **原生手机 App** - MyGo 原生 iOS/Android App 通过自建中继连接桌面：会话、群聊、自动任务、工具调用、审批、附件、推送，以及端到端加密的 API/事件流；桌面无需公网 IP、无需入站端口
