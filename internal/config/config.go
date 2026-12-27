@@ -115,10 +115,18 @@ type Config struct {
 	BrowserRelay BrowserRelayConfig `yaml:"browser_relay,omitempty"`
 	// Voice configures text-to-speech and speech-to-text backends.
 	Voice VoiceConfig `yaml:"voice,omitempty"`
+	// ComputerUse holds desktop automation preferences.
+	ComputerUse ComputerUseConfig `yaml:"computeruse,omitempty"`
 	// RemoteHosts are other machines reachable over ssh for the remotehost tool.
 	RemoteHosts []RemoteHost `yaml:"remote_hosts,omitempty"`
 	// AutoBackup periodically exports config/conversations to a directory.
 	AutoBackup AutoBackupConfig `yaml:"auto_backup,omitempty"`
+}
+
+// ComputerUseConfig configures desktop automation safety options.
+type ComputerUseConfig struct {
+	// StopShortcut is the global hotkey that engages the emergency stop.
+	StopShortcut string `yaml:"stop_shortcut,omitempty"`
 }
 
 // RemoteHost is one ssh/scp target.

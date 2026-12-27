@@ -41,6 +41,50 @@ type WindowInfo struct {
 	Title string `json:"title"`
 }
 
+// StopSentinelPath is the cross-process emergency stop flag.
+func StopSentinelPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".chatgo", "computeruse.stop")
+}
+
+// IsStopped reports whether the emergency stop flag is set.
+func (s *Service) IsStopped() bool {
+	if p := StopSentinelPath(); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Stop engages the emergency stop: every Computer Use action is refused
+// (across processes) until Resume is called.
+func (s *Service) Stop() error {
+	p := StopSentinelPath()
+	if p == "" {
+		return errors.New("无法定位停止标记文件")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// Resume clears the emergency stop flag.
+func (s *Service) Resume() error {
+	p := StopSentinelPath()
+	if p == "" {
+		return nil
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) auditPath() string {
 	if strings.TrimSpace(s.AuditPath) != "" {
 		return s.AuditPath
@@ -55,6 +99,9 @@ func (s *Service) auditPath() string {
 // begin enforces permissions, secure-input and rate limits and appends an
 // audit record for every action attempt.
 func (s *Service) begin(ctx context.Context, action string, input bool, detail map[string]any) error {
+	if action != "status" && action != "request_permissions" && s.IsStopped() {
+		return errors.New("Computer Use 已被紧急停止；请在设置 → 桌面自动化中恢复，或运行 chatgo computeruse resume")
+	}
 	if s.Run == nil {
 		if input && capture.SecureInputEnabled() {
 			return errors.New("当前处于安全输入状态（例如密码输入），已拒绝模拟输入")
@@ -119,6 +166,9 @@ func (s *Service) hasBinary(name string) bool {
 	return err == nil
 }
 
+// AuditFile returns the active audit log path.
+func (s *Service) AuditFile() string { return s.auditPath() }
+
 // Info describes supported capabilities for the current platform.
 func (s *Service) Info() map[string]any {
 	perm := "unsupported"
@@ -137,6 +187,7 @@ func (s *Service) Info() map[string]any {
 		"accessibility":    perm,
 		"screen_recording": ScreenRecordingPermission(),
 		"secure_input":     capture.SecureInputEnabled(),
+		"stopped":          s.IsStopped(),
 	}
 }
 
@@ -607,5 +658,79 @@ func (s *Service) Activate(ctx context.Context, app string) error {
 		return err
 	default:
 		return fmt.Errorf("当前平台不支持激活窗口: %s", runtime.GOOS)
+	}
+}
+
+// AXSnapshot returns a text outline of the frontmost window's UI elements
+// (roles/names/descriptions) as a cheap accessibility tree for models. It is
+// implemented via System Events on macOS and is best-effort elsewhere.
+func (s *Service) AXSnapshot(ctx context.Context) (string, error) {
+	if err := s.begin(ctx, "ax_snapshot", false, nil); err != nil {
+		return "", err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		script := `tell application "System Events"
+  set frontApp to first application process whose frontmost is true
+  set appName to name of frontApp
+  try
+    set win to front window of frontApp
+    set winTitle to name of win
+  on error
+    return appName & " (no window)"
+  end try
+  set out to "APP: " & appName & " | WINDOW: " & winTitle & linefeed
+  try
+    set els to entire contents of win
+  on error
+    return out
+  end try
+  set count to 0
+  repeat with e in els
+    if count > 250 then exit repeat
+    try
+      set r to role of e
+      set n to ""
+      try
+        set n to name of e
+      end try
+      set d to ""
+      try
+        set d to description of e
+      end try
+      set v to ""
+      try
+        set v to value of e as text
+      end try
+      if n is not "" or d is not "" or v is not "" then
+        set out to out & r & " | " & n & " | " & d & " | " & v & linefeed
+        set count to count + 1
+      end if
+    end try
+  end repeat
+  return out
+end tell`
+		out, err := s.run(ctx, "osascript", "-e", script)
+		if err != nil {
+			return "", fmt.Errorf("读取可访问性树失败: %w", err)
+		}
+		if r := []rune(out); len(r) > 12000 {
+			out = string(r[:12000]) + "\n…（已截断）"
+		}
+		return strings.TrimSpace(out), nil
+	case "linux":
+		if s.hasBinary("xwininfo") {
+			out, err := s.run(ctx, "xwininfo", "-root", "-tree")
+			if err != nil {
+				return "", err
+			}
+			if r := []rune(out); len(r) > 12000 {
+				out = string(r[:12000]) + "\n…（已截断）"
+			}
+			return strings.TrimSpace(out), nil
+		}
+		return "", errors.New("Linux 可访问性树需要 xwininfo；Wayland 暂不支持")
+	default:
+		return "", fmt.Errorf("当前平台暂不支持可访问性树: %s", runtime.GOOS)
 	}
 }

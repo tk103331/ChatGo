@@ -324,7 +324,7 @@ func (cw *ChatWindow) toolApprovalDecision(name, args string) string {
 				}
 				_ = json.Unmarshal([]byte(args), &in)
 				switch strings.ToLower(strings.TrimSpace(in.Action)) {
-				case "status":
+				case "status", "stop", "resume":
 					return "allow"
 				}
 				return "ask"

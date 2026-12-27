@@ -118,6 +118,7 @@ type ChatWindow struct {
 	promptApp     promptAppState
 	memPage       memoryPageState
 	snapView      snapshotDialogState
+	cuPageStatus  string
 	// board is the lightweight task board's view state.
 	board boardState
 
@@ -340,6 +341,8 @@ type ChatWindow struct {
 	toolCacheKey string
 
 	quickShortcut string
+	// cuShortcut is the registered emergency-stop accelerator.
+	cuShortcut string
 	// panelShortcut is the registered accelerator of the quick task panel,
 	// kept apart from the compact window's.
 	panelShortcut string
@@ -377,6 +380,9 @@ type ChatWindow struct {
 
 // defaultQuickShortcut triggers the focused interface when unset.
 const defaultQuickShortcut = "CmdOrCtrl+Shift+Space"
+
+// defaultComputerUseStopShortcut engages the Computer Use emergency stop.
+const defaultComputerUseStopShortcut = "CmdOrCtrl+Alt+Shift+X"
 
 // defaultQuickPanelShortcut opens the quick task panel when unset. It differs
 // from the compact window's shortcut so both can be registered at once.
@@ -568,6 +574,10 @@ func (cw *ChatWindow) Show() {
 		cw.stopWebService()
 		cw.stopRelayService()
 		cw.stopQuickWatch()
+		if cw.cuShortcut != "" {
+			mygo.GlobalShortcut.Unregister(cw.cuShortcut)
+			cw.cuShortcut = ""
+		}
 		if cw.quick != nil {
 			cw.quick.destroy()
 		}
@@ -640,6 +650,43 @@ func (cw *ChatWindow) handleMainWindowClose(w *mygo.Window, e *mygo.CloseEvent) 
 func (cw *ChatWindow) applyQuickShortcut() {
 	cw.applyChatShortcut()
 	cw.applyPanelShortcut()
+	cw.applyComputerUseShortcut()
+}
+
+// computerUseStopShortcut returns the configured emergency-stop accelerator.
+func (cw *ChatWindow) computerUseStopShortcut() string {
+	if cw.cfg != nil {
+		if s := strings.TrimSpace(cw.cfg.ComputerUse.StopShortcut); s != "" {
+			return s
+		}
+	}
+	return defaultComputerUseStopShortcut
+}
+
+// applyComputerUseShortcut registers the Computer Use emergency-stop hotkey.
+func (cw *ChatWindow) applyComputerUseShortcut() {
+	acc := cw.computerUseStopShortcut()
+	if acc == cw.cuShortcut {
+		return
+	}
+	if err := mygo.GlobalShortcut.Register(acc, cw.emergencyStopComputerUse); err != nil {
+		cw.settings.shortcut.err = "桌面自动化停止快捷键注册失败：" + err.Error()
+		return
+	}
+	if cw.cuShortcut != "" {
+		mygo.GlobalShortcut.Unregister(cw.cuShortcut)
+	}
+	cw.cuShortcut = acc
+}
+
+// emergencyStopComputerUse flips the cross-process stop flag.
+func (cw *ChatWindow) emergencyStopComputerUse() {
+	if err := cw.computerUseService().Stop(); err != nil {
+		cw.toast("紧急停止失败："+err.Error(), mcore.SeverityError)
+		return
+	}
+	cw.toast("已紧急停止 Computer Use", mcore.SeverityWarning)
+	cw.invalidate()
 }
 
 // applyChatShortcut registers the compact window's accelerator.

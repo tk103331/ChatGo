@@ -61,3 +61,31 @@ func TestAuditAndRateLimit(t *testing.T) {
 	_ = info
 	_ = err
 }
+
+func TestEmergencyStopFlagsActions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	svc := &Service{Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		return "", nil
+	}}
+	if svc.IsStopped() {
+		t.Fatal("should not start stopped")
+	}
+	if err := svc.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.IsStopped() {
+		t.Fatal("stop not persisted")
+	}
+	if err := svc.Click(context.Background(), 1, 2); err == nil || !strings.Contains(err.Error(), "紧急停止") {
+		t.Fatalf("click during stop = %v", err)
+	}
+	if info := svc.Info(); info["stopped"] != true {
+		t.Fatalf("status stopped = %v", info["stopped"])
+	}
+	if err := svc.Resume(); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Click(context.Background(), 1, 2); err != nil {
+		t.Fatalf("click after resume: %v", err)
+	}
+}

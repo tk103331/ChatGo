@@ -57,6 +57,22 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "request_permissions":
 			out, _ := json.MarshalIndent(svc.RequestPermissions(), "", "  ")
 			return textToolResult(string(out)), nil
+		case "ax_snapshot":
+			text, err := svc.AXSnapshot(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return textToolResult(text), nil
+		case "stop":
+			if err := svc.Stop(); err != nil {
+				return nil, err
+			}
+			return textToolResult("Computer Use 已紧急停止；调用 resume 或到设置页恢复"), nil
+		case "resume":
+			if err := svc.Resume(); err != nil {
+				return nil, err
+			}
+			return textToolResult("Computer Use 已恢复可用"), nil
 		case "activate":
 			if err := svc.Activate(ctx, in.App); err != nil {
 				return nil, err
@@ -130,7 +146,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			}
 			return textToolResult("已发送按键 " + in.Key), nil
 		default:
-			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/screenshot/active_window/activate/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
+			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/stop/resume/screenshot/active_window/activate/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
 		}
 	}
 }

@@ -26,6 +26,7 @@ const (
 	settingsMobileTab
 	settingsPluginsTab
 	settingsMemoryTab
+	settingsComputerUseTab
 )
 
 // settingsTabMeta is one settings tab by stable name. Jumps from elsewhere
@@ -52,6 +53,7 @@ var settingsTabMetas = []settingsTabMeta{
 	{"mobile", "手机"},
 	{"plugins", "插件"},
 	{"memory", "记忆"},
+	{"computeruse", "桌面自动化"},
 }
 
 // settingsTabIndex returns the position of a named settings tab, or the
@@ -227,6 +229,8 @@ func (cw *ChatWindow) settingsTabPanel(c *mgo.Context, id string) {
 		cw.builtinTab(c)
 	case "memory":
 		cw.memoryTab(c)
+	case "computeruse":
+		cw.computerUseTab(c)
 	case "acp":
 		cw.acpTab(c)
 	case "a2a":

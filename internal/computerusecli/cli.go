@@ -33,6 +33,25 @@ func Run(args []string) error {
 		}, "", "  ")
 		fmt.Println(string(out))
 		return nil
+	case "stop":
+		if err := svc.Stop(); err != nil {
+			return err
+		}
+		fmt.Println("已紧急停止 Computer Use")
+		return nil
+	case "resume":
+		if err := svc.Resume(); err != nil {
+			return err
+		}
+		fmt.Println("已恢复 Computer Use")
+		return nil
+	case "ax-snapshot":
+		text, err := svc.AXSnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(text)
+		return nil
 	case "activate":
 		if len(args) < 2 {
 			return fmt.Errorf("用法: chatgo computeruse activate <应用名称>")

@@ -90,7 +90,7 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "computeruse":
 		return map[string]*schema.ParameterInfo{
-			"action": {Type: schema.String, Desc: "操作：status / request_permissions / screenshot / active_window / activate / click / rightclick / doubleclick / move / drag / scroll / type / key", Required: true},
+			"action": {Type: schema.String, Desc: "操作：status / request_permissions / stop / resume / screenshot / active_window / activate / ax_snapshot / click / rightclick / doubleclick / move / drag / scroll / type / key", Required: true},
 			"x":      {Type: schema.Integer, Desc: "屏幕坐标 X（click / move / drag 起点）"},
 			"y":      {Type: schema.Integer, Desc: "屏幕坐标 Y（click / move / drag 起点）"},
 			"x2":     {Type: schema.Integer, Desc: "drag 终点 X"},
