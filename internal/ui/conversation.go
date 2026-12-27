@@ -460,6 +460,9 @@ func (cw *ChatWindow) runStream(ctx context.Context, conv *models.Conversation, 
 // turnProvider returns the provider of the conversation's last turn, falling
 // back to the legacy conversation-level provider.
 func turnProvider(conv *models.Conversation) string {
+	if conv == nil {
+		return ""
+	}
 	if n := len(conv.Turns); n > 0 {
 		if conv.Turns[n-1].Provider != "" {
 			return conv.Turns[n-1].Provider
@@ -471,6 +474,9 @@ func turnProvider(conv *models.Conversation) string {
 // turnModel returns the model of the conversation's last turn, falling back to
 // the legacy conversation-level model.
 func turnModel(conv *models.Conversation) string {
+	if conv == nil {
+		return ""
+	}
 	if n := len(conv.Turns); n > 0 {
 		if conv.Turns[n-1].Model != "" {
 			return conv.Turns[n-1].Model

@@ -84,7 +84,7 @@ func execRemote(action string, params map[string]any) error {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("浏览器中继未运行：请先在 config.yaml 启用 browser_relay.enabled 并重启 ChatGo")
+		return fmt.Errorf("浏览器中继未运行：请在 设置 → 浏览器扩展 中启用")
 	}
 	var info browserrelay.Info
 	if err := json.Unmarshal(data, &info); err != nil {

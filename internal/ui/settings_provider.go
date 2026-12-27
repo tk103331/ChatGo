@@ -182,12 +182,12 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 			changed = true
 		}
 		if r := kit.TextInput(c, &f.budget, kit.TextInputOptions{
-			Label: "月度预算（USD，可选）", Placeholder: "例如 20",
+			Label: "月度预算（USD，可选）", Placeholder: "月度预算 USD（可选），例如 20",
 		}); r.Changed() {
 			changed = true
 		}
 		if r := kit.TextInput(c, &f.contextWindow, kit.TextInputOptions{
-			Label: "上下文窗口覆盖（tokens，可选）", Placeholder: "留空使用模型能力表",
+			Label: "上下文窗口覆盖（tokens，可选）", Placeholder: "上下文窗口覆盖 tokens（可选，留空用能力表）",
 		}); r.Changed() {
 			changed = true
 		}

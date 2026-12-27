@@ -65,7 +65,7 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 				}
 				mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.End).Children(func() {
 					in := kit.TextInput(c, &ab.Dir, kit.TextInputOptions{
-						Label: "备份目录", Placeholder: "例如 ~/Dropbox/ChatGoBackups",
+						Label: "备份目录", Placeholder: "备份目录，例如 ~/Dropbox/ChatGoBackups",
 					})
 					in.Element.Grow(1)
 					if kit.Button(c, "选择目录…", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {

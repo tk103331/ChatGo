@@ -160,16 +160,16 @@ func (cw *ChatWindow) promptEditor(c *mgo.Context) {
 		Background(k.Selection)
 	card.Children(func() {
 		mgo.Text(c, title).FontWeight(600)
-		kit.TextInput(c, &f.name, kit.TextInputOptions{Label: "名称", Placeholder: "例如 code-review 或 translator"})
+		kit.TextInput(c, &f.name, kit.TextInputOptions{Label: "名称", Placeholder: "名称，例如 code-review 或 translator"})
 		if f.kind == "app" {
-			kit.TextInput(c, &f.description, kit.TextInputOptions{Label: "说明（可选）", Placeholder: "简短说明这个应用做什么"})
+			kit.TextInput(c, &f.description, kit.TextInputOptions{Label: "说明（可选）", Placeholder: "说明（可选）：简短说明这个应用做什么"})
 			kit.TextArea(c, &f.content, kit.TextAreaOptions{
-				Label: "模板", Placeholder: "例如：把以下内容翻译成 {{language}}：\n\n{{text}}",
+				Label: "模板", Placeholder: "模板，例如：把以下内容翻译成 {{language}}：\n\n{{text}}",
 				MinHeight: u * 24, MaxHeight: u * 60,
 			})
 		} else {
 			kit.TextArea(c, &f.content, kit.TextAreaOptions{
-				Label: "内容", Placeholder: "输入插入到输入框的提示词内容",
+				Label: "内容", Placeholder: "提示词内容：插入到输入框的文本",
 				MinHeight: u * 20, MaxHeight: u * 50,
 			})
 		}

@@ -49,7 +49,7 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 					save()
 					restart()
 				}
-				kit.TextInput(c, &br.Listen, kit.TextInputOptions{Label: "监听地址", Placeholder: "127.0.0.1:8423"})
+				kit.TextInput(c, &br.Listen, kit.TextInputOptions{Label: "监听地址", Placeholder: "监听地址，例如 127.0.0.1:8423"})
 				if kit.Button(c, "保存监听地址", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 					br.Listen = strings.TrimSpace(br.Listen)
 					if br.Listen == "" {
@@ -61,7 +61,7 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 				}
 				mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.End).Children(func() {
 					in := kit.PasswordInput(c, &br.Token, kit.PasswordInputOptions{
-						Label: "访问 Token", Placeholder: "留空则启动时随机生成",
+						Label: "访问 Token", Placeholder: "访问 Token（留空则启动时随机生成）",
 					})
 					in.Element.Grow(1)
 					if kit.Button(c, "生成新 Token", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {

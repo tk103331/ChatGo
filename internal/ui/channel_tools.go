@@ -261,7 +261,15 @@ func combineTools(base, extra []tool.BaseTool) []tool.BaseTool {
 		return base
 	}
 	combined := make([]tool.BaseTool, 0, len(base)+len(extra))
-	combined = append(combined, base...)
-	combined = append(combined, extra...)
+	for _, t := range base {
+		if t != nil {
+			combined = append(combined, t)
+		}
+	}
+	for _, t := range extra {
+		if t != nil {
+			combined = append(combined, t)
+		}
+	}
 	return combined
 }

@@ -81,6 +81,7 @@ func (cw *ChatWindow) generalTab(c *mgo.Context) {
 				if !hasIntOption(thresholdOpts, threshold) {
 					thresholdOpts = append(thresholdOpts, kit.SelectOption[int]{Value: threshold, Label: fmt.Sprintf("%d%%（当前）", threshold)})
 				}
+				mgo.Text(c, "自动压缩触发阈值").FontSize(small).TextColor(k.TextMuted)
 				if r := kit.Select(c, &threshold, thresholdOpts, kit.SelectOptions{
 					Label: "自动压缩阈值", Placeholder: "选择触发阈值",
 				}); r.Changed() {
@@ -101,6 +102,7 @@ func (cw *ChatWindow) generalTab(c *mgo.Context) {
 				if !hasIntOption(keepOpts, keep) {
 					keepOpts = append(keepOpts, kit.SelectOption[int]{Value: keep, Label: fmt.Sprintf("%d 轮（当前）", keep)})
 				}
+				mgo.Text(c, "压缩时保留最近消息").FontSize(small).TextColor(k.TextMuted)
 				if r := kit.Select(c, &keep, keepOpts, kit.SelectOptions{
 					Label: "保留最近消息", Placeholder: "选择保留轮数",
 				}); r.Changed() {
@@ -121,6 +123,7 @@ func (cw *ChatWindow) generalTab(c *mgo.Context) {
 				if !hasIntOption(tokenOpts, maxTokens) {
 					tokenOpts = append(tokenOpts, kit.SelectOption[int]{Value: maxTokens, Label: fmt.Sprintf("%d（当前）", maxTokens)})
 				}
+				mgo.Text(c, "默认上下文上限（模型未单独设置时）").FontSize(small).TextColor(k.TextMuted)
 				if r := kit.Select(c, &maxTokens, tokenOpts, kit.SelectOptions{
 					Label: "默认上下文上限", Placeholder: "未单独设置能力时使用的回退值",
 				}); r.Changed() {

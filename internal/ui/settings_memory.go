@@ -71,6 +71,7 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 		if !seen[providerName] {
 			opts = append(opts, kit.SelectOption[string]{Value: providerName, Label: providerName + "（当前）"})
 		}
+		mgo.Text(c, "Embedding Provider（向量检索）").FontSize(small).TextColor(k.TextMuted)
 		if r := kit.Select(c, &providerName, opts, kit.SelectOptions{
 			Label: "Embedding Provider", Placeholder: "选择向量模型提供方",
 		}); r.Changed() {
@@ -78,7 +79,7 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 			save()
 		}
 		kit.TextInput(c, &cw.cfg.Memory.EmbeddingModel, kit.TextInputOptions{
-			Label: "Embedding 模型（可选）", Placeholder: "例如 text-embedding-3-small",
+			Label: "Embedding 模型（可选）", Placeholder: "Embedding 模型（可选），例如 text-embedding-3-small",
 		})
 		minSim := cw.cfg.Memory.MinSimilarity
 		if minSim <= 0 {
@@ -101,6 +102,7 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 		if !hasSim {
 			simOpts = append(simOpts, kit.SelectOption[float64]{Value: minSim, Label: fmt.Sprintf("%.0f%%（当前）", minSim*100)})
 		}
+		mgo.Text(c, "向量检索相似度阈值").FontSize(small).TextColor(k.TextMuted)
 		if r := kit.Select(c, &minSim, simOpts, kit.SelectOptions{
 			Label: "相似度阈值", Placeholder: "选择向量检索阈值",
 		}); r.Changed() {

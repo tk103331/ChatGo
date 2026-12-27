@@ -65,8 +65,8 @@ func (cw *ChatWindow) voiceTab(c *mgo.Context) {
 				}); r.Changed() {
 					save()
 				}
-				kit.TextInput(c, &v.TTSModel, kit.TextInputOptions{Label: "TTS 模型（可选）", Placeholder: "例如 tts-1 / gpt-4o-mini-tts"})
-				kit.TextInput(c, &v.TTSVoice, kit.TextInputOptions{Label: "音色（可选）", Placeholder: "Provider 音色名；系统朗读时为语音名"})
+				kit.TextInput(c, &v.TTSModel, kit.TextInputOptions{Label: "TTS 模型（可选）", Placeholder: "TTS 模型（可选），例如 tts-1 / gpt-4o-mini-tts"})
+				kit.TextInput(c, &v.TTSVoice, kit.TextInputOptions{Label: "音色（可选）", Placeholder: "TTS 音色（可选），例如 alloy 或系统语音名"})
 				if kit.Button(c, "保存 TTS 设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 					save()
 					cw.toast("语音设置已保存", mcore.SeveritySuccess)
@@ -84,8 +84,8 @@ func (cw *ChatWindow) voiceTab(c *mgo.Context) {
 				}); r.Changed() {
 					save()
 				}
-				kit.TextInput(c, &v.STTModel, kit.TextInputOptions{Label: "STT 模型（可选）", Placeholder: "例如 whisper-1"})
-				kit.TextInput(c, &v.WhisperCommand, kit.TextInputOptions{Label: "Whisper 命令", Placeholder: "默认 whisper"})
+				kit.TextInput(c, &v.STTModel, kit.TextInputOptions{Label: "STT 模型（可选）", Placeholder: "STT 模型（可选），例如 whisper-1"})
+				kit.TextInput(c, &v.WhisperCommand, kit.TextInputOptions{Label: "Whisper 命令", Placeholder: "Whisper 命令，默认 whisper"})
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 					if kit.Button(c, "保存 STT 设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 						save()
