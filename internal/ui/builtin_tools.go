@@ -88,6 +88,22 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"text":   {Type: schema.String, Desc: "action=speak 时要朗读的文本"},
 			"path":   {Type: schema.String, Desc: "action=transcribe 时的本地音频文件路径"},
 		}
+	case "computeruse":
+		return map[string]*schema.ParameterInfo{
+			"action": {Type: schema.String, Desc: "操作：status / screenshot / click / move / type / key", Required: true},
+			"x":      {Type: schema.Integer, Desc: "屏幕坐标 X（click / move）"},
+			"y":      {Type: schema.Integer, Desc: "屏幕坐标 Y（click / move）"},
+			"text":   {Type: schema.String, Desc: "action=type 时要输入的文字"},
+			"key":    {Type: schema.String, Desc: "action=key 时的按键或组合，如 enter、cmd+c、cmd+shift+p"},
+		}
+	case "remotehost":
+		return map[string]*schema.ParameterInfo{
+			"action":  {Type: schema.String, Desc: "操作：list / exec / upload / download", Required: true},
+			"host":    {Type: schema.String, Desc: "配置中的远程主机名称"},
+			"command": {Type: schema.String, Desc: "action=exec 时要执行的远程命令"},
+			"local":   {Type: schema.String, Desc: "上传/下载时的本地路径"},
+			"remote":  {Type: schema.String, Desc: "上传/下载时的远程路径"},
+		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{
 			"task":      {Type: schema.String, Desc: "交给子代理的完整任务说明（子代理看不到当前对话，需要把所有必要背景写清楚）", Required: true},
@@ -275,6 +291,10 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.browserTool(conv...)
 	case "voice":
 		return cw.voiceTool()
+	case "computeruse":
+		return cw.computerUseTool(conv...)
+	case "remotehost":
+		return cw.remoteHostTool()
 	case "subagent":
 		return cw.subagentTool(env, conv...)
 	case "ask_question":

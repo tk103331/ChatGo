@@ -69,3 +69,26 @@ func TestExportImportRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoBackupDirPrunes(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "config.yaml"), []byte("a: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i := 0; i < 3; i++ {
+		if _, err := AutoBackupDir(src, dir, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	count := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "chatgo-auto-") {
+			count++
+		}
+	}
+	if count > 2 {
+		t.Fatalf("kept %d backups, want <= 2", count)
+	}
+}

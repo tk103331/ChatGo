@@ -117,6 +117,29 @@ type Config struct {
 	Voice VoiceConfig `yaml:"voice,omitempty"`
 	// Team configures the optional shared-channel host.
 	Team TeamConfig `yaml:"team,omitempty"`
+	// RemoteHosts are other machines reachable over ssh for the remotehost tool.
+	RemoteHosts []RemoteHost `yaml:"remote_hosts,omitempty"`
+	// AutoBackup periodically exports config/conversations to a directory.
+	AutoBackup AutoBackupConfig `yaml:"auto_backup,omitempty"`
+}
+
+// RemoteHost is one ssh/scp target.
+type RemoteHost struct {
+	Name         string   `yaml:"name"`
+	Host         string   `yaml:"host"`
+	User         string   `yaml:"user,omitempty"`
+	Port         int      `yaml:"port,omitempty"`
+	IdentityFile string   `yaml:"identity_file,omitempty"`
+	Workdir      string   `yaml:"workdir,omitempty"`
+	SSHArgs      []string `yaml:"ssh_args,omitempty"`
+}
+
+// AutoBackupConfig configures periodic backup exports.
+type AutoBackupConfig struct {
+	Enabled       bool   `yaml:"enabled,omitempty"`
+	Dir           string `yaml:"dir,omitempty"`
+	IntervalHours int    `yaml:"interval_hours,omitempty"`
+	Keep          int    `yaml:"keep,omitempty"`
 }
 
 // TeamConfig configures hosting team channels from this machine.
@@ -1064,6 +1087,8 @@ func GetAvailableBuiltinTools() []string {
 		"memory",
 		"browser",
 		"voice",
+		"computeruse",
+		"remotehost",
 		"subagent",
 		"update_plan",
 		"ask_question",
@@ -1089,6 +1114,8 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"memory":             "长期记忆",
 		"browser":            "浏览器扩展",
 		"voice":              "语音",
+		"computeruse":        "桌面自动化",
+		"remotehost":         "远程主机",
 		"subagent":           "子代理",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
@@ -1118,6 +1145,8 @@ func GetBuiltinToolDescription(toolType string) string {
 		"memory":             "Memory - Save, search, list or forget long-term memories (preferences, project facts, decisions) scoped to the workspace and agent",
 		"browser":            "Browser Relay - Drive the user's Chrome/Edge through the ChatGo browser extension (open, snapshot, click, type, screenshot)",
 		"voice":              "Voice - Speak text with system TTS or an OpenAI-compatible audio endpoint, and transcribe audio files to text",
+		"computeruse":        "Computer Use - Screenshot the screen and simulate mouse clicks/moves, text input and key presses (requires Accessibility permission on macOS)",
+		"remotehost":         "Remote Host - Run commands and upload/download files on configured ssh hosts",
 		"subagent":           "Subagent - Delegate a self-contained task to a child conversation with its own context window and tools, and get its final answer",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
@@ -1159,6 +1188,10 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 	case "browser":
 		return []string{}
 	case "voice":
+		return []string{}
+	case "computeruse":
+		return []string{}
+	case "remotehost":
 		return []string{}
 	case "subagent":
 		return []string{}

@@ -226,3 +226,51 @@ func DefaultDir() (string, error) {
 	}
 	return filepath.Join(home, ".chatgo"), nil
 }
+
+// AutoBackupDir exports a timestamped backup zip into dir and prunes old
+// chatgo-auto-*.zip files, keeping the newest keep (default 14).
+func AutoBackupDir(chatgoDir, dir string, keep int) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", fmt.Errorf("自动备份目录为空")
+	}
+	if keep <= 0 {
+		keep = 14
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	name := "chatgo-auto-" + time.Now().Format("20060102-150405") + ".zip"
+	dest := filepath.Join(dir, name)
+	// Avoid collisions when called twice in the same second.
+	if _, err := os.Stat(dest); err == nil {
+		name = "chatgo-auto-" + time.Now().Format("20060102-150405") + fmt.Sprintf("-%03d", time.Now().Nanosecond()/1e6) + ".zip"
+		dest = filepath.Join(dir, name)
+	}
+	if _, err := Export(chatgoDir, dest); err != nil {
+		return "", err
+	}
+	entries, _ := os.ReadDir(dir)
+	var zips []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), "chatgo-auto-") && strings.HasSuffix(e.Name(), ".zip") {
+			zips = append(zips, e.Name())
+		}
+	}
+	// Names contain a sortable timestamp.
+	for len(zips) > keep {
+		oldest := zips[0]
+		for _, n := range zips[1:] {
+			if n < oldest {
+				oldest = n
+			}
+		}
+		_ = os.Remove(filepath.Join(dir, oldest))
+		for i, n := range zips {
+			if n == oldest {
+				zips = append(zips[:i], zips[i+1:]...)
+				break
+			}
+		}
+	}
+	return dest, nil
+}

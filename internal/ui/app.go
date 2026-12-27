@@ -17,6 +17,7 @@ import (
 
 	"chatgo/internal/browserrelay"
 	"chatgo/internal/capture"
+	"chatgo/internal/computeruse"
 	"chatgo/internal/config"
 	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
@@ -105,6 +106,8 @@ type ChatWindow struct {
 	browserHub *browserrelay.Hub
 	// teamHost runs the optional shared-channel host.
 	teamHost *team.Host
+	// computerUse backs the desktop automation tool.
+	computerUse *computeruse.Service
 	// voice speaks messages via TTS; ttsCancel stops the current speech.
 	voice     *voice.Service
 	ttsCancel context.CancelFunc
@@ -493,6 +496,7 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.reloadConvs()
 	cw.startBrowserRelay()
 	cw.startTeamHost()
+	cw.startAutoBackup()
 	go cw.startMessageIndex()
 	// Load the skill bodies once on the main thread: background tasks read
 	// them to build their system prompt.

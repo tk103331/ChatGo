@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,14 +18,19 @@ import (
 	"strings"
 	"time"
 
+	"chatgo/internal/backup"
 	"chatgo/internal/board"
+	"chatgo/internal/computeruse"
 	"chatgo/internal/config"
 	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
 	"chatgo/internal/memory"
 	"chatgo/internal/msgindex"
 	"chatgo/internal/promptapps"
+	"chatgo/internal/remotehost"
 	"chatgo/internal/snapshot"
+	"chatgo/internal/team"
+	"chatgo/internal/voice"
 	"chatgo/pkg/models"
 )
 
@@ -50,6 +56,11 @@ func main() {
 		{"prompt_app_render", evalPromptApp},
 		{"snapshot_diff_file_restore", evalSnapshotDiff},
 		{"memory_consolidate", evalMemoryConsolidate},
+		{"voice_http_roundtrip", evalVoiceHTTP},
+		{"team_invite_channel_flow", evalTeamFlow},
+		{"computeruse_command_build", evalComputerUse},
+		{"remotehost_command_build", evalRemoteHost},
+		{"autobackup_export", evalAutoBackup},
 	}
 	failed := 0
 	for _, sc := range scenarios {
@@ -426,3 +437,108 @@ func evalMemoryConsolidate() error {
 	}
 	return nil
 }
+
+func evalVoiceHTTP() error {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/audio/speech":
+			_, _ = w.Write([]byte("mp3"))
+		case "/v1/audio/transcriptions":
+			_, _ = w.Write([]byte(`{"text":"hi"}`))
+		}
+	}))
+	defer srv.Close()
+	played := ""
+	svc := &voice.Service{TTSProvider: "x", TTSBaseURL: srv.URL + "/v1", PlayFile: func(ctx context.Context, p string) error {
+		b, _ := os.ReadFile(p)
+		played = string(b)
+		return nil
+	}}
+	if err := svc.Speak(context.Background(), "hello"); err != nil || played != "mp3" {
+		return fmt.Errorf("tts: %v %q", err, played)
+	}
+	p := filepath.Join(tempDir(), "a.mp3")
+	_ = os.WriteFile(p, []byte("x"), 0o644)
+	stt := &voice.Service{STTProvider: "x", STTBaseURL: srv.URL + "/v1"}
+	if text, err := stt.Transcribe(context.Background(), p); err != nil || text != "hi" {
+		return fmt.Errorf("stt: %v %q", err, text)
+	}
+	return nil
+}
+
+func evalTeamFlow() error {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	h, err := team.NewHost(filepath.Join(tempDir(), "team.json"), "Eval")
+	if err != nil {
+		return err
+	}
+	url := h.StartOnListener(ln)
+	defer h.Close()
+	admin := &team.Client{URL: url, Token: h.AdminToken(), HTTP: srvClient()}
+	code, _, err := admin.CreateInvite(1)
+	if err != nil {
+		return err
+	}
+	member, _, err := team.Join(url, code, "Alice")
+	if err != nil {
+		return err
+	}
+	if _, err := member.Post("general", "hi", ""); err != nil {
+		return err
+	}
+	msgs, err := admin.Messages("general", 5)
+	if err != nil || len(msgs) != 1 || msgs[0].Author != "Alice" {
+		return fmt.Errorf("team messages: %v %+v", err, msgs)
+	}
+	return nil
+}
+
+func evalComputerUse() error {
+	calls := 0
+	svc := &computeruse.Service{Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		calls++
+		return "", nil
+	}}
+	if err := svc.Click(context.Background(), 1, 2); err != nil {
+		return err
+	}
+	if err := svc.Key(context.Background(), "cmd+c"); err != nil {
+		return err
+	}
+	if calls != 2 {
+		return fmt.Errorf("calls = %d", calls)
+	}
+	return nil
+}
+
+func evalRemoteHost() error {
+	var cmdline string
+	svc := remotehost.New([]config.RemoteHost{{Name: "h", Host: "example", User: "u", Workdir: "/w"}})
+	svc.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		cmdline = name + " " + strings.Join(args, " ")
+		return "ok", nil
+	}
+	if _, err := svc.Exec(context.Background(), "h", "ls"); err != nil {
+		return err
+	}
+	if !strings.Contains(cmdline, "ssh") || !strings.Contains(cmdline, "u@example") {
+		return fmt.Errorf("cmd = %q", cmdline)
+	}
+	return nil
+}
+
+func evalAutoBackup() error {
+	src, dir := tempDir(), tempDir()
+	if err := os.WriteFile(filepath.Join(src, "config.yaml"), []byte("a: 1"), 0o644); err != nil {
+		return err
+	}
+	if _, err := backup.AutoBackupDir(src, dir, 2); err != nil {
+		return err
+	}
+	return nil
+}
+
+func srvClient() *http.Client { return &http.Client{Timeout: 5 * time.Second} }
