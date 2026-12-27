@@ -20,7 +20,7 @@ go run ./eval/runner
 - 看板卡片状态流转
 - 真实 React Agent 工具调用循环（mock OpenAI SSE）
 - 向量相似度与 OAuth token 检查
-- Prompt App、快照差异、记忆整理、语音、Computer Use、远程主机、自动备份
+- Prompt App、快照差异、记忆整理、语音、Computer Use、自动备份
 
 每个场景输出 `PASS`/`FAIL`，任一失败退出码非零，可直接用于 CI
 （`go run ./eval/runner`）。新增功能或修复线上问题时，先在

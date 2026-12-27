@@ -3,7 +3,7 @@
 ## 问题概述
 
 - 严重级别：P0（安全）
-- 影响范围：启用 `computeruse` / `voice` / `remotehost` 内置工具的用户
+- 影响范围：启用 `computeruse` / `voice` 内置工具的用户
 - 表现：这些工具在 `toolApprovalDecision` 的 builtin 分支落入 `default: return "allow"`，
   启用后点击/输入/远程执行都不会弹审批。
 
@@ -14,9 +14,9 @@
 
 ## 修复
 
-- builtin 分支显式列出 `computeruse` / `remotehost` / `voice`：除只读 `status/list/stop/resume`
+- builtin 分支显式列出 `computeruse` / `voice`：除只读 `status/stop/resume`
   外一律 `ask`。
-- 增加 `TestComputerUseAndRemoteHostNeedApproval` 覆盖矩阵。
+- 增加 `TestComputerUseAndVoiceNeedApproval` 覆盖矩阵。
 - 后续新增内置工具必须默认 `ask`，只读动作显式 allow。
 
 ## 经验教训

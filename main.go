@@ -10,7 +10,6 @@ import (
 	"chatgo/internal/modelscli"
 	"chatgo/internal/plugincli"
 	"chatgo/internal/quotacli"
-	"chatgo/internal/remotehostcli"
 	"chatgo/internal/shellenv"
 	"chatgo/internal/ui"
 	"chatgo/internal/ui/assets"
@@ -60,13 +59,6 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "models" {
 		if err := modelscli.Run(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "remote" {
-		if err := remotehostcli.Run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

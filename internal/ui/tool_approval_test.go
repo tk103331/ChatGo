@@ -100,11 +100,11 @@ func TestToolApprovalRules(t *testing.T) {
 	}
 }
 
-func TestComputerUseAndRemoteHostNeedApproval(t *testing.T) {
+func TestComputerUseAndVoiceNeedApproval(t *testing.T) {
 	cw := testWindow()
 	cw.cfg.BuiltinTools = []config.BuiltinTool{
 		{Name: "computeruse", Type: "computeruse", Enabled: true},
-		{Name: "remotehost", Type: "remotehost", Enabled: true},
+		{Name: "voice", Type: "voice", Enabled: true},
 	}
 	if d := cw.toolApprovalDecision("computeruse", `{"action":"click","x":1,"y":2}`); d != "ask" {
 		t.Fatalf("computeruse click decision = %q, want ask", d)
@@ -115,10 +115,7 @@ func TestComputerUseAndRemoteHostNeedApproval(t *testing.T) {
 	if d := cw.toolApprovalDecision("computeruse", `{"action":"status"}`); d != "allow" {
 		t.Fatalf("computeruse status decision = %q, want allow", d)
 	}
-	if d := cw.toolApprovalDecision("remotehost", `{"action":"exec","host":"vps","command":"ls"}`); d != "ask" {
-		t.Fatalf("remotehost exec decision = %q, want ask", d)
-	}
-	if d := cw.toolApprovalDecision("remotehost", `{"action":"list"}`); d != "allow" {
-		t.Fatalf("remotehost list decision = %q, want allow", d)
+	if d := cw.toolApprovalDecision("voice", `{"action":"speak","text":"hi"}`); d != "ask" {
+		t.Fatalf("voice decision = %q, want ask", d)
 	}
 }

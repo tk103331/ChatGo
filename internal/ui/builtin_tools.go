@@ -101,14 +101,6 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 			"app":     {Type: schema.String, Desc: "action=activate 时要激活的应用名称"},
 			"observe": {Type: schema.Boolean, Desc: "操作完成后自动截图并回传（true/false），用于观察动作结果"},
 		}
-	case "remotehost":
-		return map[string]*schema.ParameterInfo{
-			"action":  {Type: schema.String, Desc: "操作：list / exec / upload / download", Required: true},
-			"host":    {Type: schema.String, Desc: "配置中的远程主机名称"},
-			"command": {Type: schema.String, Desc: "action=exec 时要执行的远程命令"},
-			"local":   {Type: schema.String, Desc: "上传/下载时的本地路径"},
-			"remote":  {Type: schema.String, Desc: "上传/下载时的远程路径"},
-		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{
 			"action":          {Type: schema.String, Desc: "操作：run（同步，默认）/ spawn（异步）/ list / read / wait / send / stop"},
@@ -305,8 +297,6 @@ func (cw *ChatWindow) builtinToolHandler(tool *config.BuiltinTool, root string, 
 		return cw.voiceTool()
 	case "computeruse":
 		return cw.computerUseTool(env, conv...)
-	case "remotehost":
-		return cw.remoteHostTool()
 	case "subagent":
 		return cw.subagentTool(env, conv...)
 	case "ask_question":

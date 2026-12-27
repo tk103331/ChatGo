@@ -29,7 +29,6 @@ import (
 	"chatgo/internal/msgindex"
 	"chatgo/internal/promptapps"
 	"chatgo/internal/providerauth"
-	"chatgo/internal/remotehost"
 	"chatgo/internal/snapshot"
 	"chatgo/internal/voice"
 	"chatgo/pkg/models"
@@ -62,7 +61,6 @@ func main() {
 		{"memory_consolidate", evalMemoryConsolidate},
 		{"voice_http_roundtrip", evalVoiceHTTP},
 		{"computeruse_command_build", evalComputerUse},
-		{"remotehost_command_build", evalRemoteHost},
 		{"autobackup_export", evalAutoBackup},
 		{"react_agent_tool_loop", evalReactToolLoop},
 		{"embeddings_vector_search", evalEmbeddings},
@@ -486,22 +484,6 @@ func evalComputerUse() error {
 	}
 	if calls != 2 {
 		return fmt.Errorf("calls = %d", calls)
-	}
-	return nil
-}
-
-func evalRemoteHost() error {
-	var cmdline string
-	svc := remotehost.New([]config.RemoteHost{{Name: "h", Host: "example", User: "u", Workdir: "/w"}})
-	svc.Run = func(ctx context.Context, name string, args ...string) (string, error) {
-		cmdline = name + " " + strings.Join(args, " ")
-		return "ok", nil
-	}
-	if _, err := svc.Exec(context.Background(), "h", "ls"); err != nil {
-		return err
-	}
-	if !strings.Contains(cmdline, "ssh") || !strings.Contains(cmdline, "u@example") {
-		return fmt.Errorf("cmd = %q", cmdline)
 	}
 	return nil
 }

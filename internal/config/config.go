@@ -119,8 +119,6 @@ type Config struct {
 	Voice VoiceConfig `yaml:"voice,omitempty"`
 	// ComputerUse holds desktop automation preferences.
 	ComputerUse ComputerUseConfig `yaml:"computeruse,omitempty"`
-	// RemoteHosts are other machines reachable over ssh for the remotehost tool.
-	RemoteHosts []RemoteHost `yaml:"remote_hosts,omitempty"`
 	// AutoBackup periodically exports config/conversations to a directory.
 	AutoBackup AutoBackupConfig `yaml:"auto_backup,omitempty"`
 }
@@ -129,17 +127,6 @@ type Config struct {
 type ComputerUseConfig struct {
 	// StopShortcut is the global hotkey that engages the emergency stop.
 	StopShortcut string `yaml:"stop_shortcut,omitempty"`
-}
-
-// RemoteHost is one ssh/scp target.
-type RemoteHost struct {
-	Name         string   `yaml:"name"`
-	Host         string   `yaml:"host"`
-	User         string   `yaml:"user,omitempty"`
-	Port         int      `yaml:"port,omitempty"`
-	IdentityFile string   `yaml:"identity_file,omitempty"`
-	Workdir      string   `yaml:"workdir,omitempty"`
-	SSHArgs      []string `yaml:"ssh_args,omitempty"`
 }
 
 // AutoBackupConfig configures periodic backup exports.
@@ -1133,7 +1120,6 @@ func GetAvailableBuiltinTools() []string {
 		"browser",
 		"voice",
 		"computeruse",
-		"remotehost",
 		"subagent",
 		"update_plan",
 		"ask_question",
@@ -1160,7 +1146,6 @@ func GetBuiltinToolDisplayName(toolType string) string {
 		"browser":            "浏览器扩展",
 		"voice":              "语音",
 		"computeruse":        "桌面自动化",
-		"remotehost":         "远程主机",
 		"subagent":           "子代理",
 		"update_plan":        "执行计划",
 		"ask_question":       "向用户提问",
@@ -1191,7 +1176,6 @@ func GetBuiltinToolDescription(toolType string) string {
 		"browser":            "Browser Relay - Drive the user's Chrome/Edge through the ChatGo browser extension (open, snapshot, click, type, screenshot)",
 		"voice":              "Voice - Speak text with system TTS or an OpenAI-compatible audio endpoint, and transcribe audio files to text",
 		"computeruse":        "Computer Use - Screenshot the screen and simulate mouse clicks/moves, text input and key presses (requires Accessibility permission on macOS)",
-		"remotehost":         "Remote Host - Run commands and upload/download files on configured ssh hosts",
 		"subagent":           "Subagent - Delegate a self-contained task to a child conversation with its own context window and tools, and get its final answer",
 		"update_plan":        "Update Plan - Record or update the task list for a multi-step job, so progress stays visible above the composer",
 		"ask_question":       "Ask Question - Ask the user a question and wait for the answer, when a decision or missing detail blocks progress",
@@ -1235,8 +1219,6 @@ func GetBuiltinToolConfigFields(toolType string) []string {
 	case "voice":
 		return []string{}
 	case "computeruse":
-		return []string{}
-	case "remotehost":
 		return []string{}
 	case "subagent":
 		return []string{}
