@@ -4,6 +4,7 @@ import (
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
 	"chatgo/internal/mcp"
+	"chatgo/internal/providerauth"
 	"chatgo/internal/tools/eino"
 	"chatgo/pkg/models"
 	"context"
@@ -67,6 +68,15 @@ func (cw *ChatWindow) setupProvider(name string) {
 		cw.model = ms[0]
 	}
 	p.Model = cw.model
+	if p.OAuth != nil {
+		old := p.OAuth.AccessToken
+		if tok, err := providerauth.EnsureToken(context.Background(), &p, nil); err == nil {
+			p.APIKey = tok
+			if p.OAuth.AccessToken != old {
+				_ = config.SaveConfig(cw.cfg)
+			}
+		}
+	}
 	if err := p.Validate(); err != nil {
 		cw.llmClient, cw.reactClient = nil, nil
 		cw.setSetupError(err.Error())

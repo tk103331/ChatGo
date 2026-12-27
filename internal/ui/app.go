@@ -105,6 +105,9 @@ type ChatWindow struct {
 	browserHub *browserrelay.Hub
 	// computerUse backs the desktop automation tool.
 	computerUse *computeruse.Service
+	// subagents tracks running async child conversations.
+	subagentsMu sync.Mutex
+	subagents   map[string]*subagentRun
 	// voice speaks messages via TTS; ttsCancel stops the current speech.
 	voice     *voice.Service
 	ttsCancel context.CancelFunc
@@ -479,9 +482,10 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	if st, err := memstore.OpenDefault(); err == nil {
 		cw.memStore = st
 		go func() {
-			if _, _, err := st.Consolidate(time.Now(), 30); err != nil {
+			if _, _, err := cw.consolidateMemories(context.Background()); err != nil {
 				log.Printf("consolidate memories: %v", err)
 			}
+			cw.backfillMemoryEmbeddings(context.Background())
 		}()
 	} else {
 		log.Printf("open memory store: %v", err)

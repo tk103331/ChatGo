@@ -42,6 +42,9 @@ type builtinToolEnv struct {
 	depth int
 	// unattended marks scheduled/background runs that have no human watching.
 	unattended bool
+	// subagent is non-nil for a subagent run so its completion can update the
+	// parent/board.
+	onDone func(childID, reply string, err error)
 }
 
 // askQuestion is one pending ask from an agent, blocking its tool call until

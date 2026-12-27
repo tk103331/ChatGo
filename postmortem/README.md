@@ -42,3 +42,7 @@
 - [001 工具历史在下一轮丢失](001-tool-history-context-gap.md)
 - [002 流式回复崩溃丢失与快照回退](002-streaming-crash-recovery.md)
 - [003 Skill 全文注入与自动选择](003-skill-full-body-injection.md)
+- [004 新增内置工具绕过默认审批](004-computeruse-approval-bypass.md)
+- [005 后台写盘与测试临时目录清理竞态](005-background-writers-test-races.md)
+- [006 插入设置页导致硬编码索引错位](006-settings-tab-index-shift.md)
+- [007 记忆表新增列需兼容旧库](007-ai-memory-migration.md)

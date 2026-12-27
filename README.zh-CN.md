@@ -16,11 +16,11 @@
 - 🧩 **Agent** - 内置 Chat、自定义 Agent（模型/内置工具/MCP/Skill 白名单）、ACP Agent（本地编码 CLI，支持检查版本与一键升级）与远程 A2A Agent（设置页、群聊、自动任务和渠道均可使用）
 - 🔧 **工具与 MCP** - 按会话/Agent 勾选内置工具与整个 MCP 服务器，支持检索；内置 MCP 市场
 - 📚 **Skill** - 扫描本地 SKILL 目录，按 Agent 选择并支持检索；默认只注入目录并按任务自动加载相关 Skill，React Agent 可调用 `skill` 工具按需读取正文
-- 🧠 **上下文与记忆** - 总结历史上下文（自动阈值或 `/compact`，保留 active-work 与关键路径/标识符）、清理旧工具输出、回放工具调用历史、输入框上下文用量提示；本地长期记忆按工作区/Agent 隔离抽取与检索，支持重要度/持久性/标签、整理合并与「设置 → 记忆」管理页
+- 🧠 **上下文与记忆** - 总结历史上下文（自动阈值或 `/compact`，保留 active-work 与关键路径/标识符）、清理旧工具输出、回放工具调用历史、输入框上下文用量提示；本地长期记忆按工作区/Agent 隔离抽取与检索，支持重要度/持久性/标签、向量混合检索、LLM 抽取/查询改写/合并、整理与「设置 → 记忆」管理页
 - 🌿 **消息版本与分支** - 编辑/重新生成保留旧版本并可切换；支持从任意消息分支、旁路会话、复制会话；乐观消息使用稳定发送身份
 - 🗂️ **会话组织与搜索** - 置顶、归档、文件夹、复制会话；SQLite FTS5 消息索引搜索（CJK 二元分词）
-- 💰 **模型成本与工具小模型** - `tool_model` 用于标题/摘要等辅助调用，辅助调用用量单独记录；模型能力表提供上下文窗口与价格，统计页展示缓存/推理 token 与估算成本
-- 🤝 **子代理与看板** - `subagent` 工具把独立任务交给拥有独立上下文的子会话；看板卡片一键开始会话并在回复结束后自动进入待验收
+- 💰 **模型成本与工具小模型** - `tool_model` 用于标题/摘要/记忆抽取与整理等辅助调用，辅助调用用量单独记录；模型能力表提供上下文窗口/视觉/价格，支持 `chatgo models sync` 同步 models.dev 目录；`chatgo auth login` 提供通用 OAuth 设备码登录与自动刷新；统计页展示缓存/推理 token 与估算成本，`chatgo quota` 查看月度预算使用
+- 🤝 **子代理与看板** - `subagent` 支持同步/异步（spawn/list/read/wait/send/stop）、并行子任务、按分支创建 worktree、子代理完成后向父会话注入结果；看板支持自动并行拉取待办卡片后台执行并在完成后进入待验收
 - 🛡️ **安全与恢复** - 工具授权（一次/始终/拒绝）、参数级 `approval_rules`（allow/deny/ask）、统一 `/api/pending` 与授权撤销 API、`~/.chatgo/hooks.json` 命令式 Hooks、工具输出密钥脱敏、工作区原子快照与单文件差异恢复、备份导出导入（`chatgo backup`）与 MCP OAuth（`chatgo mcp login`）
 - ✨ **提示词与扩展** - `prompts` 提示词片段与带表单的 `prompt_apps` 斜杠命令；可选的浏览器扩展中继（`browser_relay` + `browser` 工具 + `chatgo browser` CLI）复用已登录浏览器
 - 🎙️ **语音与桌面自动化** - 消息朗读（系统 TTS 或 OpenAI 兼容 `/audio/speech`）、音频转写（Whisper 或 `/audio/transcriptions`）、`voice` 工具与 `chatgo voice` CLI；`computeruse` 工具与 `chatgo computeruse` CLI 提供截图（自动缩放/压缩后以图片回传视觉模型）/前台窗口/激活应用/点击/右键/双击/拖拽/滚动/输入/按键（走审批；含辅助功能与屏幕录制权限检测、安全输入拦截、频率限制、审计日志、无人值守拦截、可访问性树 `ax_snapshot`、窗口列表 `windows`、操作后自动观察截图 `observe`、按模型视觉能力自动降级、设置 → 桌面自动化页与全局紧急停止快捷键）

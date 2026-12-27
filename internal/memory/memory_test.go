@@ -139,3 +139,45 @@ func TestMemoryMetaAndConsolidate(t *testing.T) {
 		t.Fatalf("set meta failed: %+v", got)
 	}
 }
+
+func TestHybridVectorSearch(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a, _ := st.RememberFull("/w", "", "部署服务使用 docker compose", "project", "c1", 0.6, "permanent", nil)
+	b, _ := st.RememberFull("/w", "", "今天天气很好", "fact", "c2", 0.5, "permanent", nil)
+	if err := st.SetEmbedding(a.ID, "emb", []float32{1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetEmbedding(b.ID, "emb", []float32{0, 1}); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := st.AllMissingEmbedding("emb", 10)
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("missing = %+v err=%v", missing, err)
+	}
+	items, err := st.SearchHybrid("/w", "", "完全无关的查询", []float32{1, 0}, 0.5, 5)
+	if err != nil || len(items) == 0 || items[0].ID != a.ID {
+		t.Fatalf("hybrid = %+v err=%v", items, err)
+	}
+	// Mixed query: keyword matches b, vector matches a; both should rank.
+	items, err = st.SearchHybrid("/w", "", "天气", []float32{1, 0}, 0.5, 5)
+	if err != nil || len(items) < 2 {
+		t.Fatalf("hybrid mixed = %+v err=%v", items, err)
+	}
+	// MergeMemories keeps one row with union tags.
+	_ = st.SetMeta(a.ID, 0.6, "permanent", []string{"deploy"})
+	_ = st.SetMeta(b.ID, 0.8, "permanent", []string{"ops"})
+	if err := st.MergeMemories(a.ID, b.ID, "合并后的记忆"); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := st.Get(a.ID)
+	if err != nil || merged.Content != "合并后的记忆" || len(merged.Tags) != 2 || merged.Importance != 0.8 {
+		t.Fatalf("merged = %+v err=%v", merged, err)
+	}
+	if _, err := st.Get(b.ID); err == nil {
+		t.Fatal("drop row should be deleted")
+	}
+}

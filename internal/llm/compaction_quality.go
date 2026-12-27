@@ -126,3 +126,26 @@ func EnsureIdentifiers(summary string, identifiers []string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
+
+// EnsureSummarySections guarantees the four standard compaction headings are
+// present, appending "无" for missing sections so consumers can rely on them.
+func EnsureSummarySections(summary string) string {
+	summary = strings.TrimSpace(summary)
+	headings := []string{"## Active work", "## Constraints", "## Decisions", "## Context"}
+	missing := make([]string, 0, len(headings))
+	for _, h := range headings {
+		if !strings.Contains(summary, h) {
+			missing = append(missing, h)
+		}
+	}
+	if len(missing) == 0 {
+		return summary
+	}
+	if summary != "" {
+		summary += "\n\n"
+	}
+	for _, h := range missing {
+		summary += h + "\n无\n\n"
+	}
+	return strings.TrimSpace(summary)
+}

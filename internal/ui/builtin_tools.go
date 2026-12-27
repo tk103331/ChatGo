@@ -111,10 +111,17 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{
-			"task":      {Type: schema.String, Desc: "交给子代理的完整任务说明（子代理看不到当前对话，需要把所有必要背景写清楚）", Required: true},
-			"agent":     {Type: schema.String, Desc: "执行子任务的 Agent 引用（留空沿用当前 Agent）"},
-			"workspace": {Type: schema.String, Desc: "子任务工作目录，留空沿用当前工作区"},
-			"model":     {Type: schema.String, Desc: "指定模型（provider::model 或 ::model），可选"},
+			"action":          {Type: schema.String, Desc: "操作：run（同步，默认）/ spawn（异步）/ list / read / wait / send / stop"},
+			"task":            {Type: schema.String, Desc: "交给子代理的完整任务说明（run/spawn/send 必填）"},
+			"agent":           {Type: schema.String, Desc: "执行子任务的 Agent 引用（留空沿用当前 Agent）"},
+			"workspace":       {Type: schema.String, Desc: "子任务工作目录，留空沿用当前工作区"},
+			"model":           {Type: schema.String, Desc: "指定模型（provider::model 或 ::model），可选"},
+			"branch":          {Type: schema.String, Desc: "为子任务创建/签出 git worktree 的分支名，可选"},
+			"new_branch":      {Type: schema.Boolean, Desc: "配合 branch：true 从 HEAD 新建分支，false 签出已有分支"},
+			"id":              {Type: schema.String, Desc: "read/send/stop 的子任务会话 ID"},
+			"ids":             {Type: schema.Array, Desc: "wait 时指定等待的子任务 ID 列表，留空等待全部"},
+			"wait_any":        {Type: schema.Boolean, Desc: "wait：true 任意一个完成即返回，false 等待全部"},
+			"timeout_seconds": {Type: schema.Integer, Desc: "wait 超时秒数，默认 60"},
 		}
 	case "update_plan":
 		return map[string]*schema.ParameterInfo{

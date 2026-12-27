@@ -3,6 +3,7 @@ package llm
 import (
 	"chatgo/internal/config"
 	"chatgo/internal/netx"
+	"chatgo/internal/providerauth"
 	"context"
 	"fmt"
 	"io"
@@ -34,6 +35,14 @@ func NewClient(provider config.Provider, mws ...Middleware) (*Client, error) {
 	var err error
 
 	ctx := context.Background()
+
+	if provider.OAuth != nil {
+		tok, err := providerauth.EnsureToken(ctx, &provider, nil)
+		if err != nil {
+			return nil, fmt.Errorf("模型「%s」的 OAuth 令牌不可用：%w", provider.Name, err)
+		}
+		provider.APIKey = tok
+	}
 
 	if err := provider.Validate(); err != nil {
 		return nil, err

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"chatgo/internal/authcli"
 	"chatgo/internal/backupcli"
 	"chatgo/internal/browsercli"
 	"chatgo/internal/computerusecli"
 	"chatgo/internal/config"
 	"chatgo/internal/mcpcli"
+	"chatgo/internal/modelscli"
 	"chatgo/internal/plugincli"
+	"chatgo/internal/quotacli"
 	"chatgo/internal/remotehostcli"
 	"chatgo/internal/shellenv"
 	"chatgo/internal/ui"
@@ -36,6 +39,27 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
 		if err := backupcli.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "quota" {
+		if err := quotacli.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "auth" {
+		if err := authcli.Run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "models" {
+		if err := modelscli.Run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

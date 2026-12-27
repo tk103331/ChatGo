@@ -43,3 +43,16 @@ func TestExtractAndEnsureIdentifiers(t *testing.T) {
 		t.Fatalf("unexpected duplicate identifier section: %s", got)
 	}
 }
+
+func TestEnsureSummarySections(t *testing.T) {
+	got := EnsureSummarySections("## Active work\n做任务")
+	for _, h := range []string{"## Active work", "## Constraints", "## Decisions", "## Context"} {
+		if !strings.Contains(got, h) {
+			t.Fatalf("missing %s in %s", h, got)
+		}
+	}
+	full := "## Active work\na\n## Constraints\nb\n## Decisions\nc\n## Context\nd"
+	if EnsureSummarySections(full) != full {
+		t.Fatal("complete summary should be unchanged")
+	}
+}

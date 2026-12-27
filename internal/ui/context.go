@@ -86,6 +86,7 @@ func (cw *ChatWindow) summarizeOlder(ctx context.Context, conv *models.Conversat
 		return "", input, true, errors.New("摘要模型返回空内容")
 	}
 	summary = strings.TrimSpace(resp.Content)
+	summary = llm.EnsureSummarySections(summary)
 	summary = llm.EnsureActiveWork(summary, active)
 	summary = llm.EnsureIdentifiers(summary, llm.ExtractIdentifiers(input.Older))
 	return summary, input, true, nil
@@ -203,6 +204,9 @@ func (cw *ChatWindow) autoCompactTurn(ctx context.Context, conv *models.Conversa
 		break
 	}
 	next := append(sys, projected...)
+	if llm.EstimateMessagesTokens(next) >= llm.EstimateMessagesTokens(msgs) {
+		return msgs, false
+	}
 	cw.postMain(func() {
 		applySummaryToConv(conv, summary, input)
 		if cw.convManager != nil {

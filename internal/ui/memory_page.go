@@ -1,9 +1,9 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	mgo "github.com/egoist/mygo/ui"
 
@@ -70,13 +70,19 @@ func (cw *ChatWindow) memoryTab(c *mgo.Context) {
 				}
 				if kit.Button(c, "整理", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 					if cw.memStore != nil {
-						expired, merged, err := cw.memStore.Consolidate(time.Now(), 30)
-						if err != nil {
-							cw.memPage.status = "整理失败：" + err.Error()
-						} else {
-							cw.memPage.status = fmt.Sprintf("已清理 %d 条过期记忆，合并 %d 条近重复记忆", expired, merged)
-						}
-						cw.reloadMemories()
+						cw.memPage.status = "正在整理记忆…"
+						go func() {
+							expired, merged, err := cw.consolidateMemories(context.Background())
+							cw.postMain(func() {
+								if err != nil {
+									cw.memPage.status = "整理失败：" + err.Error()
+								} else {
+									cw.memPage.status = fmt.Sprintf("已清理 %d 条过期记忆，合并 %d 条近重复记忆", expired, merged)
+								}
+								cw.reloadMemories()
+								cw.invalidate()
+							})
+						}()
 					}
 				}
 			})

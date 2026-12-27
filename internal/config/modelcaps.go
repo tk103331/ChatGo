@@ -1,6 +1,34 @@
 package config
 
-import "strings"
+import (
+	"strings"
+	"sync"
+
+	"chatgo/internal/modelcatalog"
+)
+
+var (
+	catalogMu      sync.RWMutex
+	catalogEntries []modelcatalog.Entry
+	// CatalogLoaded reports whether a models.dev cache was loaded.
+	CatalogLoaded bool
+)
+
+// SetModelCatalog replaces the in-memory model catalog entries.
+func SetModelCatalog(entries []modelcatalog.Entry) {
+	catalogMu.Lock()
+	catalogEntries = entries
+	CatalogLoaded = len(entries) > 0
+	catalogMu.Unlock()
+}
+
+// ReloadModelCatalog loads ~/.chatgo/model-catalog.json into memory.
+func ReloadModelCatalog() {
+	c, err := modelcatalog.Load()
+	if err == nil {
+		SetModelCatalog(c.Models)
+	}
+}
 
 // ModelCapabilityInfo is the resolved capability and price of a model.
 type ModelCapabilityInfo struct {
@@ -88,6 +116,26 @@ func (c *Config) LookupModelCapability(provider, model string) ModelCapabilityIn
 			}
 		}
 	}
+	catalogMu.RLock()
+	for _, e := range catalogEntries {
+		if !modelMatches(e.Model, model) {
+			continue
+		}
+		if e.Provider != "" && provider != "" && !strings.EqualFold(e.Provider, provider) && !strings.HasSuffix(strings.ToLower(e.Model), "/"+strings.ToLower(model)) {
+			continue
+		}
+		info := ModelCapabilityInfo{
+			ContextWindow: e.ContextWindow, InputPricePerM: e.InputPrice,
+			OutputPricePerM: e.OutputPrice, CachedInputPricePerM: e.CachedPrice,
+			Vision: e.Vision,
+		}
+		if info.ContextWindow == 0 {
+			info.ContextWindow = 0
+		}
+		catalogMu.RUnlock()
+		return info
+	}
+	catalogMu.RUnlock()
 	low := strings.ToLower(model)
 	for _, b := range builtinModelCaps {
 		if strings.Contains(low, b.match) {
@@ -113,4 +161,18 @@ func (info ModelCapabilityInfo) Cost(input, cached, output int) float64 {
 		cost += float64(cached) / 1e6 * rate
 	}
 	return cost
+}
+
+func modelMatches(entryModel, model string) bool {
+	if entryModel == "" || model == "" {
+		return false
+	}
+	if strings.EqualFold(entryModel, model) {
+		return true
+	}
+	lowEntry, lowModel := strings.ToLower(entryModel), strings.ToLower(model)
+	if strings.HasSuffix(lowEntry, "/"+lowModel) {
+		return true
+	}
+	return false
 }

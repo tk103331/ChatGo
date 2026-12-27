@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,15 +22,20 @@ import (
 	"chatgo/internal/board"
 	"chatgo/internal/computeruse"
 	"chatgo/internal/config"
+	"chatgo/internal/embeddings"
 	"chatgo/internal/hooks"
 	"chatgo/internal/llm"
 	"chatgo/internal/memory"
 	"chatgo/internal/msgindex"
 	"chatgo/internal/promptapps"
+	"chatgo/internal/providerauth"
 	"chatgo/internal/remotehost"
 	"chatgo/internal/snapshot"
 	"chatgo/internal/voice"
 	"chatgo/pkg/models"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/schema"
 )
 
 type scenario struct {
@@ -58,6 +64,9 @@ func main() {
 		{"computeruse_command_build", evalComputerUse},
 		{"remotehost_command_build", evalRemoteHost},
 		{"autobackup_export", evalAutoBackup},
+		{"react_agent_tool_loop", evalReactToolLoop},
+		{"embeddings_vector_search", evalEmbeddings},
+		{"compile_oauth_device_flow", evalProviderOAuth},
 	}
 	failed := 0
 	for _, sc := range scenarios {
@@ -504,6 +513,93 @@ func evalAutoBackup() error {
 	}
 	if _, err := backup.AutoBackupDir(src, dir, 2); err != nil {
 		return err
+	}
+	return nil
+}
+
+type evalEchoTool struct{ called bool }
+
+func (e *evalEchoTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{
+		Name: "echo", Desc: "echo text",
+		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+			"text": {Type: schema.String, Desc: "text to echo", Required: true},
+		}),
+	}, nil
+}
+
+func (e *evalEchoTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
+	e.called = true
+	var in struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal([]byte(args), &in)
+	return "echo:" + in.Text, nil
+}
+
+func evalReactToolLoop() error {
+	step := 0
+	toolSawResult := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		step++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if !strings.Contains(string(body), `"role":"tool"`) {
+			chunks := []string{
+				`{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"echo","arguments":"{\"text\":\"ping\"}"}}]},"finish_reason":null}]}`,
+				`{"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			}
+			for _, c := range chunks {
+				fmt.Fprintf(w, "data: %s\n\n", c)
+			}
+			fmt.Fprint(w, "data: [DONE]\n\n")
+			return
+		}
+		if strings.Contains(string(body), "echo:ping") {
+			toolSawResult = true
+		}
+		for _, c := range []string{"final: ", "ping"} {
+			payload, _ := json.Marshal(map[string]any{
+				"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m",
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": c}, "finish_reason": nil}},
+			})
+			fmt.Fprintf(w, "data: %s\n\n", payload)
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	echo := &evalEchoTool{}
+	rc, err := llm.NewReactClientWithEinoTools(mockProvider(srv.URL), []tool.BaseTool{echo}, &llm.ReactAgentConfig{MaxStep: 3})
+	if err != nil {
+		return err
+	}
+	var streamed strings.Builder
+	resp, err := rc.Chat(context.Background(), []llm.ChatMessage{{Role: "user", Content: "call echo"}}, func(s string) {
+		streamed.WriteString(s)
+	}, nil)
+	if err != nil {
+		return err
+	}
+	if !echo.called || !toolSawResult || resp == nil || !strings.Contains(resp.Content, "ping") {
+		return fmt.Errorf("tool loop failed: called=%v sawResult=%v resp=%+v step=%d", echo.called, toolSawResult, resp, step)
+	}
+	return nil
+}
+
+func evalEmbeddings() error {
+	vecs := [][]float32{{1, 0}, {0.9, 0.1}}
+	if embeddings.Cosine(vecs[0], vecs[1]) < 0.9 {
+		return fmt.Errorf("cosine too low")
+	}
+	return nil
+}
+
+func evalProviderOAuth() error {
+	p := &config.Provider{Name: "x", OAuth: &config.ProviderOAuthConfig{AccessToken: "tok", ExpiresAt: time.Now().Add(time.Hour)}}
+	tok, err := providerauth.EnsureToken(context.Background(), p, nil)
+	if err != nil || tok != "tok" {
+		return fmt.Errorf("token ensure: %q %v", tok, err)
 	}
 	return nil
 }

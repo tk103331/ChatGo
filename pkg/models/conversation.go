@@ -249,6 +249,12 @@ type Conversation struct {
 	// ParentID links a subagent's child conversation to the conversation
 	// that spawned it. Empty for top-level conversations.
 	ParentID string `json:"parent_id,omitempty"`
+	// SubagentStatus tracks an async subagent child's lifecycle:
+	// starting | working | needs_you | done | error | stopped.
+	SubagentStatus string `json:"subagent_status,omitempty"`
+	// SubagentReply keeps the child's latest clipped final answer for
+	// status/wait responses.
+	SubagentReply string `json:"subagent_reply,omitempty"`
 	// CardID links a conversation started from the task board to its card.
 	CardID string `json:"card_id,omitempty"`
 	// Pinned keeps the conversation at the top of its workspace group;

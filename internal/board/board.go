@@ -42,8 +42,9 @@ type Card struct {
 
 // Board is the persisted document.
 type Board struct {
-	Version int    `json:"version"`
-	Cards   []Card `json:"cards"`
+	Version  int    `json:"version"`
+	Parallel int    `json:"parallel,omitempty"` // >0 auto-starts todo cards in the background
+	Cards    []Card `json:"cards"`
 }
 
 // Store is a mutex-protected JSON board store.
@@ -228,4 +229,22 @@ func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.saveLocked(Board{Version: 1})
+}
+
+// SetParallel updates the auto-run concurrency (0 disables auto-run).
+func (s *Store) SetParallel(n int) error {
+	if n < 0 {
+		n = 0
+	}
+	if n > 20 {
+		n = 20
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	b.Parallel = n
+	return s.saveLocked(b)
 }

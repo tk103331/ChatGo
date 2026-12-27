@@ -96,6 +96,8 @@ type Config struct {
 	// MemoryEnabled turns on local long-term memory extraction and retrieval.
 	// Default true.
 	MemoryEnabled *bool `yaml:"memory_enabled,omitempty"`
+	// Memory configures optional semantic retrieval / LLM memory helpers.
+	Memory MemoryConfig `yaml:"memory,omitempty"`
 	// ToolModel is the cheap model used for auxiliary calls (session titles,
 	// context summaries, memory extraction). Format: provider::model or
 	// ::model. Empty falls back to the conversation's model.
@@ -146,6 +148,27 @@ type AutoBackupConfig struct {
 	Dir           string `yaml:"dir,omitempty"`
 	IntervalHours int    `yaml:"interval_hours,omitempty"`
 	Keep          int    `yaml:"keep,omitempty"`
+}
+
+// MemoryConfig configures optional semantic memory intelligence.
+type MemoryConfig struct {
+	EmbeddingProvider string  `yaml:"embedding_provider,omitempty"` // provider name; empty disables vectors
+	EmbeddingModel    string  `yaml:"embedding_model,omitempty"`
+	LLMExtract        *bool   `yaml:"llm_extract,omitempty"`   // use tool model for extraction
+	QueryRewrite      *bool   `yaml:"query_rewrite,omitempty"` // use tool model to rewrite search queries
+	ConsolidateLLM    *bool   `yaml:"consolidate_llm,omitempty"`
+	MinSimilarity     float64 `yaml:"min_similarity,omitempty"` // vector cosine threshold (default 0.25)
+}
+
+// LLMExtractOn reports whether LLM memory extraction is enabled.
+func (c *Config) LLMExtractOn() bool { return c != nil && boolValue(c.Memory.LLMExtract, false) }
+
+// QueryRewriteOn reports whether LLM query rewrite is enabled.
+func (c *Config) QueryRewriteOn() bool { return c != nil && boolValue(c.Memory.QueryRewrite, false) }
+
+// ConsolidateLLMOn reports whether LLM memory consolidation is enabled.
+func (c *Config) ConsolidateLLMOn() bool {
+	return c != nil && boolValue(c.Memory.ConsolidateLLM, false)
 }
 
 // VoiceConfig configures TTS/STT. Provider fields may name "system"/"whisper"
@@ -757,6 +780,13 @@ type Provider struct {
 	// ContextWindow overrides the model's context window (tokens) for
 	// compaction thresholds. Zero falls back to context.max_context_tokens.
 	ContextWindow int `yaml:"context_window,omitempty"`
+	// OAuth enables a generic OAuth 2.0 device-code login for subscription /
+	// token-based providers (e.g. GitHub Copilot device flow). Run
+	// `chatgo auth login <provider>` once; tokens are refreshed automatically.
+	OAuth *ProviderOAuthConfig `yaml:"oauth,omitempty"`
+	// MonthlyBudgetUSD is an optional monthly spend budget shown by
+	// `chatgo quota` and the stats/quota view.
+	MonthlyBudgetUSD float64 `yaml:"monthly_budget_usd,omitempty"`
 	// Source names the plugin that contributed this provider; empty for a user
 	// provider. Plugin providers are rebuilt at startup, never persisted.
 	Source string `yaml:"-"`
@@ -831,6 +861,20 @@ func (p Provider) EffectiveAPIType() string {
 		return p.APIType
 	}
 	return ProviderTypeOpenAI
+}
+
+// ProviderOAuthConfig is the OAuth device-flow configuration and stored
+// tokens for a provider.
+type ProviderOAuthConfig struct {
+	DeviceCodeURL string    `yaml:"device_code_url,omitempty"`
+	TokenURL      string    `yaml:"token_url,omitempty"`
+	ClientID      string    `yaml:"client_id,omitempty"`
+	ClientSecret  string    `yaml:"client_secret,omitempty"`
+	Scope         string    `yaml:"scope,omitempty"`
+	AccessToken   string    `yaml:"access_token,omitempty"`
+	RefreshToken  string    `yaml:"refresh_token,omitempty"`
+	TokenType     string    `yaml:"token_type,omitempty"`
+	ExpiresAt     time.Time `yaml:"expires_at,omitempty"`
 }
 
 // ProviderGroup routes one logical model name over several provider endpoints.
@@ -1298,6 +1342,7 @@ func ProviderPresets() []Provider {
 
 // LoadConfig loads the configuration from the default location
 func LoadConfig() (*Config, error) {
+	ReloadModelCatalog()
 	configPath, err := configFile()
 	if err != nil {
 		return nil, err

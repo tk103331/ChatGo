@@ -15,12 +15,13 @@ import (
 )
 
 type boardState struct {
-	store   *board.Store
-	loaded  bool
-	cards   []board.Card
-	title   string
-	body    string
-	loadErr string
+	store    *board.Store
+	loaded   bool
+	parallel int
+	cards    []board.Card
+	title    string
+	body     string
+	loadErr  string
 }
 
 func (cw *ChatWindow) boardStore() *board.Store {
@@ -38,6 +39,7 @@ func (cw *ChatWindow) refreshBoard() {
 		return
 	}
 	cw.board.loadErr = ""
+	cw.board.parallel = b.Parallel
 	cw.board.cards = b.Cards
 }
 
@@ -66,6 +68,7 @@ func (cw *ChatWindow) syncBoardCardOnReply(conv *models.Conversation, m *models.
 	if cw.board.loaded {
 		cw.refreshBoard()
 	}
+	cw.boardAutoRun()
 }
 
 func (cw *ChatWindow) startBoardCard(card board.Card) {
@@ -125,6 +128,37 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 			mgo.Text(c, "读取看板失败："+cw.board.loadErr).TextColor(k.Danger).FontSize(caption)
 		}
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
+			label := "自动并行：关闭"
+			if cw.board.parallel > 0 {
+				label = fmt.Sprintf("自动并行：%d", cw.board.parallel)
+			}
+			mgo.Text(c, label).FontSize(caption).TextColor(k.TextMuted)
+			if kit.Button(c, "减少", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				next := cw.board.parallel - 1
+				if next < 0 {
+					next = 0
+				}
+				_ = cw.boardStore().SetParallel(next)
+				cw.refreshBoard()
+				cw.boardAutoRun()
+				cw.invalidate()
+			}
+			if kit.Button(c, "增加", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				next := cw.board.parallel + 1
+				if cw.board.parallel == 0 {
+					next = 1
+				}
+				if next > 20 {
+					next = 20
+				}
+				_ = cw.boardStore().SetParallel(next)
+				cw.refreshBoard()
+				cw.boardAutoRun()
+				cw.invalidate()
+			}
+			mgo.Text(c, "开启后会自动启动待办卡片并在完成后拉取下一张（后台子代理执行）").FontSize(caption).TextColor(k.TextMuted)
+		})
+		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			title := kit.TextInput(c, &cw.board.title, kit.TextInputOptions{Label: "卡片标题", Placeholder: "任务标题"})
 			if title.Submitted() && strings.TrimSpace(cw.board.title) != "" {
 				cw.addBoardCard()
@@ -166,6 +200,7 @@ func (cw *ChatWindow) addBoardCard() {
 	cw.board.title = ""
 	cw.board.body = ""
 	cw.refreshBoard()
+	cw.boardAutoRun()
 	cw.invalidate()
 }
 
@@ -234,6 +269,7 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string) {
 						if kit.Button(c, "完成", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("check")}).Clicked() {
 							_, _ = cw.boardStore().Move(card.ID, board.ColumnDone)
 							cw.refreshBoard()
+							cw.boardAutoRun()
 							cw.invalidate()
 						}
 					case board.ColumnDone:
@@ -252,4 +288,86 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string) {
 			})
 		}
 	})
+}
+
+// boardAutoRun starts todo cards in background subagent conversations while
+// the number of doing cards is below the configured parallel limit.
+func (cw *ChatWindow) boardAutoRun() {
+	if !cw.board.loaded || cw.board.parallel <= 0 || cw.convManager == nil {
+		return
+	}
+	doing := 0
+	for _, c := range cw.board.cards {
+		if c.Column == board.ColumnDoing && c.ConvID != "" {
+			doing++
+		}
+	}
+	for _, card := range cw.board.cards {
+		if doing >= cw.board.parallel {
+			break
+		}
+		if card.Column != board.ColumnTodo {
+			continue
+		}
+		if cw.startBoardCardBackground(card) {
+			doing++
+		}
+	}
+}
+
+// startBoardCardBackground creates a child conversation for card and runs it
+// asynchronously. The card moves to review when the child finishes.
+func (cw *ChatWindow) startBoardCardBackground(card board.Card) bool {
+	task := strings.TrimSpace(card.Body)
+	if task == "" {
+		task = card.Title
+	}
+	opts := subagentOpts{
+		Task: task, Agent: card.Agent, Workspace: card.Workspace,
+		Title: card.Title, CardID: card.ID,
+	}
+	opts.OnDone = func(childID, reply string, err error) {
+		cw.postMain(func() {
+			_, _ = cw.boardStore().Update(card.ID, func(c *board.Card) {
+				if c.ConvID == "" {
+					c.ConvID = childID
+				}
+				if c.Column == board.ColumnDoing {
+					c.Column = board.ColumnReview
+				}
+				r := strings.TrimSpace(reply)
+				if rr := []rune(r); len(rr) > 240 {
+					r = string(rr[:240]) + "…"
+				}
+				c.LastReply = r
+				if err != nil {
+					c.Error = err.Error()
+				} else {
+					c.Error = ""
+				}
+			})
+			if cw.board.loaded {
+				cw.refreshBoard()
+			}
+			cw.boardAutoRun()
+			cw.invalidate()
+		})
+	}
+	childID, _, err := cw.spawnSubagentAsyncWithID(nil, nil, opts)
+	if err != nil {
+		_, _ = cw.boardStore().Update(card.ID, func(c *board.Card) { c.Error = err.Error() })
+		if cw.board.loaded {
+			cw.refreshBoard()
+		}
+		return false
+	}
+	_, _ = cw.boardStore().Update(card.ID, func(c *board.Card) {
+		c.Column = board.ColumnDoing
+		c.ConvID = childID
+		c.Error = ""
+	})
+	if cw.board.loaded {
+		cw.refreshBoard()
+	}
+	return true
 }

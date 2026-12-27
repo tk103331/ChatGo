@@ -39,3 +39,14 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Fatalf("card not deleted: %+v", got)
 	}
 }
+
+func TestSetParallelPersists(t *testing.T) {
+	st := NewStore(filepath.Join(t.TempDir(), "board.json"))
+	if err := st.SetParallel(3); err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.Load()
+	if err != nil || b.Parallel != 3 {
+		t.Fatalf("parallel = %d err=%v", b.Parallel, err)
+	}
+}

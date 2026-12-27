@@ -5,11 +5,13 @@
 package memory
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,7 +36,9 @@ CREATE TABLE IF NOT EXISTS memories (
 	use_count    INTEGER NOT NULL DEFAULT 0,
 	importance   REAL NOT NULL DEFAULT 0.5,
 	durability   TEXT NOT NULL DEFAULT 'permanent',
-	tags         TEXT NOT NULL DEFAULT '[]'
+	tags         TEXT NOT NULL DEFAULT '[]',
+	embedding    BLOB,
+	embed_model  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS memories_scope ON memories(workspace, agent);
 CREATE INDEX IF NOT EXISTS memories_updated ON memories(updated_at);
@@ -51,6 +55,8 @@ type Memory struct {
 	Importance float64   `json:"importance"`
 	Durability string    `json:"durability"` // permanent | temporary
 	Tags       []string  `json:"tags,omitempty"`
+	Embedding  []float32 `json:"-"`
+	EmbedModel string    `json:"-"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 	LastUsedAt time.Time `json:"last_used_at,omitempty"`
@@ -81,6 +87,8 @@ func Open(path string) (*Store, error) {
 		`ALTER TABLE memories ADD COLUMN importance REAL NOT NULL DEFAULT 0.5`,
 		`ALTER TABLE memories ADD COLUMN durability TEXT NOT NULL DEFAULT 'permanent'`,
 		`ALTER TABLE memories ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE memories ADD COLUMN embedding BLOB`,
+		`ALTER TABLE memories ADD COLUMN embed_model TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, _ = conn.Exec(stmt)
 	}
@@ -175,9 +183,10 @@ func (s *Store) Get(id string) (Memory, error) {
 	var created, updated int64
 	var importance float64
 	var durability, tags string
-	err := s.conn.QueryRow(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
+	var emb []byte
+	err := s.conn.QueryRow(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags, embedding, embed_model
 		FROM memories WHERE id=?`, id).
-		Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags)
+		Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags, &emb, &m.EmbedModel)
 	if err != nil {
 		return Memory{}, err
 	}
@@ -186,6 +195,7 @@ func (s *Store) Get(id string) (Memory, error) {
 	m.Importance = importance
 	m.Durability = durability
 	m.Tags = parseTags(tags)
+	m.Embedding = decodeEmbedding(emb)
 	return m, nil
 }
 
@@ -197,7 +207,7 @@ func (s *Store) scoped(workspace, agent string) ([]Memory, error) {
 		ws = filepath.Clean(workspace)
 	}
 	ag := strings.TrimSpace(agent)
-	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
+	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags, embedding, embed_model
 		FROM memories
 		WHERE (workspace=? OR workspace='')
 		  AND (agent=? OR agent='' OR agent='*')
@@ -212,7 +222,8 @@ func (s *Store) scoped(workspace, agent string) ([]Memory, error) {
 		var created, updated int64
 		var importance float64
 		var durability, tags string
-		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags); err != nil {
+		var emb []byte
+		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags, &emb, &m.EmbedModel); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = time.Unix(created, 0)
@@ -220,14 +231,26 @@ func (s *Store) scoped(workspace, agent string) ([]Memory, error) {
 		m.Importance = importance
 		m.Durability = durability
 		m.Tags = parseTags(tags)
+		m.Embedding = decodeEmbedding(emb)
 		out = append(out, m)
 	}
 	return out, rows.Err()
 }
 
 // Search returns the memories most relevant to query in scope, ranked by
-// keyword overlap and recency. An empty query returns the newest memories.
+// keyword overlap, importance, durability and recency.
 func (s *Store) Search(workspace, agent, query string, limit int) ([]Memory, error) {
+	return s.search(workspace, agent, query, nil, 0, limit)
+}
+
+// SearchHybrid ranks memories by keyword match plus vector cosine similarity
+// when qvec is provided. Vectors softer than minSim only contribute if the
+// keyword match also exists; a vector-only match is kept when minSim > 0.
+func (s *Store) SearchHybrid(workspace, agent, query string, qvec []float32, minSim float64, limit int) ([]Memory, error) {
+	return s.search(workspace, agent, query, qvec, minSim, limit)
+}
+
+func (s *Store) search(workspace, agent, query string, qvec []float32, minSim float64, limit int) ([]Memory, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -247,7 +270,7 @@ func (s *Store) Search(workspace, agent, query string, limit int) ([]Memory, err
 	ranked := make([]scored, 0, len(all))
 	now := time.Now().Unix()
 	for i, m := range all {
-		score := 0.0
+		kwScore := 0.0
 		matched := false
 		if len(tokens) > 0 {
 			hay := strings.ToLower(m.Content + " " + strings.Join(m.Tags, " "))
@@ -258,15 +281,24 @@ func (s *Store) Search(workspace, agent, query string, limit int) ([]Memory, err
 				}
 			}
 			if hits > 0 {
-				score += float64(hits) / float64(len(tokens)) * 4
+				kwScore += float64(hits) / float64(len(tokens)) * 4
 				matched = true
 			}
 		}
-		if len(tokens) > 0 && !matched {
+		vecScore := 0.0
+		if len(qvec) > 0 && len(m.Embedding) == len(qvec) {
+			cos := cosine(qvec, m.Embedding)
+			if cos >= minSim {
+				matched = true
+			}
+			if cos > 0 {
+				vecScore = cos * 6
+			}
+		}
+		if (len(tokens) > 0 || len(qvec) > 0) && !matched {
 			continue
 		}
-		// Importance, durability and recency shape the ranking.
-		score += m.Importance
+		score := kwScore + vecScore + m.Importance
 		if m.Durability == "permanent" {
 			score += 0.2
 		}
@@ -292,6 +324,75 @@ func (s *Store) Search(workspace, agent, query string, limit int) ([]Memory, err
 		_, _ = s.conn.Exec(`UPDATE memories SET last_used_at=?, use_count=use_count+1 WHERE id=?`, now, r.m.ID)
 	}
 	return out, nil
+}
+
+// SetEmbedding stores a memory's vector and the model that produced it.
+func (s *Store) SetEmbedding(id, model string, vec []float32) error {
+	_, err := s.conn.Exec(`UPDATE memories SET embedding=?, embed_model=? WHERE id=?`, encodeEmbedding(vec), model, id)
+	return err
+}
+
+// MissingEmbedding returns memories in scope that have no vector for model.
+func (s *Store) MissingEmbedding(workspace, agent, model string, limit int) ([]Memory, error) {
+	all, err := s.scoped(workspace, agent)
+	if err != nil {
+		return nil, err
+	}
+	var out []Memory
+	for _, m := range all {
+		if m.EmbedModel == model && len(m.Embedding) > 0 {
+			continue
+		}
+		out = append(out, m)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func encodeEmbedding(v []float32) []byte {
+	if len(v) == 0 {
+		return nil
+	}
+	buf := make([]byte, len(v)*4)
+	for i, f := range v {
+		u := math.Float32bits(f)
+		buf[i*4] = byte(u)
+		buf[i*4+1] = byte(u >> 8)
+		buf[i*4+2] = byte(u >> 16)
+		buf[i*4+3] = byte(u >> 24)
+	}
+	return buf
+}
+
+func decodeEmbedding(b []byte) []float32 {
+	if len(b) == 0 || len(b)%4 != 0 {
+		return nil
+	}
+	v := make([]float32, len(b)/4)
+	for i := range v {
+		u := uint32(b[i*4]) | uint32(b[i*4+1])<<8 | uint32(b[i*4+2])<<16 | uint32(b[i*4+3])<<24
+		v[i] = math.Float32frombits(u)
+	}
+	return v
+}
+
+func cosine(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, na, nb float64
+	for i := range a {
+		x, y := float64(a[i]), float64(b[i])
+		dot += x * y
+		na += x * x
+		nb += y * y
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
 // List returns all memories in scope (newest first), for a management UI.
@@ -336,7 +437,7 @@ func (s *Store) All(limit int) ([]Memory, error) {
 	if s == nil {
 		return nil, nil
 	}
-	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags
+	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags, embedding, embed_model
 		FROM memories ORDER BY updated_at DESC`)
 	if err != nil {
 		return nil, err
@@ -348,7 +449,8 @@ func (s *Store) All(limit int) ([]Memory, error) {
 		var created, updated int64
 		var importance float64
 		var durability, tags string
-		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags); err != nil {
+		var emb []byte
+		if err := rows.Scan(&m.ID, &m.Content, &m.Kind, &m.Workspace, &m.Agent, &m.SourceConv, &created, &updated, &importance, &durability, &tags, &emb, &m.EmbedModel); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = time.Unix(created, 0)
@@ -356,6 +458,7 @@ func (s *Store) All(limit int) ([]Memory, error) {
 		m.Importance = importance
 		m.Durability = durability
 		m.Tags = parseTags(tags)
+		m.Embedding = decodeEmbedding(emb)
 		out = append(out, m)
 		if limit > 0 && len(out) >= limit {
 			break
@@ -517,6 +620,124 @@ func jaccard(a, b map[string]bool) float64 {
 		return 0
 	}
 	return float64(inter) / float64(union)
+}
+
+// AllMissingEmbedding returns memories across all scopes that lack a vector
+// for model.
+func (s *Store) AllMissingEmbedding(model string, limit int) ([]Memory, error) {
+	all, err := s.All(0)
+	if err != nil {
+		return nil, err
+	}
+	var out []Memory
+	for _, m := range all {
+		if m.EmbedModel == model && len(m.Embedding) > 0 {
+			continue
+		}
+		out = append(out, m)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// MergeMemories replaces keepID's content and folds dropID into it (union
+// tags, higher importance, newer durability), then deletes dropID.
+func (s *Store) MergeMemories(keepID, dropID, content string) error {
+	keep, err := s.Get(keepID)
+	if err != nil {
+		return err
+	}
+	drop, err := s.Get(dropID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(content) == "" {
+		content = keep.Content
+	}
+	tags := keep.Tags
+	for _, t := range drop.Tags {
+		if !containsString(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	imp := keep.Importance
+	if drop.Importance > imp {
+		imp = drop.Importance
+	}
+	dur := keep.Durability
+	if drop.Durability == "permanent" {
+		dur = "permanent"
+	}
+	data, _ := json.Marshal(normalizeTags(tags))
+	_, err = s.conn.Exec(`UPDATE memories SET content=?, importance=?, durability=?, tags=?, updated_at=? WHERE id=?`,
+		normalizeContent(content), imp, dur, string(data), time.Now().Unix(), keepID)
+	if err != nil {
+		return err
+	}
+	return s.Delete(dropID)
+}
+
+// ConsolidateWithLLM behaves like Consolidate and additionally asks merge for
+// borderline near-duplicate pairs (Jaccard similarity 0.45..0.75). When merge
+// returns ok the two memories are replaced with the synthesized content.
+func (s *Store) ConsolidateWithLLM(ctx context.Context, now time.Time, ttlDays int, merge func(ctx context.Context, a, b Memory) (string, bool)) (expired, merged int, err error) {
+	if merge == nil {
+		return s.Consolidate(now, ttlDays)
+	}
+	if ttlDays <= 0 {
+		ttlDays = 30
+	}
+	// First run deterministic cleanup/merge (>= 0.75).
+	expired, merged, err = s.Consolidate(now, ttlDays)
+	if err != nil {
+		return expired, merged, err
+	}
+	all, err := s.All(0)
+	if err != nil {
+		return expired, merged, err
+	}
+	type key struct{ ws, ag string }
+	byScope := map[key][]Memory{}
+	for _, m := range all {
+		k := key{m.Workspace, m.Agent}
+		byScope[k] = append(byScope[k], m)
+	}
+	attempts := 0
+	for _, list := range byScope {
+		removed := map[string]bool{}
+		for i := 0; i < len(list) && attempts < 30; i++ {
+			if removed[list[i].ID] {
+				continue
+			}
+			for j := i + 1; j < len(list) && attempts < 30; j++ {
+				if removed[list[j].ID] {
+					continue
+				}
+				sim := jaccard(memoryTokens(list[i].Content), memoryTokens(list[j].Content))
+				if sim < 0.45 || sim >= 0.75 {
+					continue
+				}
+				if ctx.Err() != nil {
+					return expired, merged, ctx.Err()
+				}
+				attempts++
+				if text, ok := merge(ctx, list[i], list[j]); ok && strings.TrimSpace(text) != "" {
+					keep, drop := list[i], list[j]
+					if drop.Importance > keep.Importance {
+						keep, drop = drop, keep
+					}
+					if err := s.MergeMemories(keep.ID, drop.ID, text); err == nil {
+						removed[drop.ID] = true
+						merged++
+						list[i].Content = normalizeContent(text)
+					}
+				}
+			}
+		}
+	}
+	return expired, merged, nil
 }
 
 // ExtractCandidates applies conservative heuristics to one user/assistant

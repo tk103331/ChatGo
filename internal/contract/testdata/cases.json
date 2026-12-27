@@ -1,0 +1,24 @@
+{
+  "projection": {
+    "messages": [
+      {"id": "u1", "role": "user", "content": "read file", "seq": 1},
+      {"id": "a1", "role": "assistant", "content": "done", "seq": 2, "segments": [
+        {"kind": "text", "text": "checking"},
+        {"kind": "tool", "tool_call": {"id": "call_1", "name": "filesystem", "arguments": "{\"path\":\"a.txt\"}", "result": "hello"}},
+        {"kind": "text", "text": "the file says hello"}
+      ]}
+    ],
+    "expected_roles": ["user", "assistant", "tool", "assistant"],
+    "expected_tool_call_id": "call_1",
+    "expected_tool_content": "hello",
+    "expected_final_text": "the file says hello"
+  },
+  "version_switch": {
+    "user_text": "question",
+    "old_reply": "old answer",
+    "new_reply": "new answer"
+  },
+  "recovery": {
+    "partial": "partial answer"
+  }
+}
