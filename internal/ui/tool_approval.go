@@ -204,6 +204,28 @@ func (cw *ChatWindow) toolApprovalDecision(name, args string) string {
 				return "allow"
 			case "plugin":
 				return "ask"
+			case "computeruse":
+				var in struct {
+					Action string `json:"action"`
+				}
+				_ = json.Unmarshal([]byte(args), &in)
+				switch strings.ToLower(strings.TrimSpace(in.Action)) {
+				case "status":
+					return "allow"
+				}
+				return "ask"
+			case "remotehost":
+				var in struct {
+					Action string `json:"action"`
+				}
+				_ = json.Unmarshal([]byte(args), &in)
+				switch strings.ToLower(strings.TrimSpace(in.Action)) {
+				case "list":
+					return "allow"
+				}
+				return "ask"
+			case "voice":
+				return "ask"
 			case "browser":
 				var in struct {
 					Action string `json:"action"`

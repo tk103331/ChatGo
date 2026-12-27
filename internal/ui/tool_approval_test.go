@@ -99,3 +99,26 @@ func TestToolApprovalRules(t *testing.T) {
 		t.Fatalf("approved tool decision = %q", d)
 	}
 }
+
+func TestComputerUseAndRemoteHostNeedApproval(t *testing.T) {
+	cw := testWindow()
+	cw.cfg.BuiltinTools = []config.BuiltinTool{
+		{Name: "computeruse", Type: "computeruse", Enabled: true},
+		{Name: "remotehost", Type: "remotehost", Enabled: true},
+	}
+	if d := cw.toolApprovalDecision("computeruse", `{"action":"click","x":1,"y":2}`); d != "ask" {
+		t.Fatalf("computeruse click decision = %q, want ask", d)
+	}
+	if d := cw.toolApprovalDecision("computeruse", `{"action":"screenshot"}`); d != "ask" {
+		t.Fatalf("computeruse screenshot decision = %q, want ask", d)
+	}
+	if d := cw.toolApprovalDecision("computeruse", `{"action":"status"}`); d != "allow" {
+		t.Fatalf("computeruse status decision = %q, want allow", d)
+	}
+	if d := cw.toolApprovalDecision("remotehost", `{"action":"exec","host":"vps","command":"ls"}`); d != "ask" {
+		t.Fatalf("remotehost exec decision = %q, want ask", d)
+	}
+	if d := cw.toolApprovalDecision("remotehost", `{"action":"list"}`); d != "allow" {
+		t.Fatalf("remotehost list decision = %q, want allow", d)
+	}
+}
