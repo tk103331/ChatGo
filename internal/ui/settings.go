@@ -197,6 +197,28 @@ type confirmState struct {
 
 var mcpTypes = []string{"stdio", "sse", "streamable_http"}
 
+// settingsTabGroups places each settings page under a section heading in
+// the vertical navigation. The groups follow settingsTabMetas order so the
+// stable tab indexes stay unchanged.
+var settingsTabGroups = map[string]string{
+	"models":       "模型与代理",
+	"tools":        "模型与代理",
+	"acp":          "模型与代理",
+	"a2a":          "模型与代理",
+	"agui":         "模型与代理",
+	"channels":     "渠道与交互",
+	"shortcuts":    "渠道与交互",
+	"quick":        "渠道与交互",
+	"appearance":   "外观与系统",
+	"experimental": "外观与系统",
+	"system":       "外观与系统",
+	"web":          "外观与系统",
+	"mobile":       "外观与系统",
+	"plugins":      "扩展与数据",
+	"memory":       "扩展与数据",
+	"computeruse":  "扩展与数据",
+}
+
 // settingsPage shows the tabbed configuration page.
 
 func (cw *ChatWindow) settingsPage(c *mgo.Context) {
@@ -206,13 +228,18 @@ func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 		meta := meta
 		tabs = append(tabs, kit.Tab{
 			Label: meta.label,
+			Group: settingsTabGroups[meta.id],
 			Panel: func() { cw.settingsTabPanel(c, meta.id) },
 		})
 	}
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
 		mgo.Text(c, "设置").
 			FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Shrink(0)
-		res := kit.Tabs(c, &cw.settings.tab, tabs, kit.TabsOptions{})
+		res := kit.Tabs(c, &cw.settings.tab, tabs, kit.TabsOptions{
+			Vertical: true,
+			Label:    "设置分类",
+			NavWidth: 196,
+		})
 		res.Element.Grow(1).MinHeight(0)
 	})
 	cw.importDialog(c)

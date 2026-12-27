@@ -119,6 +119,9 @@ type Tab struct {
 	Disabled bool
 	// Panel builds the tab's content while it is chosen; nil shows none.
 	Panel func()
+	// Group is an optional heading shown above this tab in a vertical tab
+	// list when it differs from the previous tab's group.
+	Group string
 }
 
 // TabsOptions configure Tabs.
@@ -127,6 +130,9 @@ type TabsOptions struct {
 	Vertical bool
 	// Label names the tab list for assistive technology.
 	Label string
+	// NavWidth is the width of the vertical tab strip in DIPs. Zero sizes
+	// it to its content.
+	NavWidth float32
 }
 
 // Tabs shows tabs choosing *selected and the chosen tab's panel. Disabled
@@ -162,13 +168,16 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 		}
 	}
 	if opts.Vertical {
-		root.Row()
+		root.Row().AlignItems(mgo.Stretch)
 	}
 	res := ChoiceResult{Element: root}
 	root.Children(func() {
 		var strip mgo.Element
 		if opts.Vertical {
-			strip = mgo.Scroll(c).Shrink(0).Padding(pad)
+			strip = mgo.Scroll(c).Shrink(0).MinHeight(0).Padding(u * 2).Background(k.Surface)
+			if opts.NavWidth > 0 {
+				strip.Width(opts.NavWidth)
+			}
 		} else {
 			strip = mgo.ScrollHorizontal(c).Shrink(0).MinWidth(0).Padding(pad, pad, 0, pad)
 		}
@@ -184,7 +193,7 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 			base := mgo.TabsBase(c, &at, len(enabled))
 			list := base.List.Gap(u)
 			if opts.Vertical {
-				list.Column().AlignItems(mgo.Stretch)
+				list.Column().Gap(u / 2).AlignItems(mgo.Stretch)
 			}
 			if opts.Label != "" {
 				list.Label(opts.Label)
@@ -192,7 +201,20 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 			built := make([]mgo.Element, len(tabs))
 			list.Children(func() {
 				n := 0
+				lastGroup := ""
 				for i, t := range tabs {
+					if opts.Vertical && t.Group != "" && t.Group != lastGroup {
+						if lastGroup != "" {
+							mgo.Spacer(c).Height(u)
+						}
+						mgo.Text(c, t.Group).
+							Padding(u, u*2, u/2, u*2).
+							FontSize(uikit.FontSize(c, theme.CaptionSize)).
+							FontWeight(600).
+							TextColor(k.TextMuted).
+							SingleLine()
+						lastGroup = t.Group
+					}
 					var tab mgo.Element
 					if t.Disabled {
 						tab = mgo.Row(c).Shrink(0).Role(mgo.RoleTab).Disabled(true)
@@ -230,28 +252,37 @@ func tabStyle(c *mgo.Context, tab mgo.Element, t Tab, on, vertical bool) {
 	}
 	k := uikit.Tokens(c)
 	u := uikit.Unit(c)
-	tab.Padding(u*2, u*3).Gap(u * 1.5).AlignItems(mgo.Center).FocusRing(false)
+	tab.Gap(u * 1.5).AlignItems(mgo.Center).FocusRing(false)
+	if vertical {
+		tab.FillWidth().Padding(u*1.5, u*2).Radius(theme.ControlRadius)
+	} else {
+		tab.Padding(u*2, u*3)
+	}
 	if t.Disabled {
 		tab.Cursor(mgo.CursorNotAllowed)
 	}
 	tab.TextColor(k.TextMuted)
 	if on {
 		tab.TextColor(k.Text).FontWeight(600)
+		if vertical {
+			tab.Background(k.Selection)
+		}
 	} else if tab.Hovered() && !t.Disabled {
 		tab.TextColor(k.Text)
-	}
-	accent := k.Accent
-	tab.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
-		if !on {
-			return
-		}
 		if vertical {
-			p.Fill(mgo.Rect{X: r.X + r.W - u*0.5, Y: r.Y, W: u * 0.5, H: r.H}, accent, u*0.25)
-		} else {
+			tab.Background(k.SurfaceHover)
+		}
+	}
+	if !vertical {
+		accent := k.Accent
+		tab.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
+			if !on {
+				return
+			}
 			in, h := u*1.5, u*0.5
 			p.Fill(mgo.Rect{X: r.X + in, Y: r.Y + r.H - h, W: r.W - 2*in, H: h}, accent, h/2)
-		}
-	})
+		})
+	}
 	tab.Children(func() {
 		if t.Icon != nil {
 			mgo.Icon(c, t.Icon).Size(16, 16)
