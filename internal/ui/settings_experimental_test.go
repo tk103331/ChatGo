@@ -159,7 +159,7 @@ func TestSettingsTabIndexesAreStable(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
 	for idx, want := range map[int]string{
-		settingsGeneralTab: "工具模型", settingsModelsTab: "模型",
+		settingsModelsTab: "工具模型", settingsContextTab: "上下文压缩",
 		settingsToolsTab: "工具", settingsAgentsTab: "ACP",
 		settingsQuickTab: "快捷对话", settingsAppearanceTab: "外观",
 	} {

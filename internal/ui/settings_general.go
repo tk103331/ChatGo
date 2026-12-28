@@ -16,9 +16,8 @@ import (
 	mcore "chatgo/internal/ui/uikit"
 )
 
-// generalTab holds model helpers and conversation context settings that are
-// shared by every chat.
-func (cw *ChatWindow) generalTab(c *mgo.Context) {
+// contextTab holds the conversation context compaction settings.
+func (cw *ChatWindow) contextTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
@@ -28,32 +27,7 @@ func (cw *ChatWindow) generalTab(c *mgo.Context) {
 	cw.cfg.Context.Ensure()
 	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 		mgo.Column(c).Gap(u * 3).MaxWidth(720).Children(func() {
-			settingsGroup(c, "general:tool-model", "工具模型",
-				"用于会话标题、上下文摘要、记忆抽取与整理等辅助调用。留空则沿用当前对话的模型。",
-				func() {
-					value := strings.TrimSpace(cw.cfg.ToolModel)
-					opts := cw.toolModelOptions(value)
-					if r := kit.Select(c, &value, opts, kit.SelectOptions{
-						Label: "工具模型", Placeholder: "跟随当前对话模型",
-					}); r.Changed() {
-						cw.cfg.ToolModel = value
-						_ = config.SaveConfig(cw.cfg)
-						cw.toast("工具模型已保存", mcore.SeveritySuccess)
-					}
-					mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
-						if kit.Button(c, "测试工具模型", kit.ButtonOptions{
-							Variant: kit.Secondary, Icon: icons.Must("play"),
-							Loading: cw.settings.generalTesting, Disabled: cw.settings.generalTesting,
-						}).Clicked() {
-							cw.testToolModel()
-						}
-						if cw.settings.generalTest != "" {
-							mgo.Text(c, cw.settings.generalTest).FontSize(small).TextColor(k.TextMuted)
-						}
-					})
-				})
-
-			settingsGroup(c, "general:context", "上下文压缩",
+			settingsGroup(c, "context:compaction", "上下文压缩",
 				"长对话接近模型上下文上限时，自动把较早的消息总结成摘要并保留最近消息。",
 				func() {
 					on := cw.cfg.Context.AutoCompactEnabled()
@@ -129,20 +103,43 @@ func (cw *ChatWindow) generalTab(c *mgo.Context) {
 					mgo.Text(c, "以上设置会立即生效，并保存在 ~/.chatgo/config.yaml。").
 						FontSize(small).TextColor(k.TextMuted)
 				})
-
-			settingsGroup(c, "general:skills", "技能", "控制 Skill 的上下文注入方式。",
-				func() {
-					autoSkills := cw.cfg.AutoSelectSkills()
-					if kit.SwitchRow(c, &autoSkills, "自动选择相关 Skill", kit.SwitchRowOptions{
-						Hint: "默认只向模型注入 Skill 目录，按当前任务只加载相关 Skill 正文；关闭后会把所有启用的 Skill 全文注入上下文。",
-					}).Changed() {
-						cw.cfg.SkillAutoSelect = &autoSkills
-						_ = config.SaveConfig(cw.cfg)
-						cw.toast("Skill 设置已保存", mcore.SeveritySuccess)
-					}
-				})
 		})
 	})
+}
+
+// toolModelSection selects and tests the auxiliary model used for titles,
+// summaries, memory extraction and consolidation. It lives on the 模型 page.
+func (cw *ChatWindow) toolModelSection(c *mgo.Context) {
+	k := mcore.Tokens(c)
+	u := mcore.Density(c).Unit()
+	small := mcore.FontSize(c, mtheme.CaptionSize)
+	if cw.cfg == nil {
+		return
+	}
+	settingsGroup(c, "models:tool-model", "工具模型",
+		"用于会话标题、上下文摘要、记忆抽取与整理等辅助调用。留空则沿用当前对话的模型。",
+		func() {
+			value := strings.TrimSpace(cw.cfg.ToolModel)
+			opts := cw.toolModelOptions(value)
+			if r := kit.Select(c, &value, opts, kit.SelectOptions{
+				Label: "工具模型", Placeholder: "跟随当前对话模型",
+			}); r.Changed() {
+				cw.cfg.ToolModel = value
+				_ = config.SaveConfig(cw.cfg)
+				cw.toast("工具模型已保存", mcore.SeveritySuccess)
+			}
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
+				if kit.Button(c, "测试工具模型", kit.ButtonOptions{
+					Variant: kit.Secondary, Icon: icons.Must("play"),
+					Loading: cw.settings.generalTesting, Disabled: cw.settings.generalTesting,
+				}).Clicked() {
+					cw.testToolModel()
+				}
+				if cw.settings.generalTest != "" {
+					mgo.Text(c, cw.settings.generalTest).FontSize(small).TextColor(k.TextMuted)
+				}
+			})
+		})
 }
 
 func hasIntOption(opts []kit.SelectOption[int], value int) bool {

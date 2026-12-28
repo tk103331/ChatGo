@@ -44,6 +44,7 @@ func (cw *ChatWindow) providersTab(c *mgo.Context) {
 					}
 				})
 			})
+			cw.toolModelSection(c)
 			if msg := cw.modelSetupError(); msg != "" {
 				k := mcore.Tokens(c)
 				mgo.Row(c).FillWidth().MinWidth(0).Gap(u).AlignItems(mgo.Center).

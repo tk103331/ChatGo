@@ -21,6 +21,16 @@ func (cw *ChatWindow) builtinTab(c *mgo.Context) {
 			mgo.Text(c, "工具").
 				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
 			cw.toolApprovalSection(c)
+			settingsGroup(c, "tools:skills", "技能", "控制 Skill 的上下文注入方式。", func() {
+				autoSkills := cw.cfg.AutoSelectSkills()
+				if kit.SwitchRow(c, &autoSkills, "自动选择相关 Skill", kit.SwitchRowOptions{
+					Hint: "默认只向模型注入 Skill 目录，按当前任务只加载相关 Skill 正文；关闭后会把所有启用的 Skill 全文注入上下文。",
+				}).Changed() {
+					cw.cfg.SkillAutoSelect = &autoSkills
+					_ = config.SaveConfig(cw.cfg)
+					cw.toast("Skill 设置已保存", mcore.SeveritySuccess)
+				}
+			})
 			settingsFormLabel(c, "内置工具")
 			if len(cw.cfg.BuiltinTools) == 0 {
 				mgo.Text(c, "暂无工具").TextColor(k.TextMuted).

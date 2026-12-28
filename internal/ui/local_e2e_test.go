@@ -31,7 +31,7 @@ func TestE2EVerifyToolModelAndSettings(t *testing.T) {
 	cw.cfg.Providers = []config.Provider{{Name: "OpenAI", Type: config.ProviderTypeOpenAI, APIKey: "k", BaseURL: srv.URL, Model: "gpt-4", Models: []string{"gpt-4"}, Enabled: true}}
 	cw.provider, cw.model = "OpenAI", "gpt-4"
 	cw.section = sectionSettings
-	cw.settings.tab = settingsGeneralTab
+	cw.settings.tab = settingsModelsTab
 	tr := cw.tester(1200, 900, "测试工具模型")
 	if err := tr.Click("测试工具模型"); err != nil {
 		t.Fatal(err)

@@ -11,19 +11,19 @@ import (
 
 // Settings tab indexes, in the order settingsPage lists them.
 const (
-	settingsGeneralTab = iota
-	settingsAppearanceTab
+	settingsAppearanceTab = iota
+	settingsQuickTab
 	settingsModelsTab
-	settingsToolsTab
+	settingsContextTab
 	settingsMemoryTab
 	settingsPromptsTab
+	settingsVoiceTab
+	settingsToolsTab
+	settingsComputerUseTab
 	settingsAgentsTab
 	settingsChannelsTab
 	settingsPluginsTab
 	settingsBrowserTab
-	settingsQuickTab
-	settingsVoiceTab
-	settingsComputerUseTab
 	settingsRemoteTab
 	settingsSystemTab
 	settingsExperimentalTab
@@ -38,19 +38,19 @@ type settingsTabMeta struct {
 }
 
 var settingsTabMetas = []settingsTabMeta{
-	{"general", "通用"},
 	{"appearance", "外观"},
+	{"quick", "快捷入口"},
 	{"models", "模型"},
-	{"tools", "工具与审批"},
+	{"context", "上下文"},
 	{"memory", "记忆"},
 	{"prompts", "提示词"},
+	{"voice", "语音"},
+	{"tools", "工具与审批"},
+	{"computeruse", "桌面自动化"},
 	{"agents", "Agent 接入"},
 	{"channels", "渠道"},
 	{"plugins", "插件"},
 	{"browser", "浏览器扩展"},
-	{"quick", "快捷入口"},
-	{"voice", "语音"},
-	{"computeruse", "桌面自动化"},
 	{"remote", "远程访问"},
 	{"system", "系统"},
 	{"experimental", "实验"},
@@ -82,6 +82,8 @@ func (cw *ChatWindow) openSettingsTab(id string) {
 		id = "agents"
 	case "shortcuts":
 		id = "quick"
+	case "general":
+		id = "context"
 	case "web":
 		cw.settings.remoteTab = 0
 		id = "remote"
@@ -237,11 +239,11 @@ type settingsCategory struct {
 }
 
 var settingsCategories = []settingsCategory{
-	{"基础与外观", []string{"general", "appearance", "quick"}},
-	{"模型与智能", []string{"models", "memory", "prompts", "voice"}},
+	{"外观与快捷", []string{"appearance", "quick"}},
+	{"模型与智能", []string{"models", "context", "memory", "prompts", "voice"}},
 	{"工具与自动化", []string{"tools", "computeruse"}},
-	{"连接与扩展", []string{"agents", "channels", "plugins", "browser"}},
-	{"系统与数据", []string{"remote", "system", "experimental", "data"}},
+	{"连接与扩展", []string{"agents", "channels", "plugins", "browser", "remote"}},
+	{"系统与数据", []string{"system", "experimental", "data"}},
 }
 
 // categoryForTab returns the top-level category containing a leaf tab.
@@ -345,8 +347,8 @@ func settingsTabLabel(id string) string {
 // settingsTabPanel draws the page a named settings tab holds.
 func (cw *ChatWindow) settingsTabPanel(c *mgo.Context, id string) {
 	switch id {
-	case "general":
-		cw.generalTab(c)
+	case "context":
+		cw.contextTab(c)
 	case "appearance":
 		cw.appearanceTab(c)
 	case "quick":

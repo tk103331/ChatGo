@@ -8,10 +8,10 @@ import (
 
 func TestSettingsTabsAreNamed(t *testing.T) {
 	for id, index := range map[string]int{
-		"general": settingsGeneralTab, "appearance": settingsAppearanceTab,
-		"quick": settingsQuickTab, "models": settingsModelsTab,
+		"appearance": settingsAppearanceTab, "quick": settingsQuickTab,
+		"models": settingsModelsTab, "context": settingsContextTab,
 		"memory": settingsMemoryTab, "prompts": settingsPromptsTab,
-		"tools": settingsToolsTab, "voice": settingsVoiceTab,
+		"voice": settingsVoiceTab, "tools": settingsToolsTab,
 		"computeruse": settingsComputerUseTab, "agents": settingsAgentsTab,
 		"channels": settingsChannelsTab, "plugins": settingsPluginsTab,
 		"browser": settingsBrowserTab, "remote": settingsRemoteTab,
@@ -31,7 +31,7 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	for range 8 {
 		tr.Frame()
 	}
-	for _, category := range []string{"基础与外观", "模型与智能", "工具与自动化", "连接与扩展", "系统与数据"} {
+	for _, category := range []string{"外观与快捷", "模型与智能", "工具与自动化", "连接与扩展", "系统与数据"} {
 		if !tr.HasText(category) {
 			t.Fatalf("settings navigation lacks category %q; texts: %v", category, tr.Texts())
 		}
@@ -48,7 +48,7 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	for range 4 {
 		tr.Frame()
 	}
-	if !tr.HasText("提示词") || !tr.HasText("语音") {
+	if !tr.HasText("上下文") || !tr.HasText("提示词") || !tr.HasText("语音") {
 		t.Fatalf("model category sub-tabs missing; texts: %v", tr.Texts())
 	}
 	if err := tr.Click("工具与自动化"); err != nil {
@@ -69,13 +69,22 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	if !tr.HasText("危险工具") || !tr.HasText("工具审批") {
 		t.Fatalf("tools page did not open: %v", tr.Texts())
 	}
+	if err := tr.Click("连接与扩展"); err != nil {
+		t.Fatalf("click connect category: %v", err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	if !tr.HasText("远程访问") || !tr.HasText("浏览器扩展") {
+		t.Fatalf("connect category sub-tabs missing; texts: %v", tr.Texts())
+	}
 	if err := tr.Click("系统与数据"); err != nil {
 		t.Fatalf("click system category: %v", err)
 	}
 	for range 4 {
 		tr.Frame()
 	}
-	if !tr.HasText("远程访问") || !tr.HasText("数据与备份") {
+	if !tr.HasText("实验") || !tr.HasText("数据与备份") {
 		t.Fatalf("system category sub-tabs missing; texts: %v", tr.Texts())
 	}
 }
@@ -86,9 +95,10 @@ func TestSettingsCompletedPagesRender(t *testing.T) {
 		tab  int
 		want []string
 	}{
-		{"general", settingsGeneralTab, []string{"工具模型", "上下文压缩", "启用自动压缩", "测试工具模型"}},
+		{"models", settingsModelsTab, []string{"工具模型", "测试工具模型", "模型服务"}},
+		{"context", settingsContextTab, []string{"上下文压缩", "启用自动压缩", "自动压缩触发阈值"}},
 		{"quick", settingsQuickTab, []string{"快捷对话（紧凑窗口）", "快捷任务浮窗", "快捷任务快捷键"}},
-		{"tools", settingsToolsTab, []string{"工具审批", "危险工具", "全部询问"}},
+		{"tools", settingsToolsTab, []string{"工具审批", "危险工具", "全部询问", "自动选择相关 Skill"}},
 		{"agents", settingsAgentsTab, []string{"ACP", "A2A", "AG-UI"}},
 		{"remote", settingsRemoteTab, []string{"Web 服务", "手机连接"}},
 		{"appearance", settingsAppearanceTab, []string{"界面密度", "紧凑", "默认", "舒适"}},
