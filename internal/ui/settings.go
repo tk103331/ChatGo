@@ -237,10 +237,10 @@ type settingsCategory struct {
 }
 
 var settingsCategories = []settingsCategory{
-	{"通用与外观", []string{"general", "appearance"}},
-	{"模型与智能", []string{"models", "tools", "memory", "prompts"}},
+	{"基础与外观", []string{"general", "appearance", "quick"}},
+	{"模型与智能", []string{"models", "memory", "prompts", "voice"}},
+	{"工具与自动化", []string{"tools", "computeruse"}},
 	{"连接与扩展", []string{"agents", "channels", "plugins", "browser"}},
-	{"交互与自动化", []string{"quick", "voice", "computeruse"}},
 	{"系统与数据", []string{"remote", "system", "experimental", "data"}},
 }
 

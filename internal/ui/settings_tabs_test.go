@@ -31,7 +31,7 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	for range 8 {
 		tr.Frame()
 	}
-	for _, category := range []string{"通用与外观", "模型与智能", "连接与扩展", "交互与自动化", "系统与数据"} {
+	for _, category := range []string{"基础与外观", "模型与智能", "工具与自动化", "连接与扩展", "系统与数据"} {
 		if !tr.HasText(category) {
 			t.Fatalf("settings navigation lacks category %q; texts: %v", category, tr.Texts())
 		}
@@ -48,8 +48,17 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	for range 4 {
 		tr.Frame()
 	}
-	if !tr.HasText("工具与审批") || !tr.HasText("提示词") {
+	if !tr.HasText("提示词") || !tr.HasText("语音") {
 		t.Fatalf("model category sub-tabs missing; texts: %v", tr.Texts())
+	}
+	if err := tr.Click("工具与自动化"); err != nil {
+		t.Fatalf("click tools category: %v", err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	if !tr.HasText("工具与审批") || !tr.HasText("桌面自动化") {
+		t.Fatalf("tools category sub-tabs missing; texts: %v", tr.Texts())
 	}
 	if err := tr.Click("工具与审批"); err != nil {
 		t.Fatalf("click sub-tab: %v", err)
