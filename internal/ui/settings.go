@@ -92,6 +92,7 @@ func (cw *ChatWindow) openSettingsTab(id string) {
 		id = "remote"
 	}
 	cw.settings.tab = settingsTabIndex(id)
+	cw.settings.category = categoryForTab(cw.settings.tab)
 	cw.goConfigure(sectionSettings)
 }
 

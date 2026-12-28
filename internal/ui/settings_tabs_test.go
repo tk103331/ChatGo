@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	mgo "github.com/egoist/mygo/ui"
@@ -140,5 +141,71 @@ func TestSettingsSelectedTabStaysVisible(t *testing.T) {
 	}
 	if r, ok := tr.Find("系统与数据"); !ok || r.H <= 0 {
 		t.Fatalf("the selected settings category is clipped: ok=%v rect=%+v", ok, r)
+	}
+}
+
+func TestSettingsNavigationFromSidebar(t *testing.T) {
+	cw := testWindow()
+	tr := mgo.NewTester(cw.view, 1200, 900)
+	for range 4 {
+		tr.Frame()
+	}
+	if cw.section == sectionSettings {
+		t.Fatal("settings should not be open initially")
+	}
+	if err := tr.Click("设置"); err != nil {
+		t.Fatalf("click settings nav: %v", err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	if cw.section != sectionSettings {
+		t.Fatalf("section = %v, want settings", cw.section)
+	}
+	if !tr.HasText("外观与快捷") || !tr.HasText("模型与智能") {
+		t.Fatalf("settings categories not rendered: %v", tr.Texts())
+	}
+}
+
+func TestSettingsOpenTabJumps(t *testing.T) {
+	cw := testWindow()
+	for _, meta := range settingsTabMetas {
+		cw.openSettingsTab(meta.id)
+		if cw.section != sectionSettings {
+			t.Fatalf("openSettingsTab(%q) section = %v", meta.id, cw.section)
+		}
+		if cw.settings.tab != settingsTabIndex(meta.id) {
+			t.Fatalf("openSettingsTab(%q) tab = %d, want %d", meta.id, cw.settings.tab, settingsTabIndex(meta.id))
+		}
+		if cw.settings.category != categoryForTab(settingsTabIndex(meta.id)) {
+			t.Fatalf("openSettingsTab(%q) category = %d", meta.id, cw.settings.category)
+		}
+	}
+	// Legacy jump names keep working after tabs were merged.
+	aliases := map[string]struct {
+		id     string
+		agents int
+		remote int
+	}{
+		"acp": {id: "agents", agents: 0}, "a2a": {id: "agents", agents: 1},
+		"agui": {id: "agents", agents: 2}, "shortcuts": {id: "quick"},
+		"web": {id: "remote", remote: 0}, "mobile": {id: "remote", remote: 1},
+		"general": {id: "context"},
+	}
+	for alias, want := range aliases {
+		cw.openSettingsTab(alias)
+		if cw.settings.tab != settingsTabIndex(want.id) {
+			t.Fatalf("alias %q tab = %d, want %s(%d)", alias, cw.settings.tab, want.id, settingsTabIndex(want.id))
+		}
+		if strings.HasPrefix(alias, "acp") || alias == "a2a" || alias == "agui" {
+			if cw.settings.agentsTab != want.agents {
+				t.Fatalf("alias %q agentsTab = %d, want %d", alias, cw.settings.agentsTab, want.agents)
+			}
+		}
+		if alias == "web" || alias == "mobile" {
+			if cw.settings.remoteTab != want.remote {
+				t.Fatalf("alias %q remoteTab = %d, want %d", alias, cw.settings.remoteTab, want.remote)
+			}
+		}
 	}
 }
