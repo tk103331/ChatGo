@@ -31,39 +31,43 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	for range 8 {
 		tr.Frame()
 	}
-	for _, group := range []string{"基础", "模型与智能", "工具与能力", "连接与扩展", "系统与数据"} {
-		if !tr.HasText(group) {
-			t.Fatalf("settings navigation lacks group %q; texts: %v", group, tr.Texts())
+	for _, category := range []string{"通用与外观", "模型与智能", "连接与扩展", "交互与自动化", "系统与数据"} {
+		if !tr.HasText(category) {
+			t.Fatalf("settings navigation lacks category %q; texts: %v", category, tr.Texts())
 		}
 	}
-	models, ok := tr.Find("模型")
-	if !ok {
-		t.Fatal("models tab not found")
+	// The sidebar holds categories only; leaf pages live in the sub-tabs.
+	if _, ok := tr.Find("工具与审批"); ok {
+		if r, _ := tr.Find("工具与审批"); r.H > 0 {
+			t.Fatal("leaf pages should not be listed directly in the category sidebar")
+		}
 	}
-	tools, ok := tr.Find("工具与审批")
-	if !ok {
-		t.Fatal("tools tab not found")
-	}
-	desktop, ok := tr.Find("桌面自动化")
-	if !ok {
-		t.Fatal("computeruse tab not found")
-	}
-	if models.X != tools.X || models.X != desktop.X || tools.Y <= models.Y || desktop.Y <= tools.Y {
-		t.Fatalf("settings tabs are not stacked vertically: models=%+v tools=%+v desktop=%+v", models, tools, desktop)
-	}
-	if err := tr.Click("实验"); err != nil {
-		t.Fatalf("click experimental tab: %v", err)
+	if err := tr.Click("模型与智能"); err != nil {
+		t.Fatalf("click category: %v", err)
 	}
 	for range 4 {
 		tr.Frame()
 	}
-	content, ok := tr.Find("Agent Checkpoint")
-	if !ok {
-		t.Fatalf("experimental panel did not open; texts: %v", tr.Texts())
+	if !tr.HasText("工具与审批") || !tr.HasText("提示词") {
+		t.Fatalf("model category sub-tabs missing; texts: %v", tr.Texts())
 	}
-	nav, _ := tr.Find("实验")
-	if content.X <= nav.X {
-		t.Fatalf("content panel is not to the right of the navigation: nav=%+v content=%+v", nav, content)
+	if err := tr.Click("工具与审批"); err != nil {
+		t.Fatalf("click sub-tab: %v", err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	if !tr.HasText("危险工具") || !tr.HasText("工具审批") {
+		t.Fatalf("tools page did not open: %v", tr.Texts())
+	}
+	if err := tr.Click("系统与数据"); err != nil {
+		t.Fatalf("click system category: %v", err)
+	}
+	for range 4 {
+		tr.Frame()
+	}
+	if !tr.HasText("远程访问") || !tr.HasText("数据与备份") {
+		t.Fatalf("system category sub-tabs missing; texts: %v", tr.Texts())
 	}
 }
 
@@ -112,8 +116,10 @@ func TestSettingsSelectedTabStaysVisible(t *testing.T) {
 	for range 8 {
 		tr.Frame()
 	}
-	r, ok := tr.Find("数据与备份")
-	if !ok || r.H <= 0 {
-		t.Fatalf("the selected settings tab is clipped: ok=%v rect=%+v", ok, r)
+	if r, ok := tr.Find("数据与备份"); !ok || r.H <= 0 {
+		t.Fatalf("the selected settings sub-tab is clipped: ok=%v rect=%+v", ok, r)
+	}
+	if r, ok := tr.Find("系统与数据"); !ok || r.H <= 0 {
+		t.Fatalf("the selected settings category is clipped: ok=%v rect=%+v", ok, r)
 	}
 }

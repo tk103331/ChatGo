@@ -13,17 +13,17 @@ import (
 const (
 	settingsGeneralTab = iota
 	settingsAppearanceTab
-	settingsQuickTab
 	settingsModelsTab
+	settingsToolsTab
 	settingsMemoryTab
 	settingsPromptsTab
-	settingsToolsTab
-	settingsVoiceTab
-	settingsComputerUseTab
 	settingsAgentsTab
 	settingsChannelsTab
 	settingsPluginsTab
 	settingsBrowserTab
+	settingsQuickTab
+	settingsVoiceTab
+	settingsComputerUseTab
 	settingsRemoteTab
 	settingsSystemTab
 	settingsExperimentalTab
@@ -40,17 +40,17 @@ type settingsTabMeta struct {
 var settingsTabMetas = []settingsTabMeta{
 	{"general", "通用"},
 	{"appearance", "外观"},
-	{"quick", "快捷入口"},
 	{"models", "模型"},
+	{"tools", "工具与审批"},
 	{"memory", "记忆"},
 	{"prompts", "提示词"},
-	{"tools", "工具与审批"},
-	{"voice", "语音"},
-	{"computeruse", "桌面自动化"},
 	{"agents", "Agent 接入"},
 	{"channels", "渠道"},
 	{"plugins", "插件"},
 	{"browser", "浏览器扩展"},
+	{"quick", "快捷入口"},
+	{"voice", "语音"},
+	{"computeruse", "桌面自动化"},
 	{"remote", "远程访问"},
 	{"system", "系统"},
 	{"experimental", "实验"},
@@ -95,6 +95,7 @@ func (cw *ChatWindow) openSettingsTab(id string) {
 
 type settingsState struct {
 	tab            int
+	category       int
 	prov           providerForm
 	group          groupForm
 	mcp            mcpForm
@@ -228,45 +229,52 @@ type confirmState struct {
 
 var mcpTypes = []string{"stdio", "sse", "streamable_http"}
 
-// settingsTabGroups places each settings page under a section heading in
-// the vertical navigation.
-var settingsTabGroups = map[string]string{
-	"general":      "基础",
-	"appearance":   "基础",
-	"quick":        "基础",
-	"models":       "模型与智能",
-	"memory":       "模型与智能",
-	"prompts":      "模型与智能",
-	"tools":        "工具与能力",
-	"voice":        "工具与能力",
-	"computeruse":  "工具与能力",
-	"agents":       "连接与扩展",
-	"channels":     "连接与扩展",
-	"plugins":      "连接与扩展",
-	"browser":      "连接与扩展",
-	"remote":       "系统与数据",
-	"system":       "系统与数据",
-	"experimental": "系统与数据",
-	"data":         "系统与数据",
+// settingsCategory is one top-level settings page and the leaf pages it
+// groups under its internal segmented navigation.
+type settingsCategory struct {
+	label string
+	tabs  []string // leaf tab ids, in display order
 }
 
-// settingsPage shows the settings page with grouped vertical navigation.
+var settingsCategories = []settingsCategory{
+	{"通用与外观", []string{"general", "appearance"}},
+	{"模型与智能", []string{"models", "tools", "memory", "prompts"}},
+	{"连接与扩展", []string{"agents", "channels", "plugins", "browser"}},
+	{"交互与自动化", []string{"quick", "voice", "computeruse"}},
+	{"系统与数据", []string{"remote", "system", "experimental", "data"}},
+}
 
+// categoryForTab returns the top-level category containing a leaf tab.
+func categoryForTab(tab int) int {
+	for ci, cat := range settingsCategories {
+		for _, id := range cat.tabs {
+			if settingsTabIndex(id) == tab {
+				return ci
+			}
+		}
+	}
+	return 0
+}
+
+// settingsPage shows the top-level settings categories in the sidebar and the
+// chosen category's leaf pages as segmented sub-navigation.
 func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
-	tabs := make([]kit.Tab, 0, len(settingsTabMetas))
-	for _, meta := range settingsTabMetas {
-		meta := meta
+	// A direct tab assignment (openSettingsTab, tests) selects its category.
+	cat := categoryForTab(cw.settings.tab)
+	cw.settings.category = cat
+	tabs := make([]kit.Tab, 0, len(settingsCategories))
+	for i, category := range settingsCategories {
+		i := i
 		tabs = append(tabs, kit.Tab{
-			Label: meta.label,
-			Group: settingsTabGroups[meta.id],
-			Panel: func() { cw.settingsTabPanel(c, meta.id) },
+			Label: category.label,
+			Panel: func() { cw.settingsCategoryPanel(c, i) },
 		})
 	}
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
 		mgo.Text(c, "设置").
 			FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Shrink(0)
-		res := kit.Tabs(c, &cw.settings.tab, tabs, kit.TabsOptions{
+		res := kit.Tabs(c, &cw.settings.category, tabs, kit.TabsOptions{
 			Vertical: true,
 			Label:    "设置分类",
 			NavWidth: 196,
@@ -276,6 +284,62 @@ func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 	cw.importDialog(c)
 	cw.acpRegistryDialog(c)
 	cw.modelRefreshDialog(c)
+}
+
+// settingsCategoryPanel renders one category: a segmented row for its leaf
+// pages above the chosen leaf page.
+func (cw *ChatWindow) settingsCategoryPanel(c *mgo.Context, catIndex int) {
+	if catIndex < 0 || catIndex >= len(settingsCategories) {
+		return
+	}
+	cat := settingsCategories[catIndex]
+	if categoryForTab(cw.settings.tab) != catIndex || !containsStr(cat.tabs, leafTabID(cw.settings.tab)) {
+		cw.settings.tab = settingsTabIndex(cat.tabs[0])
+	}
+	active := 0
+	for i, id := range cat.tabs {
+		if settingsTabIndex(id) == cw.settings.tab {
+			active = i
+			break
+		}
+	}
+	segments := make([]kit.Segment, len(cat.tabs))
+	for i, id := range cat.tabs {
+		segments[i] = kit.Segment{Label: settingsTabLabel(id)}
+	}
+	u := mcore.Density(c).Unit()
+	mgo.Column(c).Fill().Gap(u * 2).Children(func() {
+		mgo.Row(c).FillWidth().Padding(0, u).Children(func() {
+			width := min(float32(620), float32(len(cat.tabs))*140)
+			if r := kit.SegmentedControl(c, &active, segments, kit.SegmentedControlOptions{
+				Label: "设置子页", Equal: true,
+			}); r.Valid() {
+				r.Width(width)
+			}
+			if active >= 0 && active < len(cat.tabs) {
+				cw.settings.tab = settingsTabIndex(cat.tabs[active])
+			}
+		})
+		mgo.Column(c).Grow(1).MinHeight(0).Children(func() {
+			cw.settingsTabPanel(c, cat.tabs[active])
+		})
+	})
+}
+
+// leafTabID returns the meta id for a leaf tab index.
+func leafTabID(tab int) string {
+	if tab >= 0 && tab < len(settingsTabMetas) {
+		return settingsTabMetas[tab].id
+	}
+	return ""
+}
+
+// settingsTabLabel returns the visible label for a leaf tab id.
+func settingsTabLabel(id string) string {
+	if idx := settingsTabIndex(id); idx >= 0 && idx < len(settingsTabMetas) && settingsTabMetas[idx].id == id {
+		return settingsTabMetas[idx].label
+	}
+	return id
 }
 
 // settingsTabPanel draws the page a named settings tab holds.
