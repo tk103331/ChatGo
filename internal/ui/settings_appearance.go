@@ -13,57 +13,60 @@ import (
 	mcore "chatgo/internal/ui/uikit"
 )
 
-// appearanceTab changes the theme mode and color theme.
-
+// appearanceTab changes the theme mode, layout density and color theme.
 func (cw *ChatWindow) appearanceTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 2).MaxWidth(560).Children(func() {
-			mgo.Text(c, "外观").FontWeight(600)
-			mgo.Text(c, "主题模式").FontSize(small).TextColor(k.TextMuted)
-			mode := int(cw.themeMode)
-			kit.SegmentedControl(c, &mode, []kit.Segment{
-				{Label: "跟随系统"}, {Label: "浅色"}, {Label: "深色"},
-			}, kit.SegmentedControlOptions{Label: "主题模式", Equal: true})
-			if mcore.Mode(mode) != cw.themeMode {
-				cw.themeMode = mcore.Mode(mode)
-				cw.saveAppearance()
-			}
-			mgo.Text(c, "界面密度").FontWeight(600)
-			mgo.Text(c, "调整整体间距和控件高度；紧凑适合小屏幕，舒适留白更多。").
-				FontSize(small).TextColor(k.TextMuted)
-			densities := []mtheme.Density{mtheme.Compact, mtheme.DefaultDensity, mtheme.Comfortable}
-			densityIdx := 1
-			for i, d := range densities {
-				if d == cw.density {
-					densityIdx = i
-				}
-			}
-			kit.SegmentedControl(c, &densityIdx, []kit.Segment{
-				{Label: "紧凑"}, {Label: "默认"}, {Label: "舒适"},
-			}, kit.SegmentedControlOptions{Label: "界面密度", Equal: true})
-			if densities[densityIdx] != cw.density {
-				cw.density = densities[densityIdx]
-				cw.saveAppearance()
-				cw.toast("界面密度已更新", mcore.SeveritySuccess)
-			}
-			mgo.Text(c, "颜色主题").FontWeight(600)
-			mgo.Text(c, "每种颜色主题都提供浅色与深色两套配色，随「主题模式」自动切换。").
-				FontSize(small).TextColor(k.TextMuted)
-			mgo.Column(c).Gap(u * 2).FillWidth().Children(func() {
-				for i := 0; i < len(mtheme.Themes); i += 3 {
-					mgo.Row(c).Gap(u * 2).FillWidth().AlignItems(mgo.Start).Children(func() {
-						for j := i; j < i+3 && j < len(mtheme.Themes); j++ {
-							cw.colorThemeCard(c, mtheme.Themes[j])
-						}
-						for j := len(mtheme.Themes); j < i+3; j++ {
-							mgo.Box(c).Grow(1)
+		mgo.Column(c).Gap(u * 3).MaxWidth(640).Children(func() {
+			settingsGroup(c, "appearance:theme", "主题", "决定窗口的明暗模式与配色方案。",
+				func() {
+					mgo.Text(c, "主题模式").FontSize(small).TextColor(k.TextMuted)
+					mode := int(cw.themeMode)
+					kit.SegmentedControl(c, &mode, []kit.Segment{
+						{Label: "跟随系统"}, {Label: "浅色"}, {Label: "深色"},
+					}, kit.SegmentedControlOptions{Label: "主题模式", Equal: true})
+					if mcore.Mode(mode) != cw.themeMode {
+						cw.themeMode = mcore.Mode(mode)
+						cw.saveAppearance()
+					}
+					mgo.Text(c, "颜色主题").FontWeight(600)
+					mgo.Text(c, "每种颜色主题都提供浅色与深色两套配色，随「主题模式」自动切换。").
+						FontSize(small).TextColor(k.TextMuted)
+					mgo.Column(c).Gap(u * 2).FillWidth().Children(func() {
+						for i := 0; i < len(mtheme.Themes); i += 3 {
+							mgo.Row(c).Gap(u * 2).FillWidth().AlignItems(mgo.Start).Children(func() {
+								for j := i; j < i+3 && j < len(mtheme.Themes); j++ {
+									cw.colorThemeCard(c, mtheme.Themes[j])
+								}
+								for j := len(mtheme.Themes); j < i+3; j++ {
+									mgo.Box(c).Grow(1)
+								}
+							})
 						}
 					})
-				}
-			})
+				})
+
+			settingsGroup(c, "appearance:layout", "布局", "调整整体间距和控件高度；紧凑适合小屏幕，舒适留白更多。",
+				func() {
+					mgo.Text(c, "界面密度").FontSize(small).TextColor(k.TextMuted)
+					densities := []mtheme.Density{mtheme.Compact, mtheme.DefaultDensity, mtheme.Comfortable}
+					densityIdx := 1
+					for i, d := range densities {
+						if d == cw.density {
+							densityIdx = i
+						}
+					}
+					kit.SegmentedControl(c, &densityIdx, []kit.Segment{
+						{Label: "紧凑"}, {Label: "默认"}, {Label: "舒适"},
+					}, kit.SegmentedControlOptions{Label: "界面密度", Equal: true})
+					if densities[densityIdx] != cw.density {
+						cw.density = densities[densityIdx]
+						cw.saveAppearance()
+						cw.toast("界面密度已更新", mcore.SeveritySuccess)
+					}
+				})
 		})
 	})
 }
@@ -133,34 +136,39 @@ func (cw *ChatWindow) systemTab(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 2).MaxWidth(560).Children(func() {
-			mgo.Text(c, "系统").FontWeight(600)
-			if kit.SwitchRow(c, &cw.cfg.ShowTrayIcon, "显示托盘图标", kit.SwitchRowOptions{
-				Hint: "在系统托盘 / 菜单栏显示 ChatGo 图标。点击图标打开程序，右键菜单可快速新建会话并进入最近会话。",
-			}).Changed() {
-				cw.saveSystemSettings()
-			}
-			if kit.SwitchRow(c, &cw.cfg.RunInBackground, "允许后台运行（关闭窗口时最小化到托盘）", kit.SwitchRowOptions{
-				Hint: "关闭窗口时不退出程序，而是隐藏到托盘继续后台运行（自动启用托盘图标）。",
-			}).Changed() {
-				cw.saveSystemSettings()
-			}
-			cw.proxyCard(c)
-			mgo.Text(c, "更新").FontWeight(600)
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				if kit.Button(c, "检查更新", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
-					updater.CheckForUpdates()
+		mgo.Column(c).Gap(u * 3).MaxWidth(640).Children(func() {
+			settingsGroup(c, "system:startup", "启动与后台", "控制托盘图标以及关闭窗口后的行为。", func() {
+				if kit.SwitchRow(c, &cw.cfg.ShowTrayIcon, "显示托盘图标", kit.SwitchRowOptions{
+					Hint: "在系统托盘 / 菜单栏显示 ChatGo 图标。点击图标打开程序，右键菜单可快速新建会话并进入最近会话。",
+				}).Changed() {
+					cw.saveSystemSettings()
 				}
-				mgo.Text(c, "通过 MyGo Updater 从官方发布自动更新，仅在打包安装后的应用中可用。").
-					FontSize(small).TextColor(k.TextMuted)
+				if kit.SwitchRow(c, &cw.cfg.RunInBackground, "允许后台运行（关闭窗口时最小化到托盘）", kit.SwitchRowOptions{
+					Hint: "关闭窗口时不退出程序，而是隐藏到托盘继续后台运行（自动启用托盘图标）。",
+				}).Changed() {
+					cw.saveSystemSettings()
+				}
 			})
-			mgo.Text(c, "关于").FontWeight(600)
-			mgo.Row(c).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-				mgo.Icon(c, assets.BrandMark()).Size(48, 48).TextColor(k.Accent)
-				mgo.Column(c).Gap(u / 2).Children(func() {
-					mgo.Text(c, "ChatGo").FontWeight(600)
-					mgo.Text(c, "版本 "+cw.appVersion()).FontSize(small).TextColor(k.TextMuted)
-					mgo.Text(c, "MyGo 原生 UI · MIT 许可").FontSize(small).TextColor(k.TextMuted)
+
+			settingsGroup(c, "system:network", "网络代理", "模型请求、插件下载、渠道和远程 MCP 的出站网络。", func() {
+				cw.proxyCard(c)
+			})
+
+			settingsGroup(c, "system:update", "更新", "通过 MyGo Updater 从官方发布自动更新，仅在打包安装后的应用中可用。",
+				func() {
+					if kit.Button(c, "检查更新", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+						updater.CheckForUpdates()
+					}
+				})
+
+			settingsGroup(c, "system:about", "关于", "", func() {
+				mgo.Row(c).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
+					mgo.Icon(c, assets.BrandMark()).Size(48, 48).TextColor(k.Accent)
+					mgo.Column(c).Gap(u / 2).Children(func() {
+						mgo.Text(c, "ChatGo").FontWeight(600)
+						mgo.Text(c, "版本 "+cw.appVersion()).FontSize(small).TextColor(k.TextMuted)
+						mgo.Text(c, "MyGo 原生 UI · MIT 许可").FontSize(small).TextColor(k.TextMuted)
+					})
 				})
 			})
 		})

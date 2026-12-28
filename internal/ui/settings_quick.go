@@ -23,10 +23,6 @@ func (cw *ChatWindow) quickPanelSection(c *mgo.Context) {
 	qp := &cw.cfg.QuickPanel
 	qp.Ensure()
 	mgo.Column(c).Gap(u * 2).Children(func() {
-		mgo.Text(c, "快捷任务浮窗").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
-		mgo.Text(c, "在任意应用里按 "+cw.quickPanelShortcut()+
-			" 打开浮窗：自动带入选中的文本、剪贴板里的目录或当前工作区，选择 Agent、项目与模型后输入指令即可执行。").
-			FontSize(small).TextColor(k.TextMuted)
 		cw.quickPanelShortcutRow(c)
 		if kit.SwitchRow(c, qp.Enabled, "启用浮窗（替代原来的紧凑窗口）", kit.SwitchRowOptions{}).Changed() {
 			cw.applyQuickPanelSetting()

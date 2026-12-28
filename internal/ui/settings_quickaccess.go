@@ -14,27 +14,27 @@ import (
 // quickAccessTab combines the compact quick-chat window and the global quick
 // task panel: both are opened by shortcuts and share the same settings page.
 func (cw *ChatWindow) quickAccessTab(c *mgo.Context) {
-	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 		mgo.Column(c).Gap(u * 3).MaxWidth(720).Children(func() {
-			cw.quickChatSection(c)
-			mgo.Box(c).FillWidth().Height(1).Background(k.Border)
-			cw.quickPanelSection(c)
+			settingsGroup(c, "quick:chat", "快捷对话（紧凑窗口）",
+				"按全局快捷键打开紧凑对话窗口，快速开始或继续一次聊天。",
+				func() { cw.quickChatBody(c) })
+			settingsGroup(c, "quick:panel", "快捷任务浮窗",
+				"在任意应用里按 "+cw.quickPanelShortcut()+
+					" 打开浮窗：自动带入选中的文本、剪贴板里的目录或当前工作区，选择 Agent、项目与模型后输入指令即可执行。",
+				func() { cw.quickPanelSection(c) })
 		})
 	})
 }
 
 // quickChatSection configures the compact window shortcut and its open mode.
-func (cw *ChatWindow) quickChatSection(c *mgo.Context) {
+func (cw *ChatWindow) quickChatBody(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	f := &cw.settings.shortcut
 	mgo.Column(c).Gap(u * 2).Children(func() {
-		mgo.Text(c, "快捷对话（紧凑窗口）").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
-		mgo.Text(c, "按全局快捷键打开紧凑对话窗口，快速开始或继续一次聊天。").
-			FontSize(small).TextColor(k.TextMuted)
 		if f.err != "" {
 			mgo.Text(c, f.err).TextColor(k.Danger).FontSize(small)
 		}

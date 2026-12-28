@@ -36,7 +36,6 @@ func (cw *ChatWindow) proxyCard(c *mgo.Context) {
 		cw.settings.proxy.url = cw.cfg.Proxy.URL
 	}
 
-	mgo.Text(c, "网络代理").FontWeight(600)
 	enabled := cw.cfg.Proxy.Enabled
 	if kit.SwitchRow(c, &enabled, "使用网络代理", kit.SwitchRowOptions{
 		Hint: "模型请求、模型列表、插件市场下载、渠道消息、远程 MCP 服务与版本检查走此代理；本地地址（127.0.0.1、localhost 等）始终直连。关闭时沿用系统环境变量 HTTP_PROXY / HTTPS_PROXY。",

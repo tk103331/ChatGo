@@ -38,6 +38,7 @@ func (cw *ChatWindow) computerUseTab(c *mgo.Context) {
 			mgo.Text(c, "桌面自动化（Computer Use）").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
 			mgo.Text(c, "所有点击/输入/滚动等操作都会经过工具审批；无人值守任务会被拒绝执行。").FontSize(caption).TextColor(k.TextMuted)
 			cardShell(c, "cu:status", func() {
+				mgo.Text(c, "状态与权限").FontWeight(600).FontSize(caption)
 				mgo.Row(c).FillWidth().Gap(u * 2).Wrap().Children(func() {
 					cuTag(c, "平台", str("platform"))
 					cuTag(c, "辅助功能", str("accessibility"))

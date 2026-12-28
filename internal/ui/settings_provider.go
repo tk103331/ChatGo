@@ -56,6 +56,7 @@ func (cw *ChatWindow) providersTab(c *mgo.Context) {
 			if len(cw.cfg.Providers) == 0 {
 				cw.providerEmptyState(c)
 			} else {
+				settingsFormLabel(c, "模型服务")
 				for i := range cw.cfg.Providers {
 					cw.providerCard(c, i)
 				}
@@ -151,6 +152,7 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	changed := false
 	mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
+		settingsFormLabel(c, "连接")
 		if r := kit.TextInput(c, &f.name, kit.TextInputOptions{Label: "名称", Placeholder: "Provider 名称", ReadOnly: f.preset}); r.Changed() {
 			changed = true
 		}
@@ -181,19 +183,9 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 		if r := kit.TextInput(c, &f.baseURL, kit.TextInputOptions{Label: "Base URL", Placeholder: "Base URL"}); r.Changed() {
 			changed = true
 		}
-		if r := kit.TextInput(c, &f.budget, kit.TextInputOptions{
-			Label: "月度预算（USD，可选）", Placeholder: "月度预算 USD（可选），例如 20",
-		}); r.Changed() {
-			changed = true
-		}
-		if r := kit.TextInput(c, &f.contextWindow, kit.TextInputOptions{
-			Label: "上下文窗口覆盖（tokens，可选）", Placeholder: "上下文窗口覆盖 tokens（可选，留空用能力表）",
-		}); r.Changed() {
-			changed = true
-		}
 		if f.editing >= 0 && f.editing < len(cw.cfg.Providers) && cw.cfg.Providers[f.editing].OAuth != nil {
 			p := cw.cfg.Providers[f.editing]
-			mgo.Text(c, "OAuth 登录").FontWeight(600)
+			settingsFormLabel(c, "OAuth 登录")
 			mgo.Text(c, providerOAuthStatus(p)).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
 			if f.oauthStatus != "" {
 				mgo.Text(c, f.oauthStatus).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
@@ -252,6 +244,17 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 				}
 			}
 		})
+		settingsFormLabel(c, "配额与能力")
+		if r := kit.TextInput(c, &f.budget, kit.TextInputOptions{
+			Label: "月度预算（USD，可选）", Placeholder: "月度预算 USD（可选），例如 20",
+		}); r.Changed() {
+			changed = true
+		}
+		if r := kit.TextInput(c, &f.contextWindow, kit.TextInputOptions{
+			Label: "上下文窗口覆盖（tokens，可选）", Placeholder: "上下文窗口覆盖 tokens（可选，留空用能力表）",
+		}); r.Changed() {
+			changed = true
+		}
 		mgo.Row(c).Grow(0).Gap(u).AlignItems(mgo.Center).Children(func() {
 			if kit.Button(c, "测试模型", kit.ButtonOptions{
 				Variant: kit.Secondary, Icon: icons.Must("globe"),

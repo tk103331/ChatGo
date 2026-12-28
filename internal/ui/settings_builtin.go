@@ -21,6 +21,7 @@ func (cw *ChatWindow) builtinTab(c *mgo.Context) {
 			mgo.Text(c, "工具").
 				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
 			cw.toolApprovalSection(c)
+			settingsFormLabel(c, "内置工具")
 			if len(cw.cfg.BuiltinTools) == 0 {
 				mgo.Text(c, "暂无工具").TextColor(k.TextMuted).
 					FontSize(mcore.FontSize(c, mtheme.CaptionSize))

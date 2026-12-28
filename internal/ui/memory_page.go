@@ -88,9 +88,6 @@ func (cw *ChatWindow) memoryTab(c *mgo.Context) {
 				}
 			})
 			kit.TextInput(c, &cw.memPage.query, kit.TextInputOptions{Label: "搜索记忆", Placeholder: "搜索记忆内容 / 类型 / 标签"})
-			if cw.memPage.status != "" {
-				mgo.Text(c, cw.memPage.status).FontSize(caption).TextColor(k.TextMuted)
-			}
 			if len(items) == 0 {
 				mgo.Text(c, "没有记忆。可以在对话中说「记住：……」或让 Agent 调用 memory 工具。").FontSize(caption).TextColor(k.TextMuted)
 				return
