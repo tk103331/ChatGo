@@ -79,6 +79,3 @@ func linuxPrimary() string {
 	}
 	return ""
 }
-
-// SecureInputEnabled is only meaningful on macOS.
-func SecureInputEnabled() bool { return false }

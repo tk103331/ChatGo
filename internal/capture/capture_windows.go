@@ -68,6 +68,3 @@ func pressCtrlC() {
 	procKeybdEvent.Call(vkC, 0, keyeventfKeyUp, 0)
 	procKeybdEvent.Call(vkControl, 0, keyeventfKeyUp, 0)
 }
-
-// SecureInputEnabled is only meaningful on macOS.
-func SecureInputEnabled() bool { return false }
