@@ -3,6 +3,9 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,7 +16,6 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
-	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -22,32 +24,31 @@ import (
 func (cw *ChatWindow) mcpTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Column(c).Grow(1).MinWidth(0).MinHeight(0).Gap(u * 2).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 2).Children(func() {
-			in := kit.SearchInput(c, &cw.mcp.myQuery, kit.SearchInputOptions{Placeholder: "搜索服务", Label: "搜索服务"})
-			in.Element.Grow(1).MaxWidth(420)
-			mgo.Spacer(c)
-			if kit.Button(c, "导入", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("arrow-down")}).Clicked() {
-				cw.openImportDialog(importMCP)
-			}
-			if kit.Button(c, "新增服务", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-				cw.clearMCPForm()
-				cw.mcp.editorOpen = true
-			}
-		})
+	mgo.Column(c).Grow(1).MinWidth(0).MinHeight(0).Gap(u * 2.5).Children(func() {
 		if len(cw.cfg.MCPServers) == 0 {
 			cw.mcpEmptyState(c)
 			return
 		}
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u * 1.5).Children(func() {
+			in := kit.SearchInput(c, &cw.mcp.myQuery, kit.SearchInputOptions{Placeholder: "搜索服务、主机、命令或工具", Label: "搜索服务"})
+			in.Element.Grow(1).MinWidth(180)
+			if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+				in.Input.Focus()
+			}
+			kit.SegmentedControl(c, &cw.mcp.filter, []kit.Segment{{Label: "全部"}, {Label: "已连接"}, {Label: "未连接"}, {Label: "异常"}, {Label: "已禁用"}}, kit.SegmentedControlOptions{Label: "服务状态"})
+			if (cw.mcp.filter != 0 || cw.mcp.myQuery != "") && kit.Button(c, "重置", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.mcp.filter, cw.mcp.myQuery = 0, ""
+			}
+		})
 		items := cw.filteredMCPServers()
 		if len(items) == 0 {
-			mgo.Text(c, "没有匹配的服务").TextColor(k.TextMuted)
+			emptyFilterHint(c, "没有匹配的服务")
 			return
 		}
 		mgo.Text(c, fmt.Sprintf("共 %d 个服务", len(items))).TextColor(k.TextMuted).
 			FontSize(mcore.FontSize(c, mtheme.CaptionSize))
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			cardRows(c, 2, len(items), func(i int) { cw.mcpServerCard(c, items[i]) })
+			cardRows(c, managementColumns(c), len(items), func(i int) { cw.mcpServerCard(c, items[i]) })
 		})
 	})
 }
@@ -74,23 +75,53 @@ func (cw *ChatWindow) mcpEmptyState(c *mgo.Context) {
 // filteredMCPServers returns indices of configured servers matching the search query.
 
 func (cw *ChatWindow) filteredMCPServers() []int {
-	q := strings.ToLower(strings.TrimSpace(cw.mcp.myQuery))
-	if q == "" {
-		out := make([]int, len(cw.cfg.MCPServers))
-		for i := range cw.cfg.MCPServers {
-			out[i] = i
-		}
-		return out
-	}
+	words := strings.Fields(strings.ToLower(cw.mcp.myQuery))
 	var out []int
 	for i, s := range cw.cfg.MCPServers {
-		if strings.Contains(strings.ToLower(s.Name), q) ||
-			strings.Contains(strings.ToLower(s.Command), q) ||
-			strings.Contains(strings.ToLower(s.URL), q) {
-			out = append(out, i)
+		st, ok := cw.mcpManager.GetServerStatus(s.Name)
+		connected, failed := ok && st.Status == "initialized", ok && st.Status == "error"
+		switch cw.mcp.filter {
+		case 1:
+			if !connected {
+				continue
+			}
+		case 2:
+			if connected || failed || !s.Enabled {
+				continue
+			}
+		case 3:
+			if !failed {
+				continue
+			}
+		case 4:
+			if s.Enabled {
+				continue
+			}
 		}
+		if len(words) > 0 {
+			fields := []string{s.Name, string(s.Type), mcpServerSummary(s)}
+			if connected {
+				for _, tool := range st.Tools {
+					fields = append(fields, tool.Name, tool.Description)
+				}
+			}
+			if !matchesAllWords(words, fields...) {
+				continue
+			}
+		}
+		out = append(out, i)
 	}
 	return out
+}
+
+func mcpServerSummary(s config.MCPServer) string {
+	if s.Command != "" {
+		return s.Command
+	}
+	if u, err := url.Parse(s.URL); err == nil && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	return ""
 }
 
 func (cw *ChatWindow) mcpServerCard(c *mgo.Context, i int) {
@@ -109,65 +140,79 @@ func (cw *ChatWindow) mcpServerCard(c *mgo.Context, i int) {
 	if connected {
 		tools = len(st.Tools)
 	}
-	detail := strings.TrimSpace(s.Command + " " + strings.Join(s.Args, " "))
-	if s.Command == "" {
-		detail = strings.TrimSpace(s.URL)
-	}
+	detail := mcpServerSummary(s)
+	pending := cw.mcp.pending[s.Name]
 	cardShell(c, "mcp:"+s.Name, func() {
 		cardTitleRow(c, func() {
 			if svg := assets.MCPLogo(); svg != nil {
 				mgo.Icon(c, svg).Size(18, 18).TextColor(k.Text).Shrink(0)
 			}
 			cardTitle(c, s.Name)
-			if status == kit.StatusError && note != "" {
+			switch {
+			case status == kit.StatusError && note != "":
 				b := mgo.ButtonBase(c.Key("mcp:err:" + s.Name)).Label("查看错误").Shrink(0).
 					AlignItems(mgo.Center).Padding(u / 2).Radius(mtheme.ControlRadius).
 					Cursor(mgo.CursorPointer).Tooltip("点击查看错误")
 				if b.Hovered() {
 					b.Background(k.SurfaceHover)
 				}
-				b.Children(func() { kit.StatusIndicator(c, status, kit.StatusIndicatorOptions{}) })
+				b.Children(func() { kit.StatusIndicator(c, status, kit.StatusIndicatorOptions{Label: "初始化失败"}) })
 				if b.Clicked() {
 					cw.mcp.errServer = s.Name
 					cw.mcp.errMsg = note
 					cw.mcp.errOpen = true
 				}
-			} else {
-				kit.StatusIndicator(c, status, kit.StatusIndicatorOptions{}).Shrink(0)
+			case pending:
+				kit.StatusIndicator(c, kit.StatusBusy, kit.StatusIndicatorOptions{Label: "连接中"}).Shrink(0)
+			case connected:
+				kit.StatusIndicator(c, kit.StatusSuccess, kit.StatusIndicatorOptions{Label: "已连接"}).Shrink(0)
+			case !s.Enabled:
+				uiTag(c, "已禁用")
+			default:
+				uiTag(c, "未连接")
 			}
 		})
 		cardMetaRow(c, func() {
-			agentTag(c, mcpTypeLabel(typ))
-			if s.Enabled {
-				agentTag(c, "已启用")
-			} else {
-				mgo.Text(c, "已禁用").FontSize(caption).TextColor(k.TextMuted).
-					Padding(0, u*1.5).Radius(mtheme.ControlRadius).Border(mtheme.BorderWidth, k.Border).SingleLine()
+			uiTag(c, mcpTypeLabel(typ))
+			if detail != "" {
+				mgo.Text(c, detail).TextColor(k.TextMuted).
+					FontSize(caption).Font(mtheme.MonoFont).MinWidth(0).SingleLine().Ellipsis("…")
 			}
 		})
-		if detail != "" {
-			mgo.Text(c, detail).TextColor(k.TextMuted).
-				FontSize(caption).Font(mtheme.MonoFont).MinWidth(0).SingleLine().Ellipsis("…")
-		}
 		cardActionRow(c, func() {
 			if tools > 0 {
-				if kit.Button(c, "工具 ("+strconv.Itoa(tools)+")", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+				if kit.Button(c, "工具 ("+strconv.Itoa(tools)+")", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 					cw.openMCPTools(s.Name)
 				}
 			}
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if s.Source == "" && kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Disabled: pending}).Clicked() {
 				cw.loadMCPForm(i)
 				cw.mcp.editorOpen = true
 			}
 			if connected {
-				if kit.Button(c, "断开", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
-					_ = cw.mcpManager.manager.DisconnectServer(s.Name)
+				if kit.Button(c, "断开", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					if err := cw.mcpManager.DisconnectServer(s.Name); err != nil {
+						cw.toastErrorDetail("断开失败", err.Error())
+						return
+					}
+					cw.clientDirty.Store(true)
 					cw.toast("已断开 "+s.Name, mcore.SeverityInfo)
 				}
-			} else if kit.Button(c, "初始化", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
-				cw.initMCPServer(s.Name)
+			} else {
+				label := "初始化"
+				if status == kit.StatusError {
+					label = "重试"
+				}
+				if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Secondary, Loading: pending}).Clicked() {
+					cw.initMCPServer(s.Name)
+				}
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if s.Source != "" {
+				mgo.Spacer(c)
+				uiTag(c, "来自插件 · "+s.Source)
+				return
+			}
+			if cardDeleteButton(c, pending).Clicked() {
 				cw.deleteMCPServer(s.Name)
 			}
 		})
@@ -182,6 +227,7 @@ func (cw *ChatWindow) openMCPTools(name string) {
 		return
 	}
 	cw.mcp.toolsServer = name
+	cw.mcp.toolQuery = ""
 	cw.mcp.tools = append([]mcp.MCPTool(nil), st.Tools...)
 	cw.mcp.toolsOpen = true
 }
@@ -220,6 +266,11 @@ func (cw *ChatWindow) mcpToolsDialog(c *mgo.Context) {
 	kit.Dialog(c, &cw.mcp.toolsOpen, kit.DialogOptions{
 		Title: cw.mcp.toolsServer + " · 工具 (" + strconv.Itoa(len(cw.mcp.tools)) + ")",
 		Width: 640,
+		Header: func() {
+			in := kit.SearchInput(c, &cw.mcp.toolQuery, kit.SearchInputOptions{Label: "搜索工具", Placeholder: "搜索工具名称或说明"})
+			in.Element.FillWidth()
+			mcore.AutoFocus(c, in.Input)
+		},
 	}, func() {
 		mgo.Scroll(c).MaxHeight(420).Children(func() {
 			mgo.Column(c).Gap(u * 2).Children(func() {
@@ -227,7 +278,13 @@ func (cw *ChatWindow) mcpToolsDialog(c *mgo.Context) {
 					mgo.Text(c, "该服务器没有可用工具").TextColor(k.TextMuted)
 					return
 				}
+				words := strings.Fields(strings.ToLower(cw.mcp.toolQuery))
+				found := false
 				for _, tl := range cw.mcp.tools {
+					if !matchesAllWords(words, tl.Name, tl.Description) {
+						continue
+					}
+					found = true
 					tl := tl
 					open := mgo.Local(c.Root(), "mcp.tool:"+cw.mcp.toolsServer+":"+tl.Name, func() bool { return false })
 					kit.Collapsible(c, open, kit.CollapsibleOptions{
@@ -272,6 +329,9 @@ func (cw *ChatWindow) mcpToolsDialog(c *mgo.Context) {
 						})
 					})
 				}
+				if !found {
+					mgo.Text(c, "没有匹配的工具").TextColor(k.TextMuted)
+				}
 			})
 		})
 	})
@@ -279,15 +339,23 @@ func (cw *ChatWindow) mcpToolsDialog(c *mgo.Context) {
 
 func (cw *ChatWindow) initMCPServer(name string) {
 	s, ok := cw.findMCPServer(name)
-	if !ok {
+	if !ok || cw.mcp.pending[name] {
 		return
+	}
+	if cw.mcp.pending == nil {
+		cw.mcp.pending = map[string]bool{}
+	}
+	cw.mcp.pending[name] = true
+	if s.Type == "" {
+		s.Type = config.MCPServerTypeStdIO
 	}
 	go func() {
 		status, err := cw.mcpManager.manager.InitializeServer(s)
 		cw.postMain(func() {
+			delete(cw.mcp.pending, name)
 			switch {
 			case err != nil:
-				cw.toast("初始化失败："+err.Error(), mcore.SeverityError)
+				cw.toastErrorDetail(name+" 初始化失败", err.Error())
 			default:
 				cw.toast(fmt.Sprintf("%s 初始化成功（%d 个工具）", name, len(status.Tools)), mcore.SeveritySuccess)
 			}
@@ -307,14 +375,20 @@ func (cw *ChatWindow) findMCPServer(name string) (config.MCPServer, bool) {
 
 func (cw *ChatWindow) deleteMCPServer(name string) {
 	cw.askConfirm("删除 MCP 服务器", "确定删除「"+name+"」？", func() {
-		_ = cw.mcpManager.manager.DisconnectServer(name)
-		for i, s := range cw.cfg.MCPServers {
-			if s.Name == name {
-				cw.cfg.MCPServers = append(cw.cfg.MCPServers[:i], cw.cfg.MCPServers[i+1:]...)
-				break
-			}
+		old := cw.cfg.MCPServers
+		idx := slices.IndexFunc(old, func(s config.MCPServer) bool { return s.Name == name })
+		if idx < 0 {
+			return
 		}
-		_ = config.SaveConfig(cw.cfg)
+		cw.cfg.MCPServers = slices.Delete(slices.Clone(old), idx, idx+1)
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.cfg.MCPServers = old
+			cw.toastErrorDetail("删除 MCP 服务失败", err.Error())
+			return
+		}
+		_ = cw.mcpManager.DisconnectServer(name)
+		cw.clearMCPForm()
+		cw.mcp.editorOpen = false
 		cw.clientDirty.Store(true)
 		cw.toast("已删除 "+name, mcore.SeveritySuccess)
 	})
@@ -391,6 +465,9 @@ func (cw *ChatWindow) mcpFormFields(c *mgo.Context) {
 			})
 		}
 		if f.editing >= 0 && f.editing < len(cw.cfg.MCPServers) {
+			if old := cw.cfg.MCPServers[f.editing]; old.OAuth != nil && (old.URL != strings.TrimSpace(f.url) || f.typ == "stdio") {
+				mgo.Text(c, "更换服务地址或改用本地命令后，将移除原地址的 OAuth 配置。").TextColor(k.Danger).FontSize(caption)
+			}
 			status, note := mcpStatus(cw, cw.cfg.MCPServers[f.editing].Name)
 			mgo.Divider(c)
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
@@ -410,7 +487,7 @@ func (cw *ChatWindow) loadMCPForm(i int) {
 	if typ == "" {
 		typ = "stdio"
 	}
-	timeout := "30"
+	timeout := ""
 	if s.TimeoutSeconds > 0 {
 		timeout = fmt.Sprintf("%d", s.TimeoutSeconds)
 	}
@@ -427,6 +504,13 @@ func (cw *ChatWindow) clearMCPForm() {
 
 func (cw *ChatWindow) saveMCP() bool {
 	f := &cw.settings.mcp
+	f.name = strings.TrimSpace(f.name)
+	for i, server := range cw.cfg.MCPServers {
+		if i != f.editing && server.Name == f.name {
+			cw.fail("已有同名 MCP 服务，请换一个名称")
+			return false
+		}
+	}
 	if strings.TrimSpace(f.name) == "" {
 		cw.fail("名称不能为空")
 		return false
@@ -445,22 +529,55 @@ func (cw *ChatWindow) saveMCP() bool {
 			cw.fail("该类型需要 URL")
 			return false
 		}
-		s.URL = f.url
-		s.Headers = kvMap(f.headers)
-		_, _ = fmt.Sscanf(strings.TrimSpace(f.timeout), "%d", &s.TimeoutSeconds)
-	}
-	if f.editing >= 0 && f.editing < len(cw.cfg.MCPServers) {
-		old := cw.cfg.MCPServers[f.editing].Name
-		cw.cfg.MCPServers[f.editing] = s
-		if old != s.Name {
-			_ = cw.mcpManager.manager.DisconnectServer(old)
+		s.URL = strings.TrimSpace(f.url)
+		u, err := url.Parse(s.URL)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			cw.fail("请输入完整的 HTTP 或 HTTPS 服务地址")
+			return false
 		}
+		s.Headers = kvMap(f.headers)
+		if value := strings.TrimSpace(f.timeout); value != "" {
+			s.TimeoutSeconds, err = strconv.Atoi(value)
+			if err != nil || s.TimeoutSeconds < 0 {
+				cw.fail("超时秒数应为非负整数")
+				return false
+			}
+		}
+	}
+	before, idx := slices.Clone(cw.cfg.MCPServers), f.editing
+	var disconnect string
+	if f.editing >= 0 && f.editing < len(cw.cfg.MCPServers) {
+		old := before[idx]
+		if old.Type == "" {
+			old.Type = config.MCPServerTypeStdIO
+		}
+		if old.URL == s.URL {
+			s.OAuth = old.OAuth
+		}
+		if !reflect.DeepEqual(old, s) {
+			disconnect = old.Name
+		}
+		cw.cfg.MCPServers[f.editing] = s
 	} else {
 		cw.cfg.MCPServers = append(cw.cfg.MCPServers, s)
 		f.editing = len(cw.cfg.MCPServers) - 1
 	}
-	_ = config.SaveConfig(cw.cfg)
-	cw.toast("已保存 MCP 服务器 "+s.Name, mcore.SeveritySuccess)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.MCPServers, f.editing = before, idx
+		cw.toastErrorDetail("保存 MCP 服务失败", err.Error())
+		return false
+	}
+	if idx < 0 {
+		cw.mcp.myQuery, cw.mcp.filter, cw.mcp.tabSel = "", 0, 0
+	}
+	if disconnect != "" {
+		_ = cw.mcpManager.DisconnectServer(disconnect)
+	}
+	if s.Enabled && disconnect != "" {
+		cw.toastWithAction("已保存 "+s.Name+"，重新连接后生效", mcore.SeveritySuccess, "重新连接", func() { cw.initMCPServer(s.Name) })
+	} else {
+		cw.toast("已保存 MCP 服务器 "+s.Name, mcore.SeveritySuccess)
+	}
 	cw.clientDirty.Store(true)
 	return true
 }
@@ -470,16 +587,7 @@ func (cw *ChatWindow) deleteMCP() {
 	if f.editing < 0 || f.editing >= len(cw.cfg.MCPServers) {
 		return
 	}
-	idx := f.editing
-	name := cw.cfg.MCPServers[idx].Name
-	cw.askConfirm("删除 MCP 服务器", "确定删除「"+name+"」？", func() {
-		_ = cw.mcpManager.manager.DisconnectServer(name)
-		cw.cfg.MCPServers = append(cw.cfg.MCPServers[:idx], cw.cfg.MCPServers[idx+1:]...)
-		_ = config.SaveConfig(cw.cfg)
-		cw.clearMCPForm()
-		cw.mcp.editorOpen = false
-		cw.clientDirty.Store(true)
-	})
+	cw.deleteMCPServer(cw.cfg.MCPServers[f.editing].Name)
 }
 
 func splitLines(s string) []string {
@@ -579,6 +687,8 @@ func mcpStatus(cw *ChatWindow, name string) (kit.Status, string) {
 			note = st.Error.Error()
 		}
 		return kit.StatusError, note
+	case "disconnected":
+		return kit.StatusOffline, "已断开"
 	default:
 		return kit.StatusBusy, st.Status
 	}
@@ -587,6 +697,9 @@ func mcpStatus(cw *ChatWindow, name string) (kit.Status, string) {
 // askDeleteConversation opens the delete confirmation for a conversation.
 
 type mcpState struct {
+	filter         int
+	toolQuery      string
+	pending        map[string]bool
 	tabSel         int
 	editorOpen     bool
 	myQuery        string

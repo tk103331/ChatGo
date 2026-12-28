@@ -238,10 +238,10 @@ func (cw *ChatWindow) extractMemories(conv *models.Conversation, user, assistant
 
 // indexMemoryEmbeddings computes and stores vectors for memories when an
 // embedding provider is configured.
-func (cw *ChatWindow) indexMemoryEmbeddings(ctx context.Context, items []memstore.Memory) {
+func (cw *ChatWindow) indexMemoryEmbeddings(ctx context.Context, items []memstore.Memory) error {
 	client := cw.embeddingClient()
 	if client == nil || len(items) == 0 {
-		return
+		return nil
 	}
 	texts := make([]string, 0, len(items))
 	targets := make([]memstore.Memory, 0, len(items))
@@ -253,39 +253,56 @@ func (cw *ChatWindow) indexMemoryEmbeddings(ctx context.Context, items []memstor
 		targets = append(targets, m)
 	}
 	if len(texts) == 0 {
-		return
+		return nil
 	}
 	vecs, err := client.Embed(ctx, texts)
 	if err != nil {
 		log.Printf("[memory] embed: %v", err)
-		return
+		return err
+	}
+	if len(vecs) != len(targets) {
+		return fmt.Errorf("返回的向量数量与记忆数量不一致")
 	}
 	for i, v := range vecs {
-		if i < len(targets) {
-			_ = cw.memStore.SetEmbedding(targets[i].ID, client.Model, v)
+		if len(v) == 0 {
+			return fmt.Errorf("向量为空")
+		}
+		if err := cw.memStore.SetEmbeddingFor(targets[i], client.Model, v); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 // backfillMemoryEmbeddings vectors memories that lack embeddings in batches.
-func (cw *ChatWindow) backfillMemoryEmbeddings(ctx context.Context) {
+func (cw *ChatWindow) backfillMemoryEmbeddings(ctx context.Context) error {
 	client := cw.embeddingClient()
 	if client == nil || cw.memStore == nil {
-		return
+		return nil
 	}
 	for round := 0; round < 10; round++ {
 		missing, err := cw.memStore.AllMissingEmbedding(client.Model, 32)
 		if err != nil || len(missing) == 0 {
-			return
+			return err
 		}
-		cw.indexMemoryEmbeddings(ctx, missing)
+		if err := cw.indexMemoryEmbeddings(ctx, missing); err != nil {
+			return err
+		}
 		if len(missing) < 32 {
-			return
+			return nil
 		}
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 	}
+	remaining, err := cw.memStore.AllMissingEmbedding(client.Model, 1)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		return fmt.Errorf("本批处理已结束，仍有缺失向量，请再次重建")
+	}
+	return nil
 }
 
 // consolidateMemories runs cleanup/merge, optionally using the tool model for

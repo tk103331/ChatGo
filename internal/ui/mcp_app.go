@@ -367,20 +367,13 @@ func (cw *ChatWindow) mcpAppCallbacks(convID string) mcp.AppCallbacks {
 		},
 		PostMessage: func(text string) error {
 			cw.postMain(func() {
-				if cw.cur != nil && cw.cur.ID == convID {
-					if strings.TrimSpace(cw.draft) != "" {
-						cw.draft = strings.TrimRight(cw.draft, "\n") + "\n\n" + text
-					} else {
-						cw.draft = text
-					}
-					cw.invalidate()
+				if !cw.appendDraftResult(convID, text) {
+					return
+				}
+				if cw.draftOwner() == convID {
 					cw.toast("应用已把消息填入输入框，确认后发送", mcore.SeverityInfo)
 					return
 				}
-				if cw.drafts == nil {
-					cw.drafts = map[string]string{}
-				}
-				cw.drafts[convID] = text
 				cw.toast("应用已把消息备好，切回该会话即可发送", mcore.SeverityInfo)
 			})
 			return nil

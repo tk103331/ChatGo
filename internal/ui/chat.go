@@ -86,7 +86,10 @@ func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 				tab := cw.center.activeTab()
 				active = tab != nil && &tab.msgList == list
 			}
-			list.findBar(c, msgs, active)
+			list.findBar(c, msgs, active, func(query string) {
+				cw.searchHistory(query)
+				cw.jump.restoreID = list.convID
+			})
 			nav := list.nav.update(msgs)
 			messageList := func() {
 				res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
@@ -198,14 +201,14 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 		Disabled:    initializing,
 		Tools: func() {
 			if cw.isACP() {
-				cw.contextButton(c)
+				cw.contextButton(c, &cw.draft, cw.fileRoot())
 				cw.acpControls(c)
 				return
 			}
 			if cw.isExternalAgent() {
 				return
 			}
-			cw.contextButton(c)
+			cw.contextButton(c, &cw.draft, cw.fileRoot())
 			cw.modelSelector(c)
 			cw.toolsMenu(c)
 			cw.contextUsageBadge(c)
@@ -224,7 +227,7 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 				Disabled:  initializing || strings.TrimSpace(cw.draft) == "",
 			})
 			if r.Sent() {
-				cw.sendDraft()
+				cw.submitChatDraft()
 			}
 			if r.Stopped() {
 				cw.stopStreaming()
@@ -238,26 +241,29 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 		in.Input.Focus()
 		list.focusComposer = false
 	}
-	if files := in.Element.DroppedFiles(); len(files) > 0 {
-		cw.addDroppedFiles(files)
-	}
-	if in.Element.FileDragOver() {
-		in.Element.Border(mtheme.FocusWidth, mcore.Tokens(c).Focus).
-			Background(mcore.Tokens(c).Selection)
-	}
+	cw.composerDrop(c, in.Element, &cw.draft, cw.fileRoot())
 	if !initializing {
 		cw.chatMenus(c, in)
 	}
 	if in.Submitted() && !initializing && !cw.streamingCur() {
-		cw.sendDraft()
+		cw.submitChatDraft()
 	}
 	cw.modelSetupNotice(c)
+}
+
+func (cw *ChatWindow) submitChatDraft() {
+	if !cw.isACP() && !cw.isExternalAgent() && cw.modelSetupError() != "" && strings.TrimSpace(cw.draft) != "/compact" {
+		cw.configureCurrentModel()
+		cw.toast("请先修复模型配置，原对话的草稿已保留", mcore.SeverityWarning)
+		return
+	}
+	cw.sendDraft()
 }
 
 // modelSetupNotice explains a model configuration problem under the composer
 // and offers the one action that fixes it.
 func (cw *ChatWindow) modelSetupNotice(c *mgo.Context) {
-	if cw.isExternalAgent() {
+	if cw.isACP() || cw.isExternalAgent() {
 		return
 	}
 	msg := cw.modelSetupError()
@@ -273,7 +279,7 @@ func (cw *ChatWindow) modelSetupNotice(c *mgo.Context) {
 		mgo.Text(c, msg).TextColor(k.Danger).FontSize(caption).
 			Grow(1).MinWidth(0).MaxLines(2)
 		if kit.Button(c, "去设置", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
-			cw.openSettingsTab("models")
+			cw.configureCurrentModel()
 		}
 	})
 }
@@ -282,12 +288,16 @@ func (cw *ChatWindow) modelSetupNotice(c *mgo.Context) {
 func (cw *ChatWindow) modelSelector(c *mgo.Context) {
 	refs := cw.agentModelRefs()
 	if len(refs) == 0 {
-		if kit.Button(c, "配置模型", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
-			cw.openSettingsTab("models")
-		}
+		cw.configureModelButton(c)
 		return
 	}
 	cw.modelPickerButton(c, refs)
+}
+
+func (cw *ChatWindow) configureModelButton(c *mgo.Context) {
+	if kit.Button(c, "配置模型", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+		cw.openSettingsTab("models")
+	}
 }
 
 // providerLeading draws the brand mark of the provider a model reference

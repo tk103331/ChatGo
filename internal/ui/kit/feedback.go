@@ -188,15 +188,15 @@ func StatusIndicator(c *mgo.Context, status Status, opts StatusIndicatorOptions)
 	case StatusBusy:
 		tone = k.Accent
 	}
-	row := mgo.Row(c).AlignItems(mgo.Center).Gap(u * 1.5).Role(mgo.RoleStatus).Label(label)
+	row := mgo.Row(c).MinWidth(0).AlignItems(mgo.Center).Gap(u * 1.5).Role(mgo.RoleStatus).Label(label)
 	row.Children(func() {
 		if status == StatusBusy {
-			uikit.Spinner(c, uikit.SpinnerOptions{Size: 16, Color: tone, Label: label})
+			uikit.Spinner(c, uikit.SpinnerOptions{Size: 14, Color: tone, Label: label})
 		} else {
-			mgo.Icon(c, icon).Size(16, 16).TextColor(tone)
+			mgo.Icon(c, icon).Size(15, 15).TextColor(tone).Shrink(0)
 		}
-		mgo.Text(c, label).TextColor(k.Text).
-			FontSize(uikit.FontSize(c, theme.BodySize)).SingleLine()
+		mgo.Text(c, label).TextColor(k.TextMuted).
+			FontSize(uikit.FontSize(c, theme.CaptionSize)).MinWidth(0).SingleLine().Ellipsis("…")
 	})
 	return row
 }

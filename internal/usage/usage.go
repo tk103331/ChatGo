@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -45,9 +46,10 @@ type Entry struct {
 
 // Store is the SQLite-backed auxiliary usage log.
 type Store struct {
-	mu   sync.Mutex
-	conn *sql.DB
-	path string
+	revision atomic.Uint64
+	mu       sync.Mutex
+	conn     *sql.DB
+	path     string
 }
 
 // Open opens (and migrates) the usage store at path.
@@ -100,17 +102,40 @@ func (s *Store) Record(e Entry) error {
 	_, err := s.conn.Exec(`INSERT INTO aux_usage(purpose, provider, model, conversation_id, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at)
 		VALUES(?,?,?,?,?,?,?,?,?)`,
 		e.Purpose, e.Provider, e.Model, e.ConversationID, e.Input, e.Output, e.Cached, e.Reasoning, e.CreatedAt.Unix())
+	if err == nil {
+		s.revision.Add(1)
+	}
 	return err
+}
+
+// Revision changes after successful writes through this store.
+func (s *Store) Revision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.revision.Load()
 }
 
 // Entries returns recorded calls, newest last, capped at limit (0 = all).
 func (s *Store) Entries(limit int) ([]Entry, error) {
+	return s.entries(limit, time.Time{}, time.Time{})
+}
+
+// EntriesBetween returns calls in the half-open interval [start, end).
+func (s *Store) EntriesBetween(start, end time.Time) ([]Entry, error) {
+	return s.entries(0, start, end)
+}
+
+func (s *Store) entries(limit int, start, end time.Time) ([]Entry, error) {
 	if s == nil || s.conn == nil {
 		return nil, nil
 	}
 	q := `SELECT purpose, provider, model, conversation_id, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at FROM aux_usage ORDER BY created_at ASC, id ASC`
 	args := []any{}
-	if limit > 0 {
+	if !end.IsZero() {
+		q = `SELECT purpose, provider, model, conversation_id, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at FROM aux_usage WHERE created_at >= ? AND created_at < ? ORDER BY created_at ASC, id ASC`
+		args = append(args, start.Unix(), end.Unix())
+	} else if limit > 0 {
 		q = `SELECT purpose, provider, model, conversation_id, input_tokens, output_tokens, cached_tokens, reasoning_tokens, created_at FROM (
 			SELECT * FROM aux_usage ORDER BY created_at DESC, id DESC LIMIT ?
 		) ORDER BY created_at ASC, id ASC`
@@ -144,5 +169,8 @@ func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.conn.Exec(`DELETE FROM aux_usage`)
+	if err == nil {
+		s.revision.Add(1)
+	}
 	return err
 }

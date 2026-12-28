@@ -11,6 +11,7 @@ const (
 
 // Chunk is one indexed passage of a document.
 type Chunk struct {
+	ID      string `json:"-"`
 	Seq     int
 	Heading string
 	Text    string

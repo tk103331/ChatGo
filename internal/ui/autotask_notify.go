@@ -202,6 +202,7 @@ func (cw *ChatWindow) taskNotificationError(id, target string) string {
 // deleted or had notifications turned off since the run started.
 func (cw *ChatWindow) recordTaskResult(id string, ok bool, note string) {
 	delete(cw.autoRunning, id)
+	delete(cw.autoSessions, id)
 	for i := range cw.cfg.AutoTasks {
 		t := &cw.cfg.AutoTasks[i]
 		if t.ID != id {

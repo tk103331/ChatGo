@@ -136,6 +136,7 @@ type ChatWindow struct {
 
 	mode    pageMode
 	section navSection
+	jump    quickOpenState
 
 	quickMode  bool
 	quickSaved *mygo.Rectangle
@@ -229,6 +230,12 @@ type ChatWindow struct {
 	// tabs keeps every conversation's composer to itself.
 	drafts       map[string]string
 	draftQuotes  map[string]chatQuote
+	draftPath    string
+	draftMu      sync.Mutex
+	draftTimer   *time.Timer
+	draftSeq     uint64
+	draftSaved   []byte
+	draftFrame   draftFrame
 	mentionRoot  string
 	mentionFiles []kit.ContextItem
 	provider     string
@@ -295,12 +302,15 @@ type ChatWindow struct {
 
 	agentForm       agentForm
 	agentEditorOpen bool
+	agentFilter     taskFilter
 	agentSecModels  bool
 	agentSecTools   bool
 	agentSecMCP     bool
 	agentSecSkills  bool
 
 	autoTaskEditorOpen bool
+	autoFilter         taskFilter
+	autoSessions       map[string]string
 	autoForm           autoForm
 	autoRunning        map[string]bool
 
@@ -327,6 +337,7 @@ type ChatWindow struct {
 	mcp mcpState
 
 	statsCache statsCache
+	statsView  statsView
 
 	toolQuery string
 	mcpQuery  string
@@ -509,6 +520,8 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 	cw.loadSkills()
 	cw.currentAgent = ""
 	cw.applyAgent("")
+	cw.draftPath = defaultDraftPath()
+	cw.loadDrafts()
 	go cw.startMCP()
 	go cw.autoTaskLoop()
 	go cw.startChannels()
@@ -571,6 +584,11 @@ func (cw *ChatWindow) Show() {
 		cw.startRelayService()
 	}
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		cw.flushDrafts()
+		if cw.settings.channel.cancelScan != nil {
+			cw.settings.channel.cancelScan()
+			cw.settings.channel.cancelScan = nil
+		}
 		cw.quitting = true
 		// Kill the coding CLIs here: a child that ignores the parent's death
 		// would otherwise linger after the window is gone.
@@ -634,6 +652,7 @@ var quitApp = mygo.App.Quit
 // quits the whole app when the window closes. Closing a visible main window
 // must not leave a hidden quick panel keeping a dead process alive.
 func (cw *ChatWindow) handleMainWindowClose(w *mygo.Window, e *mygo.CloseEvent) {
+	cw.flushDrafts()
 	if cw.quitting {
 		cw.quitting = false
 		return
@@ -797,6 +816,10 @@ func (cw *ChatWindow) view(c *mgo.Context) {
 	cw.flushToast(c)
 	kit.Toaster(c)
 	cw.errorDetailDialog(c)
+	if !cw.quickMode {
+		cw.quickOpenDialog(c)
+	}
+	cw.scheduleDraftSave()
 }
 
 // quickView is the focused chat: only the message area and composer, with a
@@ -848,6 +871,7 @@ func (cw *ChatWindow) quickBar(c *mgo.Context) {
 func (cw *ChatWindow) toggleQuickMode() {
 	cw.quickMode = !cw.quickMode
 	if cw.quickMode {
+		cw.jump = quickOpenState{}
 		cw.section = sectionChat
 		cw.shrinkForQuick()
 	} else {
@@ -873,15 +897,8 @@ func (cw *ChatWindow) openQuick() {
 // newQuickConversation starts a fresh chat in the focused interface. The
 // outgoing conversation keeps its draft, and the new composer is focused.
 func (cw *ChatWindow) newQuickConversation() {
-	from := ""
-	if cw.cur != nil {
-		from = cw.cur.ID
-	}
 	if !cw.newConversationIn(cw.workspace, "") {
 		return
-	}
-	if from != "" {
-		cw.switchDraft(from, cw.cur.ID)
 	}
 	cw.msgList = chatListState{convID: cw.cur.ID, focusComposer: true}
 }
@@ -898,8 +915,12 @@ func (cw *ChatWindow) resumeQuickConversation() {
 		return
 	}
 	// Keep a prompt typed on the welcome page by starting a chat with it.
-	if cw.mode == modeHome && strings.TrimSpace(cw.draft) != "" {
+	if cw.mode == modeHome && strings.TrimSpace(cw.create.draft) != "" {
 		cw.newQuickConversation()
+		if cw.cur != nil {
+			cw.draft, cw.create.draft = cw.create.draft, ""
+			cw.flushDrafts()
+		}
 		return
 	}
 	if len(cw.convs) > 0 {
@@ -967,6 +988,7 @@ func (cw *ChatWindow) titleBar(c *mgo.Context) {
 		mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent)
 		mgo.Text(c, cw.windowTitle()).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).
 			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		cw.quickOpenButton(c)
 		if cw.updateVer != "" {
 			b := kit.Button(c, "新版本 v"+cw.updateVer, kit.ButtonOptions{
 				Variant: kit.Outline, Icon: icons.Must("arrow-down"),
@@ -1037,6 +1059,10 @@ func (cw *ChatWindow) reloadConvs() {
 		}
 	}
 	cw.convs = normal
+	cw.statsCache.built = false
+	if cw.jump.history {
+		cw.jump.resetHistory()
+	}
 	cw.taskConvs = tasks
 	cw.updateTrayMenu()
 }

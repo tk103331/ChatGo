@@ -144,16 +144,16 @@ func (t Theme) Apply(w *mgo.Theme) {
 	}
 	base, hover, pressed := t.Accent.Light, t.Accent.LightHover, t.Accent.LightPressed
 	// A dark appearance lightens on hover, so it carries its own steps.
-	selection, focus := float32(0.25), float32(0.55)
+	selection, focus := float32(0.15), float32(0.55)
 	if w.Dark {
 		base, hover, pressed = t.Accent.Dark, t.Accent.DarkHover, t.Accent.DarkPressed
-		selection, focus = 0.4, 0.6
+		selection, focus = 0.24, 0.6
 	}
 	t.applySurfaces(w)
 	w.Accent = mgo.Hex(base)
 	w.AccentHover = mgo.Hex(hover)
 	w.AccentPressed = mgo.Hex(pressed)
-	w.AccentText = onAccent(w.Accent)
+	w.AccentText = OnColor(w.Accent)
 	w.Selection = w.Accent.Alpha(selection)
 	// The ring follows the hover step, which stands out on either appearance.
 	w.Focus = mgo.Hex(hover).Alpha(focus)
@@ -163,8 +163,10 @@ func (t Theme) Apply(w *mgo.Theme) {
 // its card color so the preview matches the window.
 func (t Theme) applySurfaces(w *mgo.Theme) {
 	cards := t.LightSurface
+	borderMix := float32(0.12)
 	if w.Dark {
 		cards = t.DarkSurface
+		borderMix = 0.16
 	}
 	if cards == "" {
 		return
@@ -174,7 +176,7 @@ func (t Theme) applySurfaces(w *mgo.Theme) {
 	w.Surface = mix(bg, w.Text, 0.05)
 	w.SurfaceHover = mix(bg, w.Text, 0.10)
 	w.SurfacePressed = mix(bg, w.Text, 0.16)
-	w.Border = mix(bg, w.Text, 0.16)
+	w.Border = mix(bg, w.Text, borderMix)
 }
 
 // mix blends b into a by amount, in sRGB space.
@@ -185,11 +187,9 @@ func mix(a, b mgo.Color, amount float32) mgo.Color {
 	return mgo.RGBA(blend(a.R, b.R), blend(a.G, b.G), blend(a.B, b.B), 1)
 }
 
-// onAccent returns the text color a fill carries. White is the default, and
-// the fallback is near-black, for a bright accent that white cannot sit on:
-// amber reaches only 2.2:1 against white, well under the 3:1 that text on a
-// fill needs.
-func onAccent(fill mgo.Color) mgo.Color {
+// OnColor returns a high-contrast foreground color (white or near-black) for
+// text and icons painted over fill.
+func OnColor(fill mgo.Color) mgo.Color {
 	const minRatio = 3
 	if white := mgo.Hex("#ffffff"); Contrast(white, fill) >= minRatio {
 		return white

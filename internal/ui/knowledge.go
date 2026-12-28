@@ -18,13 +18,12 @@ import (
 // being managed.
 func (cw *ChatWindow) knowledgePage(c *mgo.Context) {
 	cw.ensureKnowledgeBases()
-	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
 	if cw.knowledge.loadErr != "" {
-		mgo.Column(c).Fill().Padding(u * 4).Gap(u * 2).Children(func() {
-			mgo.Text(c, "知识库").
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-			mgo.Text(c, cw.knowledge.loadErr).TextColor(k.Danger)
+		pageShell(c, "知识库", "", nil, func() {
+			inlineBanner(c, mcore.SeverityError, cw.knowledge.loadErr)
+			if kit.Button(c, "重新加载知识库", kit.ButtonOptions{Loading: cw.knowledge.basesBusy}).Clicked() {
+				cw.reloadKnowledgeBases()
+			}
 		})
 		return
 	}
@@ -41,22 +40,18 @@ func (cw *ChatWindow) knowledgePage(c *mgo.Context) {
 // knowledgeCardsPage is the knowledge base grid.
 func (cw *ChatWindow) knowledgeCardsPage(c *mgo.Context) {
 	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-			mgo.Text(c, "知识库").
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
-			if cw.knowledge.basesBusy {
-				mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
-			}
-			if cw.knowledge.basesLoaded {
-				mgo.Text(c, fmt.Sprintf("共 %d 个", len(cw.knowledge.bases))).TextColor(k.TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-			}
-			if kit.Button(c, "新建知识库", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-				cw.openKnowledgeEditor(kb.KnowledgeBase{}, false)
-			}
-		})
+	pageShell(c, "知识库", "", func() {
+		if cw.knowledge.basesBusy {
+			mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
+		}
+		if cw.knowledge.basesLoaded {
+			mgo.Text(c, fmt.Sprintf("共 %d 个", len(cw.knowledge.bases))).TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
+		if kit.Button(c, "新建知识库", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+			cw.openKnowledgeEditor(kb.KnowledgeBase{}, false)
+		}
+	}, func() {
 		if !cw.knowledge.basesLoaded {
 			cw.knowledgeLoadingState(c, "正在加载知识库…")
 			return
@@ -65,9 +60,28 @@ func (cw *ChatWindow) knowledgeCardsPage(c *mgo.Context) {
 			cw.knowledgeEmptyState(c)
 			return
 		}
+		in := kit.SearchInput(c, &cw.knowledge.baseQuery, kit.SearchInputOptions{Label: "搜索知识库", Placeholder: "搜索知识库名称或描述"})
+		in.Element.FillWidth()
+		if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+			in.Input.Focus()
+		}
+		words := strings.Fields(strings.ToLower(cw.knowledge.baseQuery))
+		var matches []kb.KnowledgeBase
+		for _, b := range cw.knowledge.bases {
+			if matchesAllWords(words, b.Name, b.Description) {
+				matches = append(matches, b)
+			}
+		}
+		if len(matches) == 0 {
+			emptyFilterHint(c, "没有匹配的知识库")
+			return
+		}
+		if in.Submitted() {
+			cw.selectKnowledgeBase(matches[0].ID)
+		}
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			cardRows(c, 2, len(cw.knowledge.bases), func(i int) {
-				cw.knowledgeCard(c, cw.knowledge.bases[i])
+			cardRows(c, managementColumns(c), len(matches), func(i int) {
+				cw.knowledgeCard(c, matches[i])
 			})
 		})
 	})
@@ -88,22 +102,22 @@ func (cw *ChatWindow) knowledgeCard(c *mgo.Context, b kb.KnowledgeBase) {
 		}
 		mgo.Text(c, desc).TextColor(k.TextMuted).FontSize(caption).MinWidth(0).MaxLines(2)
 		cardMetaRow(c, func() {
-			agentTag(c, fmt.Sprintf("%d 文档", b.Docs))
-			agentTag(c, fmt.Sprintf("%d 分块", b.Chunks))
+			uiTag(c, fmt.Sprintf("%d 文档", b.Docs))
+			uiTag(c, fmt.Sprintf("%d 分块", b.Chunks))
 		})
 		cardActionRow(c, func() {
 			if kit.Button(c, "管理", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 				cw.selectKnowledgeBase(b.ID)
 			}
-			if kit.Button(c, "检索", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("search")}).Clicked() {
-				cw.knowledge.sel = b.ID
+			if kit.Button(c, "检索", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("search")}).Clicked() {
+				cw.setKnowledgeBase(b.ID)
 				cw.openKnowledgeSearch("")
 			}
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
-				cw.knowledge.sel = b.ID
+			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.setKnowledgeBase(b.ID)
 				cw.openKnowledgeEditor(b, true)
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if cardDeleteButton(c, cw.knowledge.busy).Clicked() {
 				cw.deleteKnowledgeBase(b)
 			}
 		})
@@ -146,6 +160,9 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 				}
 				mgo.Text(c, desc).TextColor(k.TextMuted).FontSize(caption).SingleLine().Ellipsis("…")
 			})
+			if cw.knowledge.searched && kit.Button(c, "返回检索结果", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.knowledge.searchOpen = true
+			}
 			if kit.Button(c, "检索测试", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("search")}).Clicked() {
 				cw.openKnowledgeSearch("")
 			}
@@ -154,13 +171,13 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 			}
 		})
 		mgo.Row(c).Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "添加文件", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
+			if kit.Button(c, "添加文件", kit.ButtonOptions{Disabled: cw.knowledge.busy, Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 				cw.pickKnowledgeFiles()
 			}
-			if kit.Button(c, "添加目录", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
+			if kit.Button(c, "添加目录", kit.ButtonOptions{Disabled: cw.knowledge.busy, Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 				cw.pickKnowledgeDir()
 			}
-			if kit.Button(c, "粘贴文本", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("file-text")}).Clicked() {
+			if kit.Button(c, "粘贴文本", kit.ButtonOptions{Disabled: cw.knowledge.busy, Variant: kit.Secondary, Icon: icons.Must("file-text")}).Clicked() {
 				cw.openKnowledgePaste()
 			}
 			if kit.Button(c, "重建索引", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw"), Loading: cw.knowledge.busy}).Clicked() {
@@ -176,6 +193,10 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 		}
 		if cw.knowledge.docsErr != "" {
 			mgo.Text(c, cw.knowledge.docsErr).TextColor(k.Danger).FontSize(caption)
+			if kit.Button(c, "重试加载文档", kit.ButtonOptions{}).Clicked() {
+				cw.reloadKnowledgeDocs()
+			}
+			return
 		}
 		if cw.knowledge.docsFor != b.ID {
 			cw.knowledgeLoadingState(c, "正在加载文件…")
@@ -211,7 +232,8 @@ func (cw *ChatWindow) knowledgeDocList(c *mgo.Context, b kb.KnowledgeBase) {
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	docs := cw.filteredKnowledgeDocs()
-	mgo.Column(c).Width(320).Shrink(0).Gap(u * 2).Children(func() {
+	w, _ := c.Size()
+	mgo.Column(c).Width(min(320, w*0.30)).Shrink(0).Gap(u * 2).Children(func() {
 		label := fmt.Sprintf("文件 %d", len(cw.knowledge.docs))
 		if len(docs) != len(cw.knowledge.docs) {
 			label = fmt.Sprintf("文件 %d / %d", len(docs), len(cw.knowledge.docs))
@@ -222,8 +244,18 @@ func (cw *ChatWindow) knowledgeDocList(c *mgo.Context, b kb.KnowledgeBase) {
 				mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
 			}
 		})
-		in := kit.SearchInput(c, &cw.knowledge.docQuery, kit.SearchInputOptions{Placeholder: "按标题或路径过滤"})
+		in := kit.SearchInput(c, &cw.knowledge.docQuery, kit.SearchInputOptions{Label: "搜索文档", Placeholder: "按标题或路径过滤"})
 		in.Element.FillWidth()
+		if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+			in.Input.Focus()
+		}
+		if in.Changed() {
+			docs = cw.filteredKnowledgeDocs()
+			cw.knowledge.docList = mgo.ListState{}
+		}
+		if in.Submitted() && len(docs) > 0 {
+			cw.selectKnowledgeDoc(docs[0].ID)
+		}
 		if len(docs) == 0 {
 			mgo.Text(c, "没有匹配的文件").TextColor(k.TextMuted).FontSize(caption)
 			return
@@ -296,7 +328,7 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 			if kit.Button(c, "在此文件检索", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("search")}).Clicked() {
 				cw.openKnowledgeSearch(doc.ID)
 			}
-			if mcore.IconAction(c, icons.Must("x"), "删除文档").Tooltip("删除文档").Clicked() {
+			if mcore.IconAction(c, icons.Must("x"), "删除文档").Disabled(cw.knowledge.busy).Tooltip("删除文档").Clicked() {
 				if b, ok := cw.currentKnowledgeBase(); ok {
 					cw.deleteKnowledgeDoc(b, doc)
 				}
@@ -304,6 +336,9 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 		})
 		if cw.knowledge.chunksErr != "" {
 			mgo.Text(c, cw.knowledge.chunksErr).TextColor(k.Danger).FontSize(caption)
+			if kit.Button(c, "重试加载分块", kit.ButtonOptions{}).Clicked() {
+				cw.reloadKnowledgeChunks()
+			}
 			return
 		}
 		if cw.knowledge.chunksFor != doc.ID {
@@ -314,11 +349,30 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 			mgo.Text(c, "该文件没有分块").TextColor(k.TextMuted).FontSize(caption)
 			return
 		}
+		s := &cw.knowledge
+		if s.targetChunk != "" {
+			s.showChunk = ""
+			for i, ch := range s.chunks {
+				if ch.ID == s.targetChunk {
+					s.chunkList.ScrollTo(i, mgo.Start)
+					s.showChunk = ch.ID
+					break
+				}
+			}
+			if s.showChunk == "" {
+				cw.toast("原文已更新，请重新检索", mcore.SeverityWarning)
+			}
+			s.targetChunk = ""
+		}
 		mgo.List(c, &cw.knowledge.chunkList, len(cw.knowledge.chunks), func(i int) {
 			chunk := cw.knowledge.chunks[i]
+			bg := k.Surface
+			if chunk.ID != "" && s.showChunk == chunk.ID {
+				bg = k.Selection
+			}
 			mgo.Column(c).Key(fmt.Sprintf("chunk:%s:%d", doc.ID, chunk.Seq)).FillWidth().
 				Gap(u/2).Padding(u*1.5).Margin(0, 0, u, 0).
-				Radius(mtheme.ControlRadius).Background(k.Surface).Children(func() {
+				Radius(mtheme.ControlRadius).Background(bg).Children(func() {
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 					mgo.Text(c, fmt.Sprintf("#%d", chunk.Seq+1)).
 						FontSize(caption).TextColor(k.Accent).Shrink(0)
@@ -330,8 +384,12 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 					}
 					mgo.Text(c, fmt.Sprintf("%d 字", runeCount(chunk.Text))).
 						FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+					if mcore.IconAction(c, icons.Must("copy"), "复制分块").Tooltip("复制完整分块").Clicked() {
+						c.WriteClipboard(chunk.Text)
+						cw.toast("已复制分块", mcore.SeveritySuccess)
+					}
 				})
-				mgo.Text(c, chunk.Text).MaxLines(8)
+				mgo.Text(c, chunk.Text)
 			})
 		}).Grow(1).MinHeight(0)
 	})
@@ -384,22 +442,23 @@ func (cw *ChatWindow) knowledgePasteDialog(c *mgo.Context) {
 		return
 	}
 	kit.Dialog(c, &cw.knowledge.pasteOpen, kit.DialogOptions{
-		Title:       "粘贴文本",
+		Title:          "粘贴文本",
+		KeepOnBackdrop: true, KeepOnEscape: cw.knowledge.busy, HideClose: cw.knowledge.busy,
 		Description: "文本会按标题与段落切分后建立索引。",
 		Width:       620,
 		Actions: func() {
-			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "取消", kit.ButtonOptions{Disabled: cw.knowledge.busy, Variant: kit.Ghost}).Clicked() {
 				cw.knowledge.pasteOpen = false
 			}
-			if kit.Button(c, "导入", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "导入", kit.ButtonOptions{Loading: cw.knowledge.busy, Disabled: strings.TrimSpace(cw.knowledge.pasteText) == "", Variant: kit.Primary}).Clicked() {
 				cw.importKnowledgeText()
 			}
 		},
 	}, func() {
 		u := mcore.Density(c).Unit()
 		mgo.Column(c).Gap(u * 2).Children(func() {
-			kit.TextInput(c, &cw.knowledge.pasteTitle, kit.TextInputOptions{Label: "标题", Placeholder: "留空则记为「未命名文本」"})
-			kit.TextArea(c, &cw.knowledge.pasteText, kit.TextAreaOptions{Label: "内容", Placeholder: "粘贴要索引的文本", MinHeight: 220})
+			kit.TextInput(c, &cw.knowledge.pasteTitle, kit.TextInputOptions{ReadOnly: cw.knowledge.busy, Label: "标题", Placeholder: "留空则记为「未命名文本」"})
+			kit.TextArea(c, &cw.knowledge.pasteText, kit.TextAreaOptions{ReadOnly: cw.knowledge.busy, Label: "内容", Placeholder: "粘贴要索引的文本", MinHeight: 220})
 		})
 	})
 }
@@ -427,6 +486,17 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 		Description: "查看一个问题会命中哪些片段，以及它们的 BM25 得分。",
 		Width:       680,
 		Actions: func() {
+			s := &cw.knowledge
+			if s.searchPage > 0 || s.searchMore {
+				if kit.Button(c, "上一页", kit.ButtonOptions{Variant: kit.Ghost, Disabled: s.searchBusy || s.searchPage == 0}).Clicked() {
+					cw.searchKnowledgePage(b, s.searchPage-1)
+				}
+				mgo.Text(c, fmt.Sprintf("第 %d 页", s.searchPage+1)).FontSize(caption)
+				if kit.Button(c, "下一页", kit.ButtonOptions{Variant: kit.Ghost, Disabled: s.searchBusy || !s.searchMore}).Clicked() {
+					cw.searchKnowledgePage(b, s.searchPage+1)
+				}
+				mgo.Spacer(c)
+			}
 			if kit.Button(c, "关闭", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cw.knowledge.searchOpen = false
 			}
@@ -438,6 +508,7 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 					agentTag(c, "仅此文件")
 					if kit.Button(c, "改为检索整个知识库", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 						cw.openKnowledgeSearch("")
+						cw.runKnowledgeSearch(b)
 					}
 				})
 			}
@@ -446,6 +517,10 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 					Label: "检索词", Placeholder: "输入关键词或问题，回车检索",
 				})
 				in.Element.Grow(1).MinWidth(0)
+				mcore.AutoFocus(c, in.Input)
+				if in.Changed() {
+					cw.resetKnowledgeSearch()
+				}
 				if in.Submitted() {
 					cw.runKnowledgeSearch(b)
 				}
@@ -466,12 +541,13 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 			case len(cw.knowledge.results) == 0:
 				mgo.Text(c, "没有匹配的内容").TextColor(k.TextMuted).FontSize(caption)
 			default:
-				mgo.Text(c, fmt.Sprintf("命中 %d 个片段", len(cw.knowledge.results))).
+				first := cw.knowledge.searchPage * knowledgePageSize
+				mgo.Text(c, fmt.Sprintf("匹配片段 %d–%d", first+1, first+len(cw.knowledge.results))).
 					FontSize(caption).TextColor(k.TextMuted)
-				mgo.Scroll(c).MaxHeight(380).Children(func() {
+				mgo.Scroll(c).Key(fmt.Sprintf("kb-results:%d", cw.knowledge.searchToken)).MaxHeight(380).Children(func() {
 					mgo.Column(c).FillWidth().Gap(u).Children(func() {
 						for i, r := range cw.knowledge.results {
-							knowledgeResultCard(c, i, r)
+							cw.knowledgeResultCard(c, first+i, r)
 						}
 					})
 				})
@@ -481,7 +557,7 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 }
 
 // knowledgeResultCard renders one retrieved passage with its source.
-func knowledgeResultCard(c *mgo.Context, i int, r kb.Result) {
+func (cw *ChatWindow) knowledgeResultCard(c *mgo.Context, i int, r kb.Result) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
@@ -496,6 +572,13 @@ func knowledgeResultCard(c *mgo.Context, i int, r kb.Result) {
 			mgo.Text(c, head).FontSize(caption).TextColor(k.TextMuted).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(r.Path)
 			mgo.Text(c, fmt.Sprintf("%.2f", r.Score)).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+			if kit.Button(c, "定位原文", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.locateKnowledgeResult(r)
+			}
+			if mcore.IconAction(c, icons.Must("copy"), "复制片段").Tooltip("复制完整片段").Clicked() {
+				c.WriteClipboard(r.Text)
+				cw.toast("已复制片段", mcore.SeveritySuccess)
+			}
 		})
 		mgo.Text(c, r.Text).MaxLines(6)
 	})

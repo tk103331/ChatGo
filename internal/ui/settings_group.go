@@ -20,15 +20,9 @@ func (cw *ChatWindow) groupCard(c *mgo.Context, i int) {
 	k := mcore.Tokens(c)
 	g := cw.cfg.ProviderGroups[i]
 	expanded := cw.settings.group.editing == i
-	card := mgo.Column(c).Key(fmt.Sprintf("group:%d", i)).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius)
-	if expanded {
-		card.Background(k.Selection)
-	} else {
-		card.Background(k.Surface)
-	}
-	card.Children(func() {
-		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+	expandableCard(c, fmt.Sprintf("group:%d", i), expanded, func() {
+		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 				mgo.Icon(c, icons.Must("sliders-horizontal")).Size(18, 18).TextColor(k.TextMuted).Shrink(0)
 				mgo.Text(c, g.Name).FontWeight(600).Shrink(0)
 				mgo.Text(c, config.GetStrategyDisplayName(g.EffectiveStrategy())).
@@ -46,7 +40,7 @@ func (cw *ChatWindow) groupCard(c *mgo.Context, i int) {
 						cw.clientDirty.Store(true)
 					}
 				}
-				if mcore.IconAction(c, icons.Must("chevron-down"), "展开").Clicked() {
+				if expandToggle(c, expanded).Clicked() {
 					if expanded {
 						cw.clearGroupForm()
 					} else {

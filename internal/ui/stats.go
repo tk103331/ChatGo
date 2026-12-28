@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"chatgo/pkg/models"
@@ -16,8 +18,35 @@ import (
 	usagestore "chatgo/internal/usage"
 )
 
-// statsRange is the number of days shown by the daily charts.
+// statsRange is the default number of local calendar days.
 const statsRange = 30
+
+type statsView struct {
+	period int
+	metric int
+	query  string
+	order  int
+}
+
+func (v statsView) days() int {
+	switch v.period {
+	case 1:
+		return 1
+	case 2:
+		return 7
+	case 3:
+		return 90
+	}
+	return statsRange
+}
+
+type modelUsageKey struct{ provider, model string }
+type modelUsageRow struct {
+	modelUsageKey
+	input, output, cached, total, calls, aux int
+	cost                                     float64
+	unpriced                                 bool
+}
 
 // dayUsage is the tokens and sessions recorded for one calendar day.
 type dayUsage struct {
@@ -48,6 +77,9 @@ type statsSummary struct {
 	days       []dayUsage
 	models     []statCount
 	tools      int
+	rows       []modelUsageRow
+	unpriced   int
+	loadErr    string
 }
 
 // statCount is one labelled share of the total.
@@ -58,127 +90,158 @@ type statCount struct {
 
 // statsCache memoizes the aggregate until a conversation changes.
 type statsCache struct {
-	built   bool
-	convN   int
-	msgN    int
-	auxN    int
-	stamp   time.Time
-	summary statsSummary
+	built      bool
+	convN      int
+	auxVersion uint64
+	store      *usagestore.Store
+	start      time.Time
+	summary    statsSummary
 }
 
-// computeStats walks every conversation once and buckets usage by day.
 func (cw *ChatWindow) computeStats() statsSummary {
-	all := make([]models.Conversation, 0, len(cw.convs)+len(cw.taskConvs))
-	all = append(all, cw.convs...)
-	all = append(all, cw.taskConvs...)
-	if len(all) == 0 {
-		return statsSummary{}
-	}
-	sum := cw.statsCache
-	msgN := 0
-	var latest time.Time
-	for _, conv := range all {
-		msgN += len(conv.Messages)
-		if last := convLast(conv); last.After(latest) {
-			latest = last
-		}
-	}
-	var auxEntries []usagestore.Entry
-	if cw.usageStore != nil {
-		auxEntries, _ = cw.usageStore.Entries(0)
-	}
-	if sum.built && sum.convN == len(all) && sum.msgN == msgN && sum.auxN == len(auxEntries) && sum.stamp.Equal(latest) {
-		return sum.summary
-	}
+	return cw.statsAt(time.Now())
+}
 
-	now := time.Now()
+func (cw *ChatWindow) statsAt(now time.Time) statsSummary {
 	loc := now.Location()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	days := make([]dayUsage, statsRange)
-	for i := range days {
-		days[i].day = today.AddDate(0, 0, i-statsRange+1)
+	n := cw.statsView.days()
+	start, end := today.AddDate(0, 0, 1-n), today.AddDate(0, 0, 1)
+	version := cw.usageStore.Revision()
+	cache := &cw.statsCache
+	count := len(cw.convs) + len(cw.taskConvs)
+	if cache.built && cache.convN == count && cache.start == start && len(cache.summary.days) == n && cache.store == cw.usageStore && cache.auxVersion == version {
+		return cache.summary
 	}
-	index := make(map[string]int, len(days))
-	for i := range days {
-		index[days[i].day.Format("2006-01-02")] = i
+	out := statsSummary{days: make([]dayUsage, n)}
+	index := make(map[time.Time]int, n)
+	for i := range out.days {
+		d := start.AddDate(0, 0, i)
+		out.days[i].day = d
+		index[d] = i
 	}
-
-	modelUsage := map[string]int{}
-	var out statsSummary
-	out.sessions = len(all)
-	active := map[string]bool{}
-
-	for _, conv := range all {
-		if len(conv.Turns) > 0 {
-			out.messages += len(conv.Messages)
-			for _, t := range conv.Turns {
-				if name := t.Model; name != "" {
-					modelUsage[name] += t.Total
-				}
-				cost := cw.modelCapability(t.Provider, t.Model).Cost(t.Input, t.Cached, t.Output)
-				out.input += t.Input
-				out.output += t.Output
-				out.total += t.Total
-				out.cached += t.Cached
-				out.reasoning += t.Reasoning
-				out.cost += cost
-				ts := t.StartedAt
+	dayOf := func(ts time.Time) int {
+		if ts.Before(start) || !ts.Before(end) {
+			return -1
+		}
+		y, m, d := ts.In(loc).Date()
+		return index[time.Date(y, m, d, 0, 0, 0, 0, loc)]
+	}
+	rows := map[modelUsageKey]*modelUsageRow{}
+	active := make([]bool, n)
+	add := func(i int, provider, model string, input, output, cached, reasoning, total int, aux bool) {
+		if total == 0 {
+			total = input + output
+		}
+		key := modelUsageKey{provider, model}
+		r := rows[key]
+		if r == nil {
+			r = &modelUsageRow{modelUsageKey: key}
+			rows[key] = r
+		}
+		info := cw.modelCapability(provider, model)
+		cost := info.Cost(input, cached, output)
+		if total > 0 && (input+output == 0 || input > cached && info.InputPricePerM <= 0 || cached > 0 && info.CachedInputPricePerM <= 0 && info.InputPricePerM <= 0 || output > 0 && info.OutputPricePerM <= 0) {
+			r.unpriced = true
+			out.unpriced++
+		}
+		r.input += input
+		r.output += output
+		r.cached += cached
+		r.total += total
+		r.cost += cost
+		r.calls++
+		if aux {
+			r.aux++
+			out.auxCalls++
+			out.auxTokens += total
+		}
+		d := &out.days[i]
+		active[i] = true
+		d.input += input
+		d.output += output
+		d.cached += cached
+		d.total += total
+		d.reasoning += reasoning
+		d.cost += cost
+	}
+	// Count a session once per active day and once across the whole period.
+	seen := make([]int, n)
+	serial := 0
+	for _, group := range [][]models.Conversation{cw.convs, cw.taskConvs} {
+		for j := range group {
+			conv := &group[j]
+			serial++
+			used := false
+			visit := func(ts time.Time) int {
 				if ts.IsZero() {
 					ts = conv.CreatedAt
 				}
-				key := ts.In(loc).Format("2006-01-02")
-				active[key] = true
-				if i, ok := index[key]; ok {
-					days[i].input += t.Input
-					days[i].output += t.Output
-					days[i].total += t.Total
-					days[i].cached += t.Cached
-					days[i].reasoning += t.Reasoning
-					days[i].cost += cost
-					days[i].messages++
+				i := dayOf(ts)
+				if i >= 0 && seen[i] != serial {
+					seen[i] = serial
+					out.days[i].sessions++
+					active[i] = true
+					used = true
+				}
+				return i
+			}
+			for j := range conv.Messages {
+				msg := &conv.Messages[j]
+				if i := visit(msg.Timestamp); i >= 0 {
+					out.days[i].messages++
+					out.tools += len(msg.ToolCalls)
 				}
 			}
-			continue
-		}
-		for _, msg := range conv.Messages {
-			out.messages++
-			out.tools += len(msg.ToolCalls)
-		}
-	}
-	// Fold auxiliary calls (titles, summaries, ...) into totals and cost.
-	for _, e := range auxEntries {
-		info := cw.modelCapability(e.Provider, e.Model)
-		cost := info.Cost(e.Input, e.Cached, e.Output)
-		out.input += e.Input
-		out.output += e.Output
-		out.total += e.Input + e.Output
-		out.cached += e.Cached
-		out.reasoning += e.Reasoning
-		out.cost += cost
-		out.auxCalls++
-		out.auxTokens += e.Input + e.Output
-		if e.Model != "" {
-			modelUsage[e.Model] += e.Input + e.Output
-		}
-		key := e.CreatedAt.In(loc).Format("2006-01-02")
-		if i, ok := index[key]; ok {
-			days[i].input += e.Input
-			days[i].output += e.Output
-			days[i].total += e.Input + e.Output
-			days[i].cached += e.Cached
-			days[i].reasoning += e.Reasoning
-			days[i].cost += cost
+			for j := range conv.Turns {
+				t := &conv.Turns[j]
+				if i := visit(t.StartedAt); i >= 0 {
+					add(i, t.Provider, t.Model, t.Input, t.Output, t.Cached, t.Reasoning, t.Total, false)
+				}
+			}
+			if used {
+				out.sessions++
+			}
 		}
 	}
-	// Sessions count once per day, by their last activity.
-	for _, conv := range all {
-		key := convLast(conv).In(loc).Format("2006-01-02")
-		if i, ok := index[key]; ok {
-			days[i].sessions++
+	aux, err := cw.usageStore.EntriesBetween(start, end)
+	if err != nil {
+		out.loadErr = err.Error()
+	}
+	for _, e := range aux {
+		if i := dayOf(e.CreatedAt); i >= 0 {
+			add(i, e.Provider, e.Model, e.Input, e.Output, e.Cached, e.Reasoning, e.Input+e.Output, true)
 		}
 	}
-	out.days = days
-	out.activeDays = len(active)
+	for i, d := range out.days {
+		if active[i] {
+			out.activeDays++
+		}
+		out.messages += d.messages
+		out.input += d.input
+		out.output += d.output
+		out.total += d.total
+		out.cached += d.cached
+		out.reasoning += d.reasoning
+		out.cost += d.cost
+	}
+	modelUsage := map[string]int{}
+	for _, row := range rows {
+		out.rows = append(out.rows, *row)
+		if row.model != "" {
+			modelUsage[row.model] += row.total
+		}
+	}
+	sort.Slice(out.rows, func(i, j int) bool {
+		a, b := out.rows[i], out.rows[j]
+		if a.total != b.total {
+			return a.total > b.total
+		}
+		if a.provider != b.provider {
+			return a.provider < b.provider
+		}
+		return a.model < b.model
+	})
 	for name, n := range modelUsage {
 		out.models = append(out.models, statCount{name: name, value: n})
 	}
@@ -192,40 +255,44 @@ func (cw *ChatWindow) computeStats() statsSummary {
 		out.models = out.models[:6]
 	}
 
-	cw.statsCache = statsCache{built: true, convN: len(all), msgN: msgN, auxN: len(auxEntries), stamp: latest, summary: out}
+	cw.statsCache = statsCache{built: true, convN: count, start: start, store: cw.usageStore, auxVersion: version, summary: out}
 	return out
 }
 
 // statsPage shows usage statistics and daily charts.
 func (cw *ChatWindow) statsPage(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
-	k := mcore.Tokens(c)
-	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	v := &cw.statsView
 	sum := cw.computeStats()
+	subtitle := sum.days[0].day.Format(time.DateOnly) + " 至 " + sum.days[len(sum.days)-1].day.Format(time.DateOnly) + " · 本地时间 · 会话、任务与辅助调用"
 
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-			mgo.Column(c).Grow(1).Gap(u / 2).Children(func() {
-				mgo.Text(c, "统计").
-					FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-				mgo.Text(c, fmt.Sprintf("近 %d 天的使用概览", statsRange)).TextColor(k.TextMuted).FontSize(caption)
-			})
-			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {
-				cw.statsCache = statsCache{}
-				cw.invalidate()
-			}
-		})
-
+	pageShell(c, "统计", subtitle, func() {
+		kit.SegmentedControl(c, &v.period, []kit.Segment{{Label: "近 30 天"}, {Label: "今天"}, {Label: "近 7 天"}, {Label: "近 90 天"}}, kit.SegmentedControlOptions{Label: "统计范围"})
+		if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {
+			cw.statsCache = statsCache{}
+			cw.invalidate()
+		}
+	}, func() {
+		// Recompute if the user switched period in the header just now.
+		sum = cw.computeStats()
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			mgo.Column(c).FillWidth().AlignItems(mgo.Stretch).Children(func() {
-				mgo.Column(c).FillWidth().MaxWidth(980).AlignSelf(mgo.Center).Gap(u * 3).Children(func() {
-					cw.statsCards(c, sum)
-					cw.statsTokenChart(c, sum)
-					mgo.Row(c).FillWidth().AlignItems(mgo.Stretch).Gap(u * 3).Children(func() {
+			mgo.Column(c).FillWidth().Gap(u*3).Padding(0, 0, u*6, 0).Children(func() {
+				if sum.loadErr != "" {
+					inlineBanner(c, mcore.SeverityError, "辅助用量加载失败，请刷新重试。"+sum.loadErr)
+				}
+				if sum.unpriced > 0 {
+					inlineBanner(c, mcore.SeverityWarning, fmt.Sprintf("%d 条记录缺少定价或输入输出明细，费用仅包含可估算部分。", sum.unpriced))
+				}
+				cw.statsCards(c, sum)
+				cw.statsTokenChart(c, sum)
+				cardRows(c, managementColumns(c), 2, func(i int) {
+					if i == 0 {
 						cw.statsSessionChart(c, sum)
+					} else {
 						cw.statsModelChart(c, sum)
-					})
+					}
 				})
+				cw.statsDetails(c, sum)
 			})
 		})
 	})
@@ -233,7 +300,6 @@ func (cw *ChatWindow) statsPage(c *mgo.Context) {
 
 // statsCards shows the headline totals as a row of metric cards.
 func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
-	u := mcore.Density(c).Unit()
 	cards := []struct {
 		label string
 		value string
@@ -242,13 +308,19 @@ func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
 		{"会话数", fmt.Sprintf("%d", sum.sessions), fmt.Sprintf("%d 条消息", sum.messages)},
 		{"总 Token", formatCount(sum.total), fmt.Sprintf("↑%s ↓%s 缓存%s", formatCount(sum.input), formatCount(sum.output), formatCount(sum.cached))},
 		{"估算成本", formatCost(sum.cost), fmt.Sprintf("含辅助调用 %d 次 / %s", sum.auxCalls, formatCount(sum.auxTokens))},
-		{"活跃天数", fmt.Sprintf("%d", sum.activeDays), fmt.Sprintf("共 %d 天记录", sum.activeDays)},
+		{"活跃天数", fmt.Sprintf("%d / %d", sum.activeDays, len(sum.days)), "含辅助调用"},
 		{"工具调用", fmt.Sprintf("%d", sum.tools), "累计调用次数"},
 	}
-	mgo.Row(c).FillWidth().Gap(u * 2).Children(func() {
-		for _, card := range cards {
-			cw.statsCard(c, card.label, card.value, card.hint)
+	cols := 5
+	if w, _ := c.Size(); w < 1180 {
+		cols = 3
+		if w < 900 {
+			cols = 2
 		}
+	}
+	cardRows(c, cols, len(cards), func(i int) {
+		card := cards[i]
+		cw.statsCard(c, card.label, card.value, card.hint)
 	})
 }
 
@@ -256,11 +328,11 @@ func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
 func (cw *ChatWindow) statsCard(c *mgo.Context, label, value, hint string) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.ControlRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 2).Gap(u / 2).Children(func() {
+	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
+		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u / 2).Children(func() {
 		mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
 		mgo.Text(c, value).FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).SingleLine()
-		mgo.Text(c, hint).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+		mgo.Text(c, hint).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 	})
 }
 
@@ -276,9 +348,19 @@ func (cw *ChatWindow) statsTokenChart(c *mgo.Context, sum statsSummary) {
 		in[i] = float64(d.input)
 		out[i] = float64(d.output)
 	}
-	mgo.Column(c).FillWidth().Background(k.Surface).Radius(mtheme.ControlRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 2).Gap(u).Children(func() {
-		cw.statsSectionTitle(c, "每日 Token 消耗", "输入 / 输出堆叠")
+	mgo.Column(c).FillWidth().Background(k.Surface).Radius(mtheme.CardRadius).
+		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Justify(mgo.SpaceBetween).Wrap().Gap(u).Children(func() {
+			mgo.Text(c, "每日趋势").FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600)
+			kit.SegmentedControl(c, &cw.statsView.metric, []kit.Segment{{Label: "每日 Token"}, {Label: "每日估算成本"}}, kit.SegmentedControlOptions{Label: "趋势指标"})
+		})
+		if cw.statsView.metric == 1 {
+			for i, d := range sum.days {
+				in[i] = d.cost
+			}
+			kit.BarChart(c, labels, []kit.ChartSeries{{Name: "成本", Values: in}}, kit.BarChartOptions{Frame: kit.ChartFrame{Label: "每日估算成本", Height: 220}, Format: formatCost})
+			return
+		}
 		kit.BarChart(c, labels, []kit.ChartSeries{
 			{Name: "输入", Values: in},
 			{Name: "输出", Values: out},
@@ -300,9 +382,9 @@ func (cw *ChatWindow) statsSessionChart(c *mgo.Context, sum statsSummary) {
 		labels[i] = d.day.Format("01-02")
 		vals[i] = float64(d.sessions)
 	}
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.ControlRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 2).Gap(u).Children(func() {
-		cw.statsSectionTitle(c, "每日会话数", "按最后活动日统计")
+	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
+		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+		cw.statsSectionTitle(c, "每日会话数", "每天按会话去重")
 		kit.BarChart(c, labels, []kit.ChartSeries{{Name: "会话", Values: vals}}, kit.BarChartOptions{
 			Frame:  kit.ChartFrame{Label: "每日会话数", Height: 180},
 			Format: func(v float64) string { return fmt.Sprintf("%.0f", v) },
@@ -315,9 +397,9 @@ func (cw *ChatWindow) statsModelChart(c *mgo.Context, sum statsSummary) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.ControlRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 2).Gap(u).Children(func() {
-		cw.statsSectionTitle(c, "模型 Token 分布", "各模型消耗的 Token")
+	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
+		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+		cw.statsSectionTitle(c, "模型 Token 分布", "同名合并 · 前 6 名")
 		if len(sum.models) == 0 {
 			mgo.Text(c, "暂无数据").FontSize(caption).TextColor(k.TextMuted)
 			return
@@ -336,14 +418,97 @@ func (cw *ChatWindow) statsModelChart(c *mgo.Context, sum statsSummary) {
 			frac := float32(m.value) / float32(top) * 100
 			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 				mgo.Text(c, m.name).FontSize(caption).Width(140).SingleLine()
-				mgo.Row(c).Grow(1).Height(8).Radius(4).Background(k.SurfaceHover).Children(func() {
-					mgo.Row(c).FillHeight().WidthPercent(frac).Background(k.Accent).Radius(4)
+				mgo.Row(c).Grow(1).Height(u * 2).Radius(u).Background(k.SurfaceHover).Children(func() {
+					mgo.Row(c).FillHeight().WidthPercent(frac).Background(k.Accent).Radius(u)
 				})
 				mgo.Text(c, formatCount(m.value)).FontSize(caption).TextColor(k.TextMuted).
 					Width(64).TextAlign(mgo.End).SingleLine()
 			})
 		}
 	})
+}
+
+func (v statsView) filteredRows(rows []modelUsageRow) []modelUsageRow {
+	words := strings.Fields(strings.ToLower(v.query))
+	if len(words) == 0 && v.order == 0 {
+		return rows
+	}
+	filtered := slices.DeleteFunc(slices.Clone(rows), func(r modelUsageRow) bool { return !matchesAllWords(words, r.provider, r.model) })
+	if v.order != 0 {
+		sort.SliceStable(filtered, func(i, j int) bool {
+			if v.order == 1 {
+				return filtered[i].cost > filtered[j].cost
+			}
+			return filtered[i].calls > filtered[j].calls
+		})
+	}
+	return filtered
+}
+
+func (cw *ChatWindow) statsDetails(c *mgo.Context, sum statsSummary) {
+	v := &cw.statsView
+	k := mcore.Tokens(c)
+	u := mcore.Unit(c)
+	rows := v.filteredRows(sum.rows)
+	cardShell(c, "stats:details", func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+			mgo.Text(c, "服务与模型明细 · "+taskCount(len(rows), len(sum.rows))).
+				FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).Grow(1)
+			if kit.Button(c, "复制明细", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("copy"), Disabled: len(rows) == 0}).Clicked() {
+				var b strings.Builder
+				fmt.Fprintf(&b, "%s 至 %s\n", sum.days[0].day.Format(time.DateOnly), sum.days[len(sum.days)-1].day.Format(time.DateOnly))
+				for _, r := range rows {
+					fmt.Fprintln(&b, r.title(), r.detail(), r.costText())
+				}
+				c.WriteClipboard(b.String())
+				cw.toast("已复制筛选后的明细", mcore.SeveritySuccess)
+			}
+		})
+		mgo.Row(c).FillWidth().Gap(u * 1.5).AlignItems(mgo.Center).Wrap().Children(func() {
+			in := kit.SearchInput(c, &v.query, kit.SearchInputOptions{Label: "查找服务或模型", Placeholder: "查找服务或模型"})
+			in.Element.Grow(1).MinWidth(180)
+			if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+				in.Input.Focus()
+			}
+			kit.SegmentedControl(c, &v.order, []kit.Segment{{Label: "Token"}, {Label: "成本"}, {Label: "记录数"}}, kit.SegmentedControlOptions{Label: "降序排列"})
+		})
+		if len(rows) == 0 {
+			emptyFilterHint(c, "没有匹配的用量记录")
+			return
+		}
+		for _, r := range rows {
+			mgo.Column(c).FillWidth().Gap(u).Children(func() {
+				mgo.Box(c).FillWidth().Height(1).Background(k.Border.Alpha(0.6))
+				mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
+					mgo.Text(c, r.title()).FontWeight(500).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					mgo.Text(c, r.costText()).FontWeight(600).FontFeatures("tnum").TextColor(k.Accent).Shrink(0)
+				})
+				mgo.Text(c, r.detail()).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+			})
+		}
+	})
+}
+
+func (r modelUsageRow) title() string {
+	if r.provider == "" {
+		r.provider = "未知服务"
+	}
+	if r.model == "" {
+		r.model = "未知模型"
+	}
+	return r.provider + " / " + r.model
+}
+func (r modelUsageRow) detail() string {
+	return fmt.Sprintf("%d Token · 输入 %d · 输出 %d · 缓存 %d · %d 条记录（含辅助 %d 次）", r.total, r.input, r.output, r.cached, r.calls, r.aux)
+}
+func (r modelUsageRow) costText() string {
+	if r.unpriced {
+		if r.cost == 0 {
+			return "无法估算"
+		}
+		return formatCost(r.cost) + "（部分）"
+	}
+	return formatCost(r.cost)
 }
 
 // statsSectionTitle renders a small section heading inside a card.
@@ -361,6 +526,8 @@ func formatCost(v float64) string {
 	switch {
 	case v <= 0:
 		return "$0"
+	case v < 0.0001:
+		return "<$0.0001"
 	case v < 0.01:
 		return fmt.Sprintf("$%.4f", v)
 	case v < 1:

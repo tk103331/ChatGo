@@ -22,7 +22,13 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
-	save := func() { _ = config.SaveConfig(cw.cfg) }
+	save := func() bool {
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.toastErrorDetail("保存记忆设置失败", err.Error())
+			return false
+		}
+		return true
+	}
 	mgo.Column(c).Gap(u * 2).Children(func() {
 		settingsGroup(c, "memory:basic", "记忆设置",
 			"关闭后不检索也不抽取新记忆，已有记忆会保留。",
@@ -124,28 +130,37 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 					if kit.Button(c, "保存记忆设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 						cw.cfg.Memory.EmbeddingProvider = strings.TrimSpace(cw.cfg.Memory.EmbeddingProvider)
 						cw.cfg.Memory.EmbeddingModel = strings.TrimSpace(cw.cfg.Memory.EmbeddingModel)
-						save()
-						cw.toast("记忆设置已保存", mcore.SeveritySuccess)
+						if save() {
+							cw.toast("记忆设置已保存", mcore.SeveritySuccess)
+						}
 					}
-					if kit.Button(c, "重建向量", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "重建向量", kit.ButtonOptions{Variant: kit.Secondary, Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
 						if cw.embeddingClient() == nil {
 							cw.toast("请先配置 Embedding Provider", mcore.SeverityWarning)
 							return
 						}
+						cw.memPage.busy = true
 						cw.memPage.status = "正在重建向量…"
 						go func() {
-							cw.backfillMemoryEmbeddings(context.Background())
+							err := cw.backfillMemoryEmbeddings(context.Background())
 							cw.postMain(func() {
 								cw.memPage.status = "向量重建完成"
+								cw.memPage.busy = false
+								if err != nil {
+									cw.memPage.status = "向量重建未完成：" + err.Error()
+								}
 								cw.reloadMemories()
 								cw.invalidate()
 							})
 						}()
 					}
-					if kit.Button(c, "清除全部记忆", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+					if kit.Button(c, "清除全部记忆", kit.ButtonOptions{Variant: kit.Danger, Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
 						cw.askConfirm("清除全部记忆", "确定清除所有工作区与 Agent 的记忆？此操作不可撤销。", func() {
 							if cw.memStore != nil {
-								_ = cw.memStore.ClearAll()
+								if err := cw.memStore.ClearAll(); err != nil {
+									cw.toastErrorDetail("清除记忆失败", err.Error())
+									return
+								}
 							}
 							cw.reloadMemories()
 							cw.memPage.status = "已清除全部记忆"

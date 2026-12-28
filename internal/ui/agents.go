@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,22 +44,35 @@ func (cw *ChatWindow) agentsPage(c *mgo.Context) {
 		cw.agentEditor(c)
 		return
 	}
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-			mgo.Text(c, "Agent 管理").
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
-			if kit.Button(c, "新建 Agent", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-				cw.clearAgentForm()
-				cw.agentEditorOpen = true
+	pageShell(c, "Agent 管理", "", func() {
+		if kit.Button(c, "新建 Agent", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+			cw.clearAgentForm()
+			cw.agentEditorOpen = true
+		}
+	}, func() {
+		var indices []int
+		if len(cw.cfg.Agents) > 0 {
+			words := cw.agentFilter.bar(c, "搜索名称、模型、工具或技能", "全部", "对话", "工具型")
+			for i, a := range cw.cfg.Agents {
+				if cw.agentFilter.status == 1 && a.Mode == "agent" || cw.agentFilter.status == 2 && a.Mode != "agent" {
+					continue
+				}
+				if len(words) == 0 || matchesAllWords(words, a.Name, a.Description, a.Workspace, strings.Join(a.Models, " "), strings.Join(a.BuiltinTools, " "), strings.Join(a.MCPServers, " "), strings.Join(a.Skills, " ")) {
+					indices = append(indices, i)
+				}
 			}
-		})
+			mgo.Text(c, taskCount(len(indices), len(cw.cfg.Agents))).TextColor(mcore.Tokens(c).TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 			if len(cw.cfg.Agents) == 0 {
 				cw.agentEmptyState(c)
 				return
 			}
-			cardRows(c, 2, len(cw.cfg.Agents), func(i int) { cw.agentCard(c, i) })
+			if len(indices) == 0 {
+				emptyFilterHint(c, "没有匹配的 Agent，试试其他关键词或重置筛选")
+				return
+			}
+			cardRows(c, managementColumns(c), len(indices), func(i int) { cw.agentCard(c, indices[i]) })
 		})
 	})
 }
@@ -83,32 +97,59 @@ func (cw *ChatWindow) agentCard(c *mgo.Context, i int) {
 	a := cw.cfg.Agents[i]
 	cardShell(c, "agent:"+a.Name, func() {
 		cardTitleRow(c, func() {
-			cw.agentMark(c, a, 20)
+			cw.agentMark(c, a, 22)
 			cardTitle(c, a.Name)
+			if a.Mode == "agent" {
+				uiToneTag(c, "工具型", k.Accent)
+			} else {
+				uiTag(c, "对话")
+			}
 		})
 		if a.Description != "" {
 			mgo.Text(c, a.Description).TextColor(k.TextMuted).
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).MinWidth(0).MaxLines(2)
 		}
 		cardMetaRow(c, func() {
-			mode := "对话"
-			if a.Mode == "agent" {
-				mode = "Agents"
-			}
-			agentTag(c, mode)
 			if len(a.Models) > 0 {
-				agentTag(c, cw.refLabel(a.Models[0]))
+				uiTag(c, cw.refLabel(a.Models[0]))
 			}
-			if n := len(a.BuiltinTools) + len(a.MCPServers); n > 0 {
-				agentTag(c, fmt.Sprintf("%d 个工具", n))
+			if n := len(a.BuiltinTools); n > 0 {
+				uiTag(c, fmt.Sprintf("%d 个工具", n))
+			}
+			if n := len(a.MCPServers); n > 0 {
+				uiTag(c, fmt.Sprintf("%d 个 MCP 服务", n))
+			}
+			if n := len(a.Skills); n > 0 {
+				uiTag(c, fmt.Sprintf("%d 个技能", n))
 			}
 		})
 		cardActionRow(c, func() {
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary}).Tooltip("在新会话中使用，不自动发送").Clicked() {
+				cw.startNewChat()
+				cw.pickCreateAgent("agent:" + a.Name)
+			}
+			if a.Source == "" {
+				if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					cw.loadAgentForm(i)
+					cw.agentEditorOpen = true
+				}
+			}
+			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cw.loadAgentForm(i)
+				cw.agentForm.editing = -1
+				name := a.Name + " 副本"
+				for n := 2; cw.hasAgentName(name, -1); n++ {
+					name = fmt.Sprintf("%s 副本 %d", a.Name, n)
+				}
+				cw.agentForm.name = name
 				cw.agentEditorOpen = true
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if a.Source != "" {
+				mgo.Spacer(c)
+				uiTag(c, "来自插件 · "+a.Source)
+				return
+			}
+			if cardDeleteButton(c, false).Clicked() {
 				cw.deleteAgentAt(i)
 			}
 		})
@@ -116,10 +157,7 @@ func (cw *ChatWindow) agentCard(c *mgo.Context, i int) {
 }
 
 func agentTag(c *mgo.Context, label string) {
-	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
-	mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.Accent).
-		Padding(0, u*1.5).Radius(mtheme.ControlRadius).Border(mtheme.BorderWidth, k.Border).SingleLine()
+	uiToneTag(c, label, mcore.Tokens(c).Accent)
 }
 
 // agentEditor is the create/edit page, with collapsible capability sections.
@@ -409,8 +447,22 @@ func (cw *ChatWindow) clearAgentForm() {
 	}
 }
 
+func (cw *ChatWindow) hasAgentName(name string, except int) bool {
+	for i, a := range cw.cfg.Agents {
+		if i != except && a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (cw *ChatWindow) saveAgent() bool {
 	f := &cw.agentForm
+	f.name = strings.TrimSpace(f.name)
+	if cw.hasAgentName(f.name, f.editing) {
+		cw.toast("已有同名 Agent，请换一个名称", mcore.SeverityWarning)
+		return false
+	}
 	if strings.TrimSpace(f.name) == "" {
 		cw.toast("Agent 名称不能为空", mcore.SeverityError)
 		return false
@@ -428,13 +480,22 @@ func (cw *ChatWindow) saveAgent() bool {
 		Workspace: f.workspace, Icon: f.icon, AvatarSeed: f.avatarSeed, Models: append([]string(nil), f.models...), Mode: mode,
 		BuiltinTools: f.builtinTools, MCPServers: f.mcpServers, Skills: f.skills,
 	}
+	old, idx := slices.Clone(cw.cfg.Agents), f.editing
 	if f.editing >= 0 && f.editing < len(cw.cfg.Agents) {
+		def.Source = old[f.editing].Source
 		cw.cfg.Agents[f.editing] = def
 	} else {
 		cw.cfg.Agents = append(cw.cfg.Agents, def)
 		f.editing = len(cw.cfg.Agents) - 1
 	}
-	_ = config.SaveConfig(cw.cfg)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.Agents, f.editing = old, idx
+		cw.toastErrorDetail("保存 Agent 失败", err.Error())
+		return false
+	}
+	if idx < 0 {
+		cw.agentFilter = taskFilter{}
+	}
 	cw.toast("已保存 Agent "+def.Name, mcore.SeveritySuccess)
 	return true
 }
@@ -445,7 +506,6 @@ func (cw *ChatWindow) deleteAgent() {
 		return
 	}
 	cw.deleteAgentAt(f.editing)
-	cw.agentEditorOpen = false
 }
 
 func (cw *ChatWindow) deleteAgentAt(i int) {
@@ -454,8 +514,18 @@ func (cw *ChatWindow) deleteAgentAt(i int) {
 	}
 	name := cw.cfg.Agents[i].Name
 	cw.askConfirm("删除 Agent", "确定删除「"+name+"」？", func() {
-		cw.cfg.Agents = append(cw.cfg.Agents[:i], cw.cfg.Agents[i+1:]...)
-		_ = config.SaveConfig(cw.cfg)
+		old := cw.cfg.Agents
+		idx := slices.IndexFunc(old, func(a config.AgentDef) bool { return a.Name == name })
+		if idx < 0 {
+			return
+		}
+		cw.cfg.Agents = slices.Delete(slices.Clone(old), idx, idx+1)
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.cfg.Agents = old
+			cw.toastErrorDetail("删除 Agent 失败", err.Error())
+			return
+		}
+		cw.agentEditorOpen = false
 		cw.clearAgentForm()
 		if cw.currentAgent == name {
 			cw.currentAgent = ""

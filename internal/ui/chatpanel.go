@@ -181,6 +181,11 @@ func isHTMLFile(path string) bool {
 
 // addWorkspaceContext turns a workspace path into a composer mention.
 func (cw *ChatWindow) addWorkspaceContext(path string) {
+	if tab := cw.center.activeTab(); tab != nil && tab.Kind == centerCreate {
+		appendMention(&cw.create.draft, relativeToRoot(cw.create.root(), path))
+		cw.invalidate()
+		return
+	}
 	rel := cw.workspaceRel(path)
 	cw.insertContextMention(kit.ContextItem{ID: rel, Label: rel, Kind: kit.ContextFile})
 }

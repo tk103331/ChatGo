@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"fmt"
-	"sort"
 
 	mgo "github.com/egoist/mygo/ui"
 
@@ -17,7 +16,8 @@ import (
 // modelRefreshState holds one run of "refresh the model list": the provider
 // it was started for, what the endpoint returned and which names are ticked.
 type modelRefreshState struct {
-	open bool
+	open      bool
+	requestID string
 	// provider is the index into cfg.Providers the run belongs to, so a
 	// result that arrives after the user moved on can be discarded.
 	provider int
@@ -42,6 +42,10 @@ func (cw *ChatWindow) startModelRefresh() {
 	if f.editing < 0 || f.editing >= len(cw.cfg.Providers) {
 		return
 	}
+	if f.testing {
+		cw.toast("请先停止正在进行的模型测试", mcore.SeverityInfo)
+		return
+	}
 	// The form is the source of truth: the user may have pasted a key or a
 	// base URL without saving yet, and the refresh should use it.
 	p := config.Provider{
@@ -61,8 +65,9 @@ func (cw *ChatWindow) startModelRefresh() {
 	for _, m := range f.models {
 		configured[m] = true
 	}
+	requestID := cw.newID()
 	cw.modelRef = modelRefreshState{
-		open: true, provider: f.editing, name: f.name, loading: true,
+		open: true, provider: f.editing, name: f.name, loading: true, requestID: requestID,
 		chosen: map[string]bool{}, configured: configured,
 	}
 	idx := f.editing
@@ -71,7 +76,7 @@ func (cw *ChatWindow) startModelRefresh() {
 		cw.postMain(func() {
 			// Discard a result whose provider is no longer the one being
 			// refreshed, so a slow endpoint cannot write into another row.
-			if !cw.modelRef.open || cw.modelRef.provider != idx {
+			if !cw.modelRef.open || cw.modelRef.provider != idx || cw.modelRef.requestID != requestID {
 				return
 			}
 			cw.modelRef.loading = false
@@ -151,6 +156,9 @@ func (cw *ChatWindow) modelRefreshDialog(c *mgo.Context) {
 			}
 		})
 	})
+	if !st.open {
+		st.loading = false
+	}
 }
 
 // modelRefreshHint says what was found and reminds that nothing is removed.
@@ -211,12 +219,15 @@ func (cw *ChatWindow) applyModelRefresh() {
 		f.models = append(f.models, m)
 		added++
 	}
-	sort.Strings(f.models)
+	// The first model is the user's preferred one. New entries are already
+	// ordered by the refresh result and should never displace it.
 	st.open = false
 	if added == 0 {
 		cw.toast("没有新增模型", mcore.SeverityInfo)
 		return
 	}
+	f.cancelProbe()
+	f.modelQuery, f.failedOnly, f.modelPage = "", false, (len(f.models)-added)/modelPageSize
 	if cw.persistProvider() {
 		cw.toast(fmt.Sprintf("已新增 %d 个模型", added), mcore.SeveritySuccess)
 	}

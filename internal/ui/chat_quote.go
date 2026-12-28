@@ -36,9 +36,13 @@ func (cw *ChatWindow) draftQuote() (chatQuote, bool) {
 		return chatQuote{}, false
 	}
 	q, ok := cw.draftQuotes[cw.cur.ID]
-	if ok && (q.index >= len(cw.cur.Messages) || cw.cur.Messages[q.index].ID != q.id) {
+	if ok && (q.index < 0 || q.index >= len(cw.cur.Messages) || cw.cur.Messages[q.index].ID != q.id) {
 		delete(cw.draftQuotes, cw.cur.ID)
 		return chatQuote{}, false
+	}
+	if ok && q.author == "" && q.text == "" {
+		cw.quoteMessage(q.index, cw.cur.Messages[q.index])
+		q = cw.draftQuotes[cw.cur.ID]
 	}
 	return q, ok
 }

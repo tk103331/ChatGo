@@ -106,7 +106,7 @@ func (cw *ChatWindow) a2uiMessage(c *mgo.Context, msg models.Message) {
 	}
 	cw.feedA2UI(msg)
 	seen := map[string]bool{}
-	mgo.Column(c).FillWidth().Gap(8).Children(func() {
+	mgo.Column(c).FillWidth().Gap(mcore.Unit(c) * 2).Children(func() {
 		for _, raw := range msg.A2UI {
 			for _, env := range decodeA2UI(raw) {
 				id := env.SurfaceID()

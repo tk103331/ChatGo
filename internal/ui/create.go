@@ -6,6 +6,7 @@
 package ui
 
 import (
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,8 +31,12 @@ const createNewWorktree = "\x00new"
 // the conversation's directory is chosen — an existing worktree of the
 // project, or a new one whose branch is also chosen here.
 type createState struct {
-	agent string
-	ws    string
+	// Home and the new-session tab share a draft, independent of the open chat.
+	draft    string
+	focus    bool
+	agent    string
+	modelRef string
+	ws       string
 	// An explicit empty choice must survive the home page's next frame.
 	workspacePicked bool
 	// wt is the chosen worktree path; ws itself when the main tree is
@@ -50,6 +55,7 @@ type createState struct {
 // openCreateTab opens the "新会话" tab in the focused pane, at most one at a
 // time.
 func (cw *ChatWindow) openCreateTab() {
+	cw.create.focus = true
 	if cw.focusCenterTab("create") != nil {
 		return
 	}
@@ -126,6 +132,13 @@ func (cw *ChatWindow) createBody(c *mgo.Context) {
 	})
 }
 
+func (s *createState) root() string {
+	if s.ws != "" && s.wt != "" && s.wt != createNewWorktree {
+		return s.wt
+	}
+	return s.ws
+}
+
 // createChipRow keeps the same choices under the home and new-tab composers.
 func (cw *ChatWindow) createChipRow(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
@@ -151,6 +164,7 @@ func (cw *ChatWindow) pickCreateAgent(ref string) {
 		return
 	}
 	cw.create.agent = ref
+	cw.create.modelRef = ""
 	cw.create.acpConfig = nil
 	cw.invalidate()
 }
@@ -341,31 +355,63 @@ func (cw *ChatWindow) createBranchChip(c *mgo.Context) {
 // createComposer is the central input; its footer holds the agent-specific
 // controls, and Enter starts the conversation.
 func (cw *ChatWindow) createComposer(c *mgo.Context) {
-	cw.startComposer(c, "问任何问题，@ 文件，$ Skills，/ 命令", cw.startFromCreate)
+	hint := "输入消息，按 Enter 开始对话"
+	if !cw.createIsExternalAgent() && cw.create.root() != "" {
+		hint += "，@ 引用文件"
+	}
+	if len(cw.cfg.Prompts)+len(cw.cfg.PromptApps) > 0 {
+		hint += "，/ 使用提示词"
+	}
+	cw.startComposer(c, hint, cw.startFromCreate)
+}
+
+// The new conversation has no live client. Keep its choice off the active
+// chat until the first message, including when switching between tabs.
+func (cw *ChatWindow) createModelRef(refs []string) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	if ref := cw.create.modelRef; ref != "" && containsStr(refs, ref) {
+		return ref
+	}
+	if cw.create.agent == "" {
+		if ref := modelRef(cw.cfg.Chat.Provider, cw.cfg.Chat.Model); containsStr(refs, ref) {
+			return ref
+		}
+	}
+	return refs[0]
 }
 
 // startComposer is the composer shared by the "新会话" tab and the home page:
 // the agent's model and tool controls sit in its footer and Enter runs start.
 func (cw *ChatWindow) startComposer(c *mgo.Context, placeholder string, start func()) {
-	in := composer(c, &cw.draft, composerOptions{
+	in := composer(c, &cw.create.draft, composerOptions{
 		Placeholder: placeholder,
 		Start:       true,
 		MaxHeight:   180,
 		Tools: func() {
 			if cw.createIsACP() {
-				cw.contextButton(c)
+				cw.contextButton(c, &cw.create.draft, cw.create.root())
 				cw.createACPControls(c)
 				return
 			}
 			if cw.createIsExternalAgent() {
 				return
 			}
-			cw.contextButton(c)
-			cw.modelSelector(c)
+			cw.contextButton(c, &cw.create.draft, cw.create.root())
+			refs := cw.modelRefsFor(cw.create.agent)
+			if len(refs) == 0 {
+				cw.configureModelButton(c)
+			} else {
+				cw.modelPicker(c, refs, cw.createModelRef(refs), func(ref string) {
+					cw.create.modelRef = ref
+					cw.create.focus = true
+				})
+			}
 			cw.toolsMenu(c)
 		},
 		Actions: func() {
-			r := kit.SendButton(c, kit.SendButtonOptions{Disabled: strings.TrimSpace(cw.draft) == ""})
+			r := kit.SendButton(c, kit.SendButtonOptions{Disabled: strings.TrimSpace(cw.create.draft) == ""})
 			if r.Sent() {
 				start()
 			}
@@ -373,9 +419,30 @@ func (cw *ChatWindow) startComposer(c *mgo.Context, placeholder string, start fu
 	})
 	// Keep the new-session/home composer centered and readable on wide panes.
 	in.Element.FillWidth().MaxWidth(createWidth).AlignSelf(mgo.Center).Shrink(0)
+	if cw.create.focus {
+		in.Input.Focus()
+		cw.create.focus = false
+	}
+	if !cw.createIsExternalAgent() {
+		cw.composerDrop(c, in.Element, &cw.create.draft, cw.create.root())
+	}
+	cw.startMenus(c, in)
 	if in.Submitted() {
 		start()
 	}
+	if cw.needsFirstModel() {
+		mgo.Text(c, "请先配置并启用模型。返回对话后，可以继续编辑这条消息。").
+			FillWidth().FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
+	}
+}
+
+func (cw *ChatWindow) needsFirstModel() bool {
+	if isRemoteAgentRef(cw.create.agent) {
+		return false
+	}
+	_, provider := cw.firstEnabled()
+	_, group := cw.firstGroup()
+	return !provider && !group
 }
 
 // createACPControls shows the ACP agent's model and the options its runtime
@@ -446,14 +513,14 @@ func (cw *ChatWindow) createACPSet(id, value string) {
 
 // applyCreateACPConfig carries the ACP choices made on the 新会话 page into
 // the new conversation, so its session starts with them.
-func (cw *ChatWindow) applyCreateACPConfig() {
-	if len(cw.create.acpConfig) == 0 || cw.cur == nil {
+func (cw *ChatWindow) applyCreateACPConfig(options map[string]string) {
+	if len(options) == 0 || cw.cur == nil {
 		return
 	}
 	if cw.cur.ACPConfig == nil {
 		cw.cur.ACPConfig = map[string]string{}
 	}
-	for id, value := range cw.create.acpConfig {
+	for id, value := range options {
 		cw.cur.ACPConfig[id] = value
 	}
 	if cw.convManager != nil {
@@ -476,12 +543,19 @@ func (cw *ChatWindow) acpConnectionOf(agent string) *config.ACPConnection {
 // draft as its first message. A new worktree is created first, then the
 // session runs in it.
 func (cw *ChatWindow) startFromCreate() {
-	if strings.TrimSpace(cw.draft) == "" {
+	if strings.TrimSpace(cw.create.draft) == "" {
 		return
 	}
+	ref := cw.createModelRef(cw.modelRefsFor(cw.create.agent))
+	if !isRemoteAgentRef(cw.create.agent) && !cw.checkCreateModel(ref) {
+		return
+	}
+	choice := cw.create
+	choice.acpConfig = maps.Clone(choice.acpConfig)
+	finish := func(path string) { cw.finishCreate(path, choice, ref) }
 	ws := cw.create.ws
 	if ws == "" {
-		cw.finishCreate("")
+		finish("")
 		return
 	}
 	if cw.create.wt == createNewWorktree {
@@ -490,36 +564,75 @@ func (cw *ChatWindow) startFromCreate() {
 			cw.toast("请填写分支名", mcore.SeverityError)
 			return
 		}
-		cw.addWorktreeIn(ws, "", branch, cw.create.newBranch, func(path string) {
-			cw.finishCreate(path)
-		})
+		cw.addWorktreeIn(ws, "", branch, cw.create.newBranch, finish)
 		return
 	}
-	wt := cw.create.wt
-	if wt == "" {
-		wt = ws
+	finish(cw.create.root())
+}
+
+// Validate before creating a worktree, saving a conversation or clearing text.
+func (cw *ChatWindow) checkCreateModel(ref string) bool {
+	name, model := splitModelRef(ref)
+	if g, ok := cw.cfg.FindProviderGroup(name); ok {
+		if g.Enabled && len(g.ModelsList()) > 0 {
+			return true
+		}
+		cw.openSettingsTab("models")
+		cw.toast("请启用模型组「"+name+"」并选择组内模型，消息已保留", mcore.SeverityWarning)
+		return false
 	}
-	cw.finishCreate(wt)
+	if name == "" {
+		if p, ok := cw.findProvider(cw.provider); model != "" && ok && p.Enabled {
+			name = p.Name
+		} else if p, ok := cw.firstEnabled(); ok {
+			name = p.Name
+		}
+	}
+	for i, p := range cw.cfg.Providers {
+		if p.Name != name || name == "" {
+			continue
+		}
+		if err := validateProviderModel(p, model); err != nil {
+			cw.openProviderSettings(i)
+			cw.toast(err.Error(), mcore.SeverityWarning)
+			return false
+		}
+		if p.Enabled {
+			return true
+		}
+		cw.openProviderSettings(i)
+		cw.toast("请启用模型服务「"+name+"」，消息已保留", mcore.SeverityInfo)
+		return false
+	}
+	cw.openSettingsTab("models")
+	cw.toast("请先配置并启用可用模型，消息已保留", mcore.SeverityInfo)
+	return false
 }
 
 // finishCreate closes the tab and starts the conversation in ws.
-func (cw *ChatWindow) finishCreate(ws string) {
-	for _, pi := range cw.center.visiblePanes() {
-		p := &cw.center.panes[pi]
-		for i := range p.tabs {
-			if p.tabs[i].Kind == centerCreate {
-				cw.closeCenterTab(pi, i)
+func (cw *ChatWindow) finishCreate(ws string, choice createState, ref string) {
+	previous := cw.center
+	if !cw.newConversationWithModel(ws, choice.agent, ref) {
+		return
+	}
+	for _, pi := range previous.visiblePanes() {
+		p := &previous.panes[pi]
+		for i, tab := range p.tabs {
+			if tab.Kind == centerCreate {
+				p.removeTabAt(i)
 				break
 			}
 		}
 	}
-	if !cw.newConversationIn(ws, cw.create.agent) {
-		return
+	cw.draft = choice.draft
+	if cw.create.draft == choice.draft {
+		cw.create.draft = ""
 	}
+	cw.flushDrafts()
 	// The ACP choices made on this page ride the new conversation, so its
 	// session starts with them.
-	cw.applyCreateACPConfig()
-	cw.sendDraft()
+	cw.applyCreateACPConfig(choice.acpConfig)
+	cw.submitChatDraft()
 }
 
 // worktreePathWidth is how many characters a worktree's path line keeps

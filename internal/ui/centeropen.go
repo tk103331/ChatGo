@@ -3,6 +3,7 @@
 package ui
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,6 +202,7 @@ func (cw *ChatWindow) openEditor(path string) {
 		// A zero Font is MyGo's own monospaced default, which is what a
 		// code editor wants.
 		Edit: &editorTab{
+			disk:  data,
 			st:    editor.State{Buffer: buf},
 			saved: buf.Version(),
 		},
@@ -230,6 +232,9 @@ func (cw *ChatWindow) centerEditorBody(c *mgo.Context, tab *centerTab) {
 			if tab.dirty() {
 				mgo.Text(c, "未保存").FontSize(caption).TextColor(k.Accent).Shrink(0)
 			}
+			if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.reloadEditorTab(tab)
+			}
 			save := kit.Button(c, "保存", kit.ButtonOptions{
 				Variant: kit.Primary, Icon: icons.Must("save"), Disabled: !tab.dirty(),
 			})
@@ -245,20 +250,75 @@ func (cw *ChatWindow) centerEditorBody(c *mgo.Context, tab *centerTab) {
 	})
 }
 
-// saveEditorTab writes an editor tab's buffer to disk.
-func (cw *ChatWindow) saveEditorTab(tab *centerTab) {
-	if tab.Edit == nil || tab.Edit.st.Buffer == nil {
+func (cw *ChatWindow) reloadEditorTab(tab *centerTab) {
+	reload := func() {
+		data, err := os.ReadFile(tab.Path)
+		if err != nil {
+			cw.toastErrorDetail("重新加载失败", err.Error())
+			return
+		}
+		buf := tab.Edit.st.Buffer
+		buf.Reset(string(data))
+		tab.Edit.disk, tab.Edit.saved = data, buf.Version()
+		cw.refreshTextTabs(tab.Path, buf.String())
+		cw.invalidate()
+	}
+	if tab.dirty() {
+		cw.askConfirmAs("重新加载文件", "将丢弃「"+tab.Title+"」未保存的修改，读取磁盘上的最新内容。", "丢弃修改并加载", reload)
 		return
 	}
-	body := tab.Edit.st.Buffer.String()
-	if err := os.WriteFile(tab.Path, []byte(body), 0o644); err != nil {
+	reload()
+}
+
+// Recheck the disk even after confirmation, in case another editor or an
+// agent wrote a newer version while the dialog was open.
+func (cw *ChatWindow) saveEditorTab(tab *centerTab) {
+	if !tab.dirty() {
+		return
+	}
+	cw.saveEditorVersion(tab, tab.Edit.disk, false)
+}
+
+func (cw *ChatWindow) saveEditorVersion(tab *centerTab, expected []byte, missing bool) {
+	current, err := os.ReadFile(tab.Path)
+	removed := os.IsNotExist(err)
+	if err != nil && !removed {
+		cw.toastErrorDetail("无法检查文件", err.Error())
+		return
+	}
+	if removed != missing || !bytes.Equal(current, expected) {
+		title, desc, label := "文件已在外部修改", "「"+tab.Title+"」有新的磁盘版本。覆盖会丢失外部改动。取消后可重新加载。", "覆盖磁盘版本"
+		if removed {
+			title, desc, label = "文件已被移走或删除", "是否在原路径重新创建「"+tab.Title+"」？", "重新创建"
+		}
+		cw.askConfirmAs(title, desc, label, func() { cw.saveEditorVersion(tab, current, removed) })
+		return
+	}
+	var data bytes.Buffer
+	buf := tab.Edit.st.Buffer
+	if _, err := buf.WriteTo(&data); err != nil {
+		cw.toastErrorDetail("保存失败", err.Error())
+		return
+	}
+	flags := os.O_WRONLY | os.O_TRUNC
+	if removed {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	}
+	f, err := os.OpenFile(tab.Path, flags, 0644)
+	if err == nil {
+		_, err = f.Write(data.Bytes())
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
 		cw.toast("保存失败："+err.Error(), mcore.SeverityError)
 		return
 	}
-	tab.Edit.saved = tab.Edit.st.Buffer.Version()
+	tab.Edit.disk, tab.Edit.saved = data.Bytes(), buf.Version()
 	cw.toast("已保存 "+titleOfPath(tab.Path), mcore.SeveritySuccess)
 	// A source tab of the same file is now stale; refresh what it shows.
-	cw.refreshTextTabs(tab.Path, body)
+	cw.refreshTextTabs(tab.Path, buf.String())
 	if cw.gitRepo {
 		cw.loadGit(cw.workspace)
 	}

@@ -13,10 +13,12 @@ import (
 )
 
 type promptAppState struct {
-	open   bool
-	index  int
-	values map[string]string
-	err    string
+	newChat bool
+	open    bool
+	draft   *string
+	index   int
+	values  map[string]string
+	err     string
 }
 
 // promptSlashCommands returns slash commands for configured Prompt templates.
@@ -96,12 +98,12 @@ func findPromptAppBySlash(cfg *config.Config, token string) (int, config.PromptA
 }
 
 // openPromptApp prepares the form dialog for app index.
-func (cw *ChatWindow) openPromptApp(index int, app config.PromptApp) {
+func (cw *ChatWindow) openPromptApp(index int, app config.PromptApp, draft *string) {
 	values := map[string]string{}
 	for _, f := range app.Fields {
 		values[f.Name] = f.Default
 	}
-	cw.promptApp = promptAppState{open: true, index: index, values: values}
+	cw.promptApp = promptAppState{open: true, index: index, values: values, draft: draft}
 	cw.invalidate()
 }
 
@@ -146,20 +148,25 @@ func (cw *ChatWindow) promptAppDialog(c *mgo.Context) {
 				}
 			case "select":
 				mgo.Text(c, label).FontSize(caption).TextColor(k.TextMuted)
-				for _, opt := range f.Options {
-					opt := opt
-					b := mgo.ButtonBase(c).Padding(u/2, u).Radius(mtheme.ControlRadius).
-						Border(mtheme.BorderWidth, k.Border).Label(opt).Shrink(0)
-					if cw.promptApp.values[f.Name] == opt {
-						b.Background(k.Selection).TextColor(k.Accent)
-					} else if b.Hovered() {
-						b.Background(k.SurfaceHover)
+				mgo.Row(c).FillWidth().Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
+					for _, opt := range f.Options {
+						opt := opt
+						selected := cw.promptApp.values[f.Name] == opt
+						b := mgo.ButtonBase(c).Padding(u, u*2).Radius(mtheme.ControlRadius).
+							Border(mtheme.BorderWidth, k.Border).Label(opt).Selected(selected).
+							Shrink(0).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+						mcore.Ring(b, k.Focus, mtheme.ControlRadius)
+						if selected {
+							b.Background(k.Selection).BorderColor(k.Accent).TextColor(k.Accent)
+						} else if b.Hovered() {
+							b.Background(k.SurfaceHover)
+						}
+						b.Children(func() { mgo.Text(c, opt).FontSize(caption) })
+						if b.Clicked() {
+							cw.promptApp.values[f.Name] = opt
+						}
 					}
-					b.Children(func() { mgo.Text(c, opt).FontSize(caption) })
-					if b.Clicked() {
-						cw.promptApp.values[f.Name] = opt
-					}
-				}
+				})
 			case "checkbox":
 				checked := strings.EqualFold(cw.promptApp.values[f.Name], "true")
 				if mgo.Checkbox(c, &checked, label).Changed() {
@@ -202,8 +209,24 @@ func (cw *ChatWindow) promptAppDialog(c *mgo.Context) {
 		cw.promptApp.err = "请填写必填字段：" + strings.Join(missing, ", ")
 		return
 	}
-	cw.draft = promptapps.Render(app.Template, values)
+	text := promptapps.Render(app.Template, values)
+	if cw.promptApp.newChat {
+		cw.insertNewPrompt(text)
+	} else if cw.promptApp.draft != nil {
+		*cw.promptApp.draft = text
+		cw.flushDrafts()
+	}
 	cw.promptApp = promptAppState{}
 	cw.toast("已填入提示词："+app.Name, mcore.SeveritySuccess)
+	cw.invalidate()
+}
+
+func (cw *ChatWindow) insertNewPrompt(text string) {
+	cw.startNewChat()
+	if cw.create.draft != "" {
+		cw.create.draft += "\n\n"
+	}
+	cw.create.draft += text
+	cw.flushDrafts()
 	cw.invalidate()
 }

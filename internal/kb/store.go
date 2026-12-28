@@ -226,7 +226,7 @@ type hitScore struct {
 // ListChunks returns the chunks of one document in reading order.
 func (d *DB) ListChunks(docID string) ([]Chunk, error) {
 	rows, err := d.conn.Query(
-		`SELECT seq, heading, text FROM chunk WHERE doc_id = ? ORDER BY seq`, docID)
+		`SELECT id, seq, heading, text FROM chunk WHERE doc_id = ? ORDER BY seq`, docID)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (d *DB) ListChunks(docID string) ([]Chunk, error) {
 	var out []Chunk
 	for rows.Next() {
 		var c Chunk
-		if err := rows.Scan(&c.Seq, &c.Heading, &c.Text); err != nil {
+		if err := rows.Scan(&c.ID, &c.Seq, &c.Heading, &c.Text); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

@@ -64,7 +64,8 @@ type centerTab struct {
 
 // editorTab is an editor tab's buffer and the state it needs to save.
 type editorTab struct {
-	st editor.State
+	st   editor.State
+	disk []byte // Original bytes, including the file's line endings.
 	// saved is the buffer version last written to disk, so the tab can tell
 	// whether it still has unsaved changes.
 	saved uint64
@@ -687,9 +688,16 @@ func (cw *ChatWindow) forceCloseCenterTab(pane int, tab *centerTab) {
 	case tab.Term != nil:
 		cw.releaseTerm(tab.Term)
 	}
-	p.tabs = append(p.tabs[:i], p.tabs[i+1:]...)
-	p.clampSel()
+	p.removeTabAt(i)
 	cw.invalidate()
+}
+
+func (p *centerPane) removeTabAt(i int) {
+	p.tabs = append(p.tabs[:i], p.tabs[i+1:]...)
+	if p.sel > i {
+		p.sel--
+	}
+	p.clampSel()
 }
 
 // closeConvTabs closes every chat tab showing a conversation, as when the

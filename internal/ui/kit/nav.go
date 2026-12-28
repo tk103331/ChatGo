@@ -133,6 +133,11 @@ type TabsOptions struct {
 	// NavWidth is the width of the vertical tab strip in DIPs. Zero sizes
 	// it to its content.
 	NavWidth float32
+	// NavHeader renders optional content pinned above the scrollable vertical
+	// tab list (such as a page title and quick search button).
+	NavHeader func()
+	// PanelPadding overrides the panel padding when > 0.
+	PanelPadding float32
 }
 
 // Tabs shows tabs choosing *selected and the chosen tab's panel. Disabled
@@ -172,24 +177,8 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 	}
 	res := ChoiceResult{Element: root}
 	root.Children(func() {
-		var strip mgo.Element
-		if opts.Vertical {
-			strip = mgo.Scroll(c).Shrink(0).MinHeight(0).Padding(u * 2).Background(k.Surface)
-			if opts.NavWidth > 0 {
-				strip.Width(opts.NavWidth)
-			}
-		} else {
-			strip = mgo.ScrollHorizontal(c).Shrink(0).MinWidth(0).Padding(pad, pad, 0, pad)
-		}
-		vertical, border := opts.Vertical, k.Border
-		strip.Draw(func(p *mgo.Painter, r mgo.Rect) {
-			if vertical {
-				p.Fill(mgo.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, border, 0)
-			} else {
-				p.Fill(mgo.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, border, 0)
-			}
-		})
-		strip.Children(func() {
+		border := k.Border
+		buildTabs := func() {
 			base := mgo.TabsBase(c, &at, len(enabled))
 			list := base.List.Gap(u)
 			if opts.Vertical {
@@ -205,17 +194,15 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 				for i, t := range tabs {
 					if opts.Vertical && t.Group != "" && t.Group != lastGroup {
 						if lastGroup != "" {
-							mgo.Box(c).FillWidth().Height(1).Background(k.Border).
-								Margin(u*2, 0, u, 0)
+							mgo.Box(c).FillWidth().Height(1).Background(k.Border.Alpha(0.55)).
+								Margin(u*2, u*2, u, u*2)
 						}
-						mgo.Row(c).AlignItems(mgo.Center).Gap(u).
-							Padding(u*1.5, u*2, u, u*2).Children(func() {
-							mgo.Box(c).Width(2).Height(u * 2.5).Radius(1).
-								Background(k.Accent).Shrink(0)
+						mgo.Row(c).AlignItems(mgo.Center).
+							Padding(u*1.5, u*3, u, u*3).Children(func() {
 							mgo.Text(c, t.Group).
 								FontSize(uikit.FontSize(c, theme.CaptionSize)).
-								FontWeight(700).
-								LetterSpacing(0.3).
+								FontWeight(600).
+								LetterSpacing(0.2).
 								TextColor(k.TextMuted).
 								SingleLine()
 						})
@@ -244,8 +231,33 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 				res = ChoiceResult{Element: res.Element, changed: true}
 				built[*selected].ScrollIntoView()
 			}
-		})
-		panel := mgo.Column(c).MinWidth(0).MinHeight(0).Padding(u * 4).
+		}
+		if opts.Vertical {
+			nav := mgo.Column(c).Shrink(0).MinHeight(0).Background(k.Surface)
+			if opts.NavWidth > 0 {
+				nav.Width(opts.NavWidth)
+			}
+			nav.Draw(func(p *mgo.Painter, r mgo.Rect) {
+				p.Fill(mgo.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, border, 0)
+			})
+			nav.Children(func() {
+				if opts.NavHeader != nil {
+					mgo.Column(c).FillWidth().Shrink(0).Padding(u*4, u*3, u*2, u*3).Gap(u * 2).Children(opts.NavHeader)
+				}
+				mgo.Scroll(c).Grow(1).MinHeight(0).Padding(u, u*2, u*4, u*2).Children(buildTabs)
+			})
+		} else {
+			strip := mgo.ScrollHorizontal(c).Shrink(0).MinWidth(0).Padding(pad, pad, 0, pad)
+			strip.Draw(func(p *mgo.Painter, r mgo.Rect) {
+				p.Fill(mgo.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, border, 0)
+			})
+			strip.Children(buildTabs)
+		}
+		panelPad := opts.PanelPadding
+		if panelPad <= 0 {
+			panelPad = u * 4
+		}
+		panel := mgo.Column(c).MinWidth(0).MinHeight(0).Padding(panelPad).
 			Role(mgo.RoleGroup).Label(tabs[*selected].Label)
 		// Horizontal tabs grow too: a panel holding a Scroll collapses to
 		// zero height without it.
@@ -265,14 +277,16 @@ func tabStyle(c *mgo.Context, tab mgo.Element, t Tab, on, vertical bool) {
 	}
 	k := uikit.Tokens(c)
 	u := uikit.Unit(c)
-	tab.Gap(u * 1.5).AlignItems(mgo.Center).FocusRing(false)
+	tab.Gap(u * 1.5).AlignItems(mgo.Center).FocusRing(false).Transition(uikit.ColorFade)
 	if vertical {
-		tab.FillWidth().Padding(u*1.5, u*2).Radius(theme.ControlRadius)
+		tab.FillWidth().Padding(u*1.75, u*3).Radius(theme.ControlRadius)
 	} else {
 		tab.Padding(u*2, u*3)
 	}
 	if t.Disabled {
 		tab.Cursor(mgo.CursorNotAllowed)
+	} else {
+		tab.Cursor(mgo.CursorPointer)
 	}
 	tab.TextColor(k.TextMuted)
 	if on {
@@ -286,16 +300,24 @@ func tabStyle(c *mgo.Context, tab mgo.Element, t Tab, on, vertical bool) {
 			tab.Background(k.SurfaceHover)
 		}
 	}
-	if !vertical {
-		accent := k.Accent
-		tab.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
-			if !on {
-				return
+	accent, focus := k.Accent, k.Focus
+	ringVisible := tab.FocusVisible()
+	tab.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
+		if on {
+			if vertical {
+				barW, inset := float32(3), u*1.5
+				if r.H > inset*2 {
+					p.Fill(mgo.Rect{X: r.X + 3, Y: r.Y + inset, W: barW, H: r.H - 2*inset}, accent, barW/2)
+				}
+			} else {
+				in, h := u*1.5, u*0.5
+				p.Fill(mgo.Rect{X: r.X + in, Y: r.Y + r.H - h, W: r.W - 2*in, H: h}, accent, h/2)
 			}
-			in, h := u*1.5, u*0.5
-			p.Fill(mgo.Rect{X: r.X + in, Y: r.Y + r.H - h, W: r.W - 2*in, H: h}, accent, h/2)
-		})
-	}
+		}
+		if vertical && ringVisible {
+			uikit.FocusRing(p, r, theme.ControlRadius, focus)
+		}
+	})
 	tab.Children(func() {
 		if t.Icon != nil {
 			mgo.Icon(c, t.Icon).Size(16, 16)

@@ -12,6 +12,50 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 )
 
+// A scan belongs to one open form. Even queued UI updates must check for
+// cancellation because the same form storage is reused by the next channel.
+func (cw *ChatWindow) channelScan() (context.Context, func(func()), func(func())) {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &cw.settings.channel
+	if f.cancelScan != nil {
+		f.cancelScan()
+	}
+	f.cancelScan = cancel
+	post := func(apply func()) {
+		cw.postMain(func() {
+			if ctx.Err() == nil && f.scanning {
+				apply()
+			}
+		})
+	}
+	finish := func(apply func()) {
+		cw.postMain(func() {
+			if ctx.Err() == nil && f.scanning {
+				f.scanning = false
+				f.qr = nil
+				f.cancelScan = nil
+				apply()
+			}
+			cancel()
+		})
+	}
+	return ctx, post, finish
+}
+
+// cancelChannelScan stops an active QR sign-in flow while keeping the channel
+// form open so the user can edit credentials manually or retry.
+func (cw *ChatWindow) cancelChannelScan() {
+	f := &cw.settings.channel
+	if f.cancelScan != nil {
+		f.cancelScan()
+		f.cancelScan = nil
+	}
+	f.scanning = false
+	f.qr = nil
+	f.qrTip = "已取消扫码"
+	cw.invalidate()
+}
+
 // channelQuickLogin starts a platform's quick setup: it fetches the code to
 // show, renders it, and waits for the platform to hand back credentials. The
 // form is filled in place, so the user reviews and saves as usual rather than
@@ -21,30 +65,33 @@ func (cw *ChatWindow) channelQuickLogin(typ string) {
 	if f.scanning {
 		return
 	}
-	login, err := cw.channelQuickBegin(typ)
-	if err != nil {
-		cw.fail(err.Error())
-		return
-	}
+	ctx, post, finish := cw.channelScan()
 	f.scanning = true
 	f.qr = nil
 	f.qrTip = "正在获取二维码…"
-	f.qrNotice = login.Notice
+	f.qrNotice = ""
 	cw.invalidate()
-
-	if login.URL != "" {
-		if bmp := qrBitmap(login.URL); bmp != nil {
-			f.qr = bmp
-		}
-	}
-	f.qrTip = login.Tip
-	cw.invalidate()
-
 	go func() {
-		creds, err := login.Wait(context.Background())
-		cw.postMain(func() {
-			f.scanning = false
-			f.qr = nil
+		login, err := cw.channelQuickBegin(ctx, typ)
+		if err != nil {
+			finish(func() {
+				f.qrTip = "接入失败：" + err.Error()
+				cw.invalidate()
+			})
+			return
+		}
+		post(func() {
+			f.qrNotice = login.Notice
+			if login.URL != "" {
+				if bmp := qrBitmap(login.URL); bmp != nil {
+					f.qr = bmp
+				}
+			}
+			f.qrTip = login.Tip
+			cw.invalidate()
+		})
+		creds, err := login.Wait(ctx)
+		finish(func() {
 			switch {
 			case err == channel.ErrQRLoginExpired:
 				f.qrTip = "二维码已过期，请重新获取"
@@ -72,7 +119,7 @@ func (cw *ChatWindow) channelQuickLogin(typ string) {
 }
 
 // channelQuickBegin asks a platform for its quick-setup code.
-func (cw *ChatWindow) channelQuickBegin(typ string) (*channel.QRLogin, error) {
+func (cw *ChatWindow) channelQuickBegin(ctx context.Context, typ string) (*channel.QRLogin, error) {
 	driver := channel.NewDriver(typ)
 	if driver == nil {
 		return nil, errNoQuickSetup(typ)
@@ -81,7 +128,7 @@ func (cw *ChatWindow) channelQuickBegin(typ string) (*channel.QRLogin, error) {
 	if !ok {
 		return nil, errNoQuickSetup(typ)
 	}
-	return loginer.BeginQRLogin(context.Background())
+	return loginer.BeginQRLogin(ctx)
 }
 
 // errNoQuickSetup explains that a platform has no code-based setup.
@@ -118,6 +165,9 @@ func (cw *ChatWindow) channelQuickButtons(c *mgo.Context, typ string) {
 			}
 			if f.scanning {
 				mgo.Text(c, "等待扫码授权…").TextColor(k.TextMuted).FontSize(caption)
+				if kit.Button(c, "取消扫码", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					cw.cancelChannelScan()
+				}
 			}
 		})
 	case "slack":

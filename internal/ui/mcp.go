@@ -65,13 +65,20 @@ type mcpMarketServer struct {
 
 // mcpPage manages MCP servers and browses the marketplace.
 func (cw *ChatWindow) mcpPage(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Text(c, "MCP").
-			FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Shrink(0)
+	pageShell(c, "MCP", "接入本地与远程 MCP 服务器，或从市场发现常用工具服务。", func() {
 		kit.SegmentedControl(c, &cw.mcp.tabSel, []kit.Segment{
 			{Label: "我的服务"}, {Label: "市场"},
-		}, kit.SegmentedControlOptions{Label: "MCP", Equal: true}).Width(320)
+		}, kit.SegmentedControlOptions{Label: "MCP"})
+		if cw.mcp.tabSel == 0 {
+			if kit.Button(c, "导入", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("arrow-down")}).Clicked() {
+				cw.openImportDialog(importMCP)
+			}
+			if kit.Button(c, "新增服务", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+				cw.clearMCPForm()
+				cw.mcp.editorOpen = true
+			}
+		}
+	}, func() {
 		if cw.mcp.tabSel == 1 {
 			cw.mcpMarketTab(c)
 			return
@@ -158,13 +165,16 @@ func (cw *ChatWindow) mcpDetailDialog(c *mgo.Context) {
 func (cw *ChatWindow) mcpMarketTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	if !cw.mcp.marketLoaded && !cw.mcp.marketLoading {
+	if !cw.mcp.marketLoaded && !cw.mcp.marketLoading && cw.mcp.marketErr == "" {
 		cw.loadMCPMarket()
 	}
 	mgo.Column(c).Grow(1).MinWidth(0).MinHeight(0).Gap(u * 2).Children(func() {
 		mgo.Row(c).FillWidth().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
 			in := kit.TextInput(c, &cw.mcp.marketQuery, kit.TextInputOptions{Label: "搜索", Placeholder: "搜索 MCP 服务器"})
 			in.Element.Grow(1)
+			if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+				in.Input.Focus()
+			}
 			opts := []kit.SelectOption[string]{{Value: "", Label: "全部分类"}}
 			for _, cat := range cw.mcpCategories() {
 				opts = append(opts, kit.SelectOption[string]{Value: cat, Label: cat})
@@ -180,6 +190,9 @@ func (cw *ChatWindow) mcpMarketTab(c *mgo.Context) {
 			return
 		case cw.mcp.marketErr != "":
 			mgo.Text(c, "加载失败："+cw.mcp.marketErr).TextColor(k.Danger).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			if kit.Button(c, "重新加载市场", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				cw.loadMCPMarket()
+			}
 			return
 		}
 		items := cw.filteredMarket()
@@ -265,12 +278,13 @@ func (cw *ChatWindow) filteredMarket() []mcpMarketServer {
 	if q == "" && cat == "" {
 		return cw.mcp.market
 	}
+	words := strings.Fields(q)
 	var out []mcpMarketServer
 	for _, s := range cw.mcp.market {
 		if cat != "" && !containsStr(s.Categories, cat) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(s.Name), q) && !strings.Contains(strings.ToLower(s.Description), q) {
+		if !matchesAllWords(words, s.Name, s.Description, s.Author, strings.Join(s.Tags, " "), strings.Join(s.Categories, " ")) {
 			continue
 		}
 		out = append(out, s)

@@ -82,26 +82,20 @@ type remoteAgentKind struct {
 }
 
 func (cw *ChatWindow) remoteAgentTab(c *mgo.Context, kind remoteAgentKind) {
-	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Gap(u * 2).Padding(u).MaxWidth(640).Children(func() {
-			mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, kind.title).FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-				if kit.Button(c, "新增", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
-					cw.remoteAddNew(kind)
-				}
-			})
-			mgo.Text(c, kind.intro).
-				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
-			if kind.count(cw) == 0 {
-				mgo.Text(c, kind.emptyHint).TextColor(k.TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-			}
-			for i := 0; i < kind.count(cw); i++ {
-				cw.remoteAgentCard(c, kind, i)
+	settingsScroll(c, func() {
+		settingsHeader(c, kind.title, kind.intro, func() {
+			if kit.Button(c, "新增", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
+				cw.remoteAddNew(kind)
 			}
 		})
+		if kind.count(cw) == 0 {
+			mgo.Text(c, kind.emptyHint).TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
+		for i := 0; i < kind.count(cw); i++ {
+			cw.remoteAgentCard(c, kind, i)
+		}
 	})
 }
 
@@ -111,22 +105,15 @@ func (cw *ChatWindow) remoteAgentCard(c *mgo.Context, kind remoteAgentKind, i in
 	a := kind.row(cw, i)
 	f := kind.form(cw)
 	expanded := f.editing == i
-	card := mgo.Column(c).Key(fmt.Sprintf("%s:%d", kind.key, i)).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius)
-	if expanded {
-		card.Background(k.Selection)
-	} else {
-		card.Background(k.Surface)
-	}
-	card.Children(func() {
-		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
+	expandableCard(c, fmt.Sprintf("%s:%d", kind.key, i), expanded, func() {
+		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 				cw.remoteLeading(c, a, 18)
-				mgo.Column(c).Gap(2).Children(func() {
+				mgo.Column(c).Gap(u / 2).Children(func() {
 					mgo.Row(c).Gap(u / 2).AlignItems(mgo.Center).Children(func() {
 						mgo.Text(c, a.Name).FontWeight(600).Shrink(0)
 						if a.Disabled {
-							mgo.Text(c, "已禁用").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
-								TextColor(k.TextMuted).Shrink(0)
+							uiTag(c, "已禁用")
 						}
 					})
 					mgo.Text(c, a.URL).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
@@ -144,7 +131,7 @@ func (cw *ChatWindow) remoteAgentCard(c *mgo.Context, kind remoteAgentKind, i in
 					f.disabled = !en
 					_ = config.SaveConfig(cw.cfg)
 				}
-				if mcore.IconAction(c, icons.Must("chevron-down"), "展开").Clicked() {
+				if expandToggle(c, expanded).Clicked() {
 					if expanded {
 						cw.remoteClearForm(kind)
 					} else {

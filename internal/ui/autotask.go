@@ -56,26 +56,29 @@ func (cw *ChatWindow) autoTasksPage(c *mgo.Context) {
 		return
 	}
 	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-			mgo.Column(c).Grow(1).Gap(u / 2).Children(func() {
-				mgo.Text(c, "自动任务").
-					FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-				mgo.Text(c, "按计划自动运行 Agent，支持每天 / 每周 / 每月").TextColor(k.TextMuted).FontSize(caption)
-			})
-			if kit.Button(c, "新建任务", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-				cw.clearAutoForm()
-				cw.autoTaskEditorOpen = true
-			}
-		})
+	pageShell(c, "自动任务", "按计划自动运行 Agent，支持每天 / 每周 / 每月", func() {
+		if kit.Button(c, "新建任务", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+			cw.clearAutoForm()
+			cw.autoTaskEditorOpen = true
+		}
+	}, func() {
+		var indices []int
+		if len(cw.cfg.AutoTasks) > 0 {
+			words := cw.autoFilter.bar(c, "搜索任务、提示词、项目或错误", "全部", "运行中", "失败", "已启用", "已停用")
+			indices = cw.filteredTasks(words)
+			mgo.Text(c, taskCount(len(indices), len(cw.cfg.AutoTasks))).FontSize(caption).TextColor(k.TextMuted)
+		}
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 			if len(cw.cfg.AutoTasks) == 0 {
 				cw.autoTaskEmptyState(c)
 				return
 			}
-			cardRows(c, 2, len(cw.cfg.AutoTasks), func(i int) { cw.autoTaskCard(c, i) })
+			if len(indices) == 0 {
+				emptyFilterHint(c, "没有匹配的任务，试试其他关键词或重置筛选")
+				return
+			}
+			cardRows(c, managementColumns(c), len(indices), func(i int) { cw.autoTaskCard(c, indices[i]) })
 		})
 	})
 	cw.autoTaskConvsDialog(c)
@@ -123,23 +126,34 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 		cardTitleRow(c, func() {
 			mgo.Icon(c, icons.Must(dotIcon)).Size(16, 16).TextColor(dotCol).Shrink(0)
 			cardTitle(c, t.Name)
+			switch {
+			case running:
+				uiToneTag(c, "运行中", k.Accent)
+			case strings.HasPrefix(t.LastNote, "失败"):
+				uiToneTag(c, "失败", k.Danger)
+			case strings.HasPrefix(t.LastNote, "成功"):
+				uiToneTag(c, "成功", k.Success)
+			case t.LastNote == "已停止":
+				uiTag(c, "已停止")
+			default:
+				uiTag(c, "尚未运行")
+			}
 			enabled := t.Enabled
 			if mgo.Switch(c, &enabled).Changed() {
-				cw.cfg.AutoTasks[i].Enabled = enabled
-				_ = config.SaveConfig(cw.cfg)
+				cw.setAutoTaskEnabled(i, enabled)
 			}
 		})
 
-		cardMetaRow(c, func() {
-			mgo.Row(c).Gap(u / 2).AlignItems(mgo.Center).Shrink(0).Children(func() {
+		mgo.Row(c).FillWidth().MinWidth(0).Gap(u * 2).Wrap().AlignItems(mgo.Center).Children(func() {
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
 				mgo.Icon(c, icons.Must("clock")).Size(14, 14).TextColor(k.TextMuted)
 				mgo.Text(c, cw.scheduleTextFor(t)).FontSize(caption).TextColor(k.TextMuted)
 			})
-			mgo.Row(c).Gap(u / 2).AlignItems(mgo.Center).Shrink(0).Children(func() {
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
 				mgo.Icon(c, icons.Must("bot")).Size(14, 14).TextColor(k.TextMuted)
 				mgo.Text(c, agentLabel(t.Agent)).FontSize(caption).TextColor(k.TextMuted)
 			})
-			mgo.Text(c, reuseLabel(t.Reuse)).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+			uiTag(c, reuseLabel(t.Reuse))
 			if t.NotifyChannel != "" {
 				mgo.Row(c).Gap(u / 2).MinWidth(0).AlignItems(mgo.Center).Children(func() {
 					label := "通知渠道不可用"
@@ -156,49 +170,64 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 		})
 
 		if running {
-			mgo.Row(c).Gap(u / 2).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, "运行中…").FontSize(caption).TextColor(k.Accent)
-			})
+			mgo.Text(c, "正在执行任务…").FontSize(caption).TextColor(k.Accent)
 		} else {
-			cardMetaRow(c, func() {
-				statusIcon, statusText, statusColor := "circle", "尚未运行", k.TextMuted
-				switch {
-				case strings.HasPrefix(t.LastNote, "失败"):
-					statusIcon, statusText, statusColor = "circle-x", "失败", k.Danger
-				case strings.HasPrefix(t.LastNote, "成功"):
-					statusIcon, statusText, statusColor = "circle-check", "成功", k.Success
-				case t.LastNote == "已停止":
-					statusText = t.LastNote
+			var parts []string
+			if !t.LastRun.IsZero() {
+				parts = append(parts, "上次 "+t.LastRun.Format("01-02 15:04"))
+			}
+			from := t.LastRun
+			if from.IsZero() {
+				from = time.Now()
+			}
+			if _, _, pluginTrigger := splitTriggerType(t.Trigger.Type); !t.Enabled {
+				parts = append(parts, "已停用")
+			} else if !pluginTrigger {
+				if nr := nextRun(t.Schedule, from); !nr.IsZero() {
+					parts = append(parts, "下次 "+nr.Format("01-02 15:04"))
 				}
-				mgo.Icon(c, icons.Must(statusIcon)).Size(14, 14).TextColor(statusColor).Shrink(0)
-				mgo.Text(c, statusText).FontSize(caption).TextColor(statusColor).Shrink(0)
-				if !t.LastRun.IsZero() {
-					mgo.Text(c, "上次 "+t.LastRun.Format("01-02 15:04")).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-				}
-				from := t.LastRun
-				if from.IsZero() {
-					from = time.Now()
-				}
-				if _, _, pluginTrigger := splitTriggerType(t.Trigger.Type); !pluginTrigger {
-					if nr := nextRun(t.Schedule, from); !nr.IsZero() {
-						mgo.Text(c, "下次 "+nr.Format("01-02 15:04")).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-					}
-				}
-			})
+			}
+			if len(parts) > 0 {
+				mgo.Text(c, strings.Join(parts, " · ")).FontSize(caption).TextColor(k.TextMuted)
+			}
 		}
 
+		failed := !running && strings.HasPrefix(t.LastNote, "失败")
+		if failed {
+			inlineBanner(c, mcore.SeverityError, t.LastNote)
+		}
 		cardActionRow(c, func() {
-			if kit.Button(c, "运行", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("play")}).Clicked() {
-				cw.startAutoTask(i)
+			if running {
+				id := cw.autoSessions[t.ID]
+				if id == "" {
+					mgo.Text(c, "请在发起端停止").FontSize(caption).TextColor(k.TextMuted)
+				} else if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+					cw.stopLocalRun(id)
+				}
+			} else {
+				label := "运行"
+				if failed {
+					label = "重试"
+				}
+				if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("play")}).Clicked() {
+					cw.startAutoTask(i)
+				}
 			}
-			if kit.Button(c, "会话", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("message-square")}).Clicked() {
+			if kit.Button(c, "会话", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("message-square")}).Clicked() {
 				cw.openAutoTaskConvs(t.ID)
 			}
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cw.loadAutoForm(i)
 				cw.autoTaskEditorOpen = true
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost}).Tooltip("复制为默认停用的新任务").Clicked() {
+				cw.loadAutoForm(i)
+				cw.autoForm.editingID = ""
+				cw.autoForm.name += " 副本"
+				cw.autoForm.enabled = false
+				cw.autoTaskEditorOpen = true
+			}
+			if cardDeleteButton(c, running).Clicked() {
 				cw.deleteAutoTask(i)
 			}
 		})
@@ -562,18 +591,43 @@ func (cw *ChatWindow) saveAutoTask() bool {
 		cw.fail("保存任务失败：" + err.Error())
 		return false
 	}
+	if f.editingID == "" {
+		cw.autoFilter = taskFilter{}
+	}
 	cw.toast("已保存任务 "+def.Name, mcore.SeveritySuccess)
 	return true
+}
+
+func (cw *ChatWindow) setAutoTaskEnabled(i int, enabled bool) {
+	previous := cw.cfg.AutoTasks[i].Enabled
+	cw.cfg.AutoTasks[i].Enabled = enabled
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.AutoTasks[i].Enabled = previous
+		cw.toastErrorDetail("无法更改任务状态", err.Error())
+	}
 }
 
 func (cw *ChatWindow) deleteAutoTask(i int) {
 	if i < 0 || i >= len(cw.cfg.AutoTasks) {
 		return
 	}
-	name := cw.cfg.AutoTasks[i].Name
-	cw.askConfirm("删除任务", "确定删除「"+name+"」？", func() {
-		cw.cfg.AutoTasks = append(cw.cfg.AutoTasks[:i], cw.cfg.AutoTasks[i+1:]...)
-		_ = config.SaveConfig(cw.cfg)
+	task := cw.cfg.AutoTasks[i]
+	cw.askConfirm("删除任务", "确定删除「"+task.Name+"」？", func() {
+		old := cw.cfg.AutoTasks
+		idx := slices.IndexFunc(old, func(t config.AutoTask) bool { return t.ID == task.ID })
+		if idx < 0 {
+			return
+		}
+		if cw.autoRunning[task.ID] {
+			cw.toast("请先停止正在运行的任务", mcore.SeverityWarning)
+			return
+		}
+		cw.cfg.AutoTasks = slices.Delete(slices.Clone(old), idx, idx+1)
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.cfg.AutoTasks = old
+			cw.toastErrorDetail("删除任务失败", err.Error())
+			return
+		}
 		cw.toast("任务已删除", mcore.SeveritySuccess)
 	})
 }
@@ -643,6 +697,9 @@ func nextRun(s config.Schedule, from time.Time) time.Time {
 	case "manual":
 		return time.Time{}
 	case "weekly":
+		if s.Weekday < 0 || s.Weekday > 6 {
+			return time.Time{}
+		}
 		t := time.Date(from.Year(), from.Month(), from.Day(), h, m, 0, 0, from.Location())
 		for int(t.Weekday()) != s.Weekday || !t.After(from) {
 			t = t.AddDate(0, 0, 1)
@@ -749,7 +806,7 @@ func (cw *ChatWindow) startAutoTask(i int) {
 	if sys := cw.taskSystemPrompt(t.Agent); sys != "" {
 		msgs = append([]llm.ChatMessage{{Role: "system", Content: sys}}, msgs...)
 	}
-	cw.autoRunning[t.ID] = true
+	cw.markAutoRunning(t.ID, conv.ID)
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	cw.setLocalRunStop(conv.ID, cancelRun)
 	cw.emit("task.started", map[string]any{"taskId": t.ID, "name": t.Name, "agent": t.Agent})
@@ -791,7 +848,7 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
 	setA2AConversationAgent(conv, t.Agent)
 	cw.syncLocalRun(conv)
-	cw.autoRunning[t.ID] = true
+	cw.markAutoRunning(t.ID, conv.ID)
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	cw.setLocalRunStop(conv.ID, cancelRun)
 	cw.emit("task.started", map[string]any{"taskId": t.ID, "name": t.Name, "agent": t.Agent})
@@ -826,6 +883,15 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 			cw.finishAutoTask(t, conv, reply, "", runErr)
 		})
 	}()
+}
+
+func (cw *ChatWindow) markAutoRunning(taskID, convID string) {
+	if cw.autoSessions == nil {
+		cw.autoSessions = make(map[string]string)
+	}
+	cw.autoSessions[taskID] = convID
+	cw.autoRunning[taskID] = true
+	cw.invalidate()
 }
 
 func (cw *ChatWindow) failAutoTaskStart(id, reason string) {

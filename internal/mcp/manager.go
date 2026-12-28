@@ -81,15 +81,8 @@ func (m *Manager) InitializeServer(cfg config.MCPServer) (*MCPServerStatus, erro
 	// Create client (outside of lock to avoid blocking other operations)
 	switch cfg.Type {
 	case config.MCPServerTypeStdIO:
-		argsStr := ""
-		if len(cfg.Args) > 0 {
-			argsStr = " " + fmt.Sprintf("%v", cfg.Args)
-		}
-		fmt.Printf("[MCP] Type: StdIO\n")
-		fmt.Printf("[MCP]   Command: %s%s\n", cfg.Command, argsStr)
-		if len(cfg.Env) > 0 {
-			fmt.Printf("[MCP]   Env: %v\n", cfg.Env)
-		}
+		// Arguments, environment values and remote URLs may contain credentials.
+		fmt.Printf("[MCP] Type: StdIO (%d args, %d env vars)\n", len(cfg.Args), len(cfg.Env))
 
 		// Convert env map to []string
 		env := []string{}
@@ -111,10 +104,6 @@ func (m *Manager) InitializeServer(cfg config.MCPServer) (*MCPServerStatus, erro
 
 	case config.MCPServerTypeSSE:
 		fmt.Printf("[MCP] Type: SSE\n")
-		fmt.Printf("[MCP]   URL: %s\n", cfg.URL)
-		if len(cfg.Headers) > 0 {
-			fmt.Printf("[MCP]   Headers: %v\n", cfg.Headers)
-		}
 
 		// Initialize SSE client, through the shared proxy-aware transport.
 		if cfg.OAuth != nil && cfg.OAuth.Enabled {
@@ -134,10 +123,6 @@ func (m *Manager) InitializeServer(cfg config.MCPServer) (*MCPServerStatus, erro
 
 	case config.MCPServerTypeStreamableHTTP:
 		fmt.Printf("[MCP] Type: StreamableHTTP\n")
-		fmt.Printf("[MCP]   URL: %s\n", cfg.URL)
-		if len(cfg.Headers) > 0 {
-			fmt.Printf("[MCP]   Headers: %v\n", cfg.Headers)
-		}
 		if cfg.TimeoutSeconds > 0 {
 			fmt.Printf("[MCP]   Timeout: %d seconds\n", cfg.TimeoutSeconds)
 		}

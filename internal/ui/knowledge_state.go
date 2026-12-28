@@ -21,6 +21,10 @@ type kbState struct {
 	bases       []kb.KnowledgeBase
 	basesLoaded bool
 	basesBusy   bool
+	basesAgain  bool
+	baseQuery   string
+	targetChunk string
+	showChunk   string
 	sel         string
 
 	editorOpen bool
@@ -57,6 +61,8 @@ type kbState struct {
 	searchBusy  bool
 	searchErr   string
 	searchToken int
+	searchPage  int
+	searchMore  bool
 
 	detail bool
 
@@ -84,6 +90,7 @@ func (cw *ChatWindow) withKnowledgeDB(fn func(db *kb.DB)) {
 				cw.knowledge.docsBusy = false
 				cw.knowledge.chunksBusy = false
 				cw.knowledge.searchBusy = false
+				cw.knowledge.busy = false
 				cw.invalidate()
 			})
 			return
@@ -103,13 +110,19 @@ func (cw *ChatWindow) ensureKnowledgeBases() {
 // reloadKnowledgeBases refreshes the knowledge base list in the background.
 func (cw *ChatWindow) reloadKnowledgeBases() {
 	if cw.knowledge.basesBusy {
+		cw.knowledge.basesAgain = true
 		return
 	}
+	cw.knowledge.basesAgain = false
 	cw.knowledge.basesBusy = true
 	cw.withKnowledgeDB(func(db *kb.DB) {
 		bases, err := db.ListKnowledgeBases()
 		cw.postMain(func() {
 			cw.knowledge.basesBusy = false
+			if cw.knowledge.basesAgain {
+				cw.reloadKnowledgeBases()
+				return
+			}
 			cw.knowledge.basesLoaded = true
 			if err != nil {
 				cw.knowledge.loadErr = err.Error()
@@ -120,7 +133,7 @@ func (cw *ChatWindow) reloadKnowledgeBases() {
 			cw.knowledge.bases = bases
 			if cw.knowledge.sel != "" {
 				if _, ok := cw.currentKnowledgeBase(); !ok {
-					cw.knowledge.sel = ""
+					cw.setKnowledgeBase("")
 					cw.knowledge.detail = false
 				}
 			}
@@ -131,7 +144,7 @@ func (cw *ChatWindow) reloadKnowledgeBases() {
 
 // ensureKnowledgeDocs loads the selected knowledge base's documents, once.
 func (cw *ChatWindow) ensureKnowledgeDocs() {
-	if cw.knowledge.sel == "" || cw.knowledge.docsBusy || cw.knowledge.docsFor == cw.knowledge.sel {
+	if cw.knowledge.sel == "" || cw.knowledge.docsBusy || cw.knowledge.docsErr != "" || cw.knowledge.docsFor == cw.knowledge.sel {
 		return
 	}
 	cw.reloadKnowledgeDocs()
@@ -150,6 +163,7 @@ func (cw *ChatWindow) reloadKnowledgeDocs() {
 	}
 	token := cw.knowledge.docsToken
 	cw.knowledge.docsBusy = true
+	cw.knowledge.docsErr = ""
 	cw.withKnowledgeDB(func(db *kb.DB) {
 		docs, err := db.ListDocuments(kbID)
 		cw.postMain(func() {
@@ -168,6 +182,13 @@ func (cw *ChatWindow) reloadKnowledgeDocs() {
 			if cw.knowledge.docSel != "" {
 				if _, ok := cw.currentKnowledgeDoc(); !ok {
 					cw.selectKnowledgeDoc("")
+				} else if cw.knowledge.targetChunk != "" {
+					for i, doc := range docs {
+						if doc.ID == cw.knowledge.docSel {
+							cw.knowledge.docList.ScrollTo(i, mgo.Start)
+							break
+						}
+					}
 				}
 			}
 			cw.invalidate()
@@ -177,7 +198,7 @@ func (cw *ChatWindow) reloadKnowledgeDocs() {
 
 // ensureKnowledgeChunks loads the selected document's chunks, once.
 func (cw *ChatWindow) ensureKnowledgeChunks() {
-	if cw.knowledge.docSel == "" || cw.knowledge.chunksBusy || cw.knowledge.chunksFor == cw.knowledge.docSel {
+	if cw.knowledge.docSel == "" || cw.knowledge.chunksBusy || cw.knowledge.chunksErr != "" || cw.knowledge.chunksFor == cw.knowledge.docSel {
 		return
 	}
 	cw.reloadKnowledgeChunks()
@@ -195,6 +216,7 @@ func (cw *ChatWindow) reloadKnowledgeChunks() {
 	}
 	token := cw.knowledge.chunksToken
 	cw.knowledge.chunksBusy = true
+	cw.knowledge.chunksErr = ""
 	cw.withKnowledgeDB(func(db *kb.DB) {
 		chunks, err := db.ListChunks(docID)
 		cw.postMain(func() {
@@ -215,10 +237,13 @@ func (cw *ChatWindow) reloadKnowledgeChunks() {
 	})
 }
 
-// selectKnowledgeBase opens a knowledge base's detail view, dropping the
-// filters and results that belonged to the previous one.
-func (cw *ChatWindow) selectKnowledgeBase(id string) {
+// All entry points, including card actions, must invalidate the previous
+// database requests before switching the active base.
+func (cw *ChatWindow) setKnowledgeBase(id string) {
 	if cw.knowledge.sel != id {
+		cw.knowledge.docsToken++
+		cw.knowledge.docsBusy = false
+		cw.knowledge.query, cw.knowledge.searchDoc = "", ""
 		cw.knowledge.sel = id
 		cw.knowledge.docs = nil
 		cw.knowledge.docsFor = ""
@@ -228,9 +253,29 @@ func (cw *ChatWindow) selectKnowledgeBase(id string) {
 		cw.selectKnowledgeDoc("")
 		cw.resetKnowledgeSearch()
 		cw.knowledge.status = ""
-		cw.ensureKnowledgeDocs()
 	}
+}
+
+func (cw *ChatWindow) selectKnowledgeBase(id string) {
+	cw.setKnowledgeBase(id)
+	cw.ensureKnowledgeDocs()
 	cw.knowledge.detail = true
+}
+
+func (cw *ChatWindow) locateKnowledgeResult(r kb.Result) {
+	s := &cw.knowledge
+	s.searchOpen = false
+	s.docQuery = ""
+	cw.selectKnowledgeBase(s.sel)
+	for i, doc := range s.docs {
+		if doc.ID == r.DocID {
+			s.docList.ScrollTo(i, mgo.Start)
+			break
+		}
+	}
+	cw.selectKnowledgeDoc(r.DocID)
+	s.targetChunk = r.ChunkID
+	cw.invalidate()
 }
 
 // closeKnowledgeDetail returns to the knowledge base cards.
@@ -245,6 +290,7 @@ func (cw *ChatWindow) selectKnowledgeDoc(id string) {
 		return
 	}
 	cw.knowledge.docSel = id
+	cw.knowledge.targetChunk, cw.knowledge.showChunk = "", ""
 	cw.knowledge.chunks = nil
 	cw.knowledge.chunksFor = ""
 	cw.knowledge.chunksErr = ""
@@ -254,6 +300,7 @@ func (cw *ChatWindow) selectKnowledgeDoc(id string) {
 
 // resetKnowledgeSearch clears the retrieval test results.
 func (cw *ChatWindow) resetKnowledgeSearch() {
+	cw.knowledge.searchPage, cw.knowledge.searchMore = 0, false
 	cw.knowledge.results = nil
 	cw.knowledge.searched = false
 	cw.knowledge.searchErr = ""
@@ -278,8 +325,9 @@ func (cw *ChatWindow) filteredKnowledgeDocs() []kb.Document {
 		return cw.knowledge.docs
 	}
 	out := make([]kb.Document, 0, len(cw.knowledge.docs))
+	words := strings.Fields(q)
 	for _, doc := range cw.knowledge.docs {
-		if strings.Contains(strings.ToLower(doc.Title), q) || strings.Contains(strings.ToLower(doc.Path), q) {
+		if matchesAllWords(words, doc.Title, doc.Path, knowledgeDocSource(doc)) {
 			out = append(out, doc)
 		}
 	}

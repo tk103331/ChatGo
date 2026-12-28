@@ -46,6 +46,7 @@ func TestModelRefreshTagSharesTheTitleLine(t *testing.T) {
 // when the endpoint did not list it. Dropping it would change which model a
 // saved conversation runs on.
 func TestModelRefreshMergeKeepsExistingModels(t *testing.T) {
+	isolateHome(t)
 	cw := testWindow()
 	cw.cfg.Providers = []config.Provider{{
 		Name: "p", Type: config.ProviderTypeOpenAI, APIKey: "k",
@@ -65,7 +66,7 @@ func TestModelRefreshMergeKeepsExistingModels(t *testing.T) {
 	cw.applyModelRefresh()
 
 	got := cw.settings.prov.models
-	if !containsStr(got, "hand-written") {
+	if len(got) == 0 || got[0] != "hand-written" {
 		t.Fatalf("a hand-written model must survive a refresh, got %v", got)
 	}
 	if !containsStr(got, "gpt-4o") {
@@ -106,6 +107,19 @@ func TestModelRefreshIgnoresAStaleResult(t *testing.T) {
 	}
 	if cw.modelRef.open {
 		t.Fatal("a stale run should be closed")
+	}
+}
+
+func TestModelRefreshCancelAllowsRetry(t *testing.T) {
+	cw := testWindow()
+	cw.openProviderSettings(0)
+	cw.modelRef = modelRefreshState{open: true, loading: true, provider: 0, name: "OpenAI"}
+	tr := mgo.NewTester(cw.view, 1000, 680)
+	settleUI(tr)
+	tr.Key(0, mgo.KeyEscape)
+	settleUI(tr)
+	if cw.modelRef.open || cw.modelRef.loading {
+		t.Fatal("cancelled refresh still blocks retry")
 	}
 }
 

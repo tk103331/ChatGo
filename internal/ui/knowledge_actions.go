@@ -48,8 +48,8 @@ func (cw *ChatWindow) saveKnowledgeBase() {
 			if editing {
 				cw.toast("已保存知识库 "+name, mcore.SeveritySuccess)
 			} else {
-				cw.knowledge.sel = newID
-				cw.knowledge.docsFor = ""
+				cw.knowledge.baseQuery = ""
+				cw.setKnowledgeBase(newID)
 				cw.toast("已创建知识库 "+name, mcore.SeveritySuccess)
 			}
 			cw.reloadKnowledgeBases()
@@ -72,7 +72,7 @@ func (cw *ChatWindow) deleteKnowledgeBase(b kb.KnowledgeBase) {
 					return
 				}
 				if cw.knowledge.sel == b.ID {
-					cw.knowledge.sel = ""
+					cw.setKnowledgeBase("")
 					cw.knowledge.detail = false
 					cw.knowledge.docs = nil
 					cw.knowledge.docsFor = ""
@@ -117,11 +117,12 @@ func (cw *ChatWindow) deleteKnowledgeDoc(b kb.KnowledgeBase, doc kb.Document) {
 
 // pickKnowledgeFiles asks for files and indexes them.
 func (cw *ChatWindow) pickKnowledgeFiles() {
+	id := cw.knowledge.sel
 	cw.winMu.Lock()
 	w := cw.window
 	cw.winMu.Unlock()
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		paths, err := openFilesDialog(mygo.OpenDialogOptions{
 			Parent: w, Title: "选择要索引的文本文件",
 			Filters: []mygo.FileFilter{
 				{Name: "文本与代码", Extensions: []string{
@@ -134,40 +135,59 @@ func (cw *ChatWindow) pickKnowledgeFiles() {
 			},
 			Multiple: true,
 		})
-		if err != nil || len(paths) == 0 {
+		if err != nil {
+			cw.postMain(func() { cw.toastErrorDetail("选择文件失败", err.Error()) })
 			return
 		}
-		cw.postMain(func() { cw.importKnowledgeFiles(paths) })
+		if len(paths) == 0 {
+			return
+		}
+		cw.postMain(func() { cw.importKnowledgeFiles(id, paths) })
 	}()
 }
 
 // pickKnowledgeDir asks for a directory and indexes every text file in it.
 func (cw *ChatWindow) pickKnowledgeDir() {
+	id := cw.knowledge.sel
 	cw.pickDirectory("选择要索引的目录", func(path string) {
-		cw.importKnowledgeFiles([]string{path})
+		cw.importKnowledgeFiles(id, []string{path})
 	})
 }
 
 // importKnowledgeFiles indexes files in the background and reports the result.
-func (cw *ChatWindow) importKnowledgeFiles(paths []string) {
-	kbID := cw.knowledge.sel
+func (cw *ChatWindow) importKnowledgeFiles(kbID string, paths []string) {
 	if kbID == "" {
 		return
 	}
+	if cw.knowledge.busy {
+		cw.toastWithAction("知识库正在更新，本次文件尚未导入", mcore.SeverityWarning, "重试导入", func() { cw.importKnowledgeFiles(kbID, paths) })
+		return
+	}
 	cw.knowledge.busy = true
-	cw.knowledge.status = "正在建立索引…"
+	if kbID == cw.knowledge.sel {
+		cw.knowledge.status = "正在建立索引…"
+	}
 	cw.withKnowledgeDB(func(db *kb.DB) {
 		result, err := db.ImportFiles(kbID, paths)
 		cw.postMain(func() {
 			cw.knowledge.busy = false
-			cw.knowledge.status = describeIngest("索引完成", result, err)
+			msg := describeIngest("索引完成", result, err)
+			if kbID == cw.knowledge.sel {
+				cw.knowledge.status = msg
+			} else {
+				cw.toast(msg, mcore.SeverityInfo)
+			}
 			if err == nil {
 				cw.emit("knowledge.imported", map[string]any{
 					"kbId": kbID, "added": result.Added, "updated": result.Updated,
 					"skipped": result.Skipped, "failed": result.Failed,
 				})
 			}
-			cw.refreshKnowledgeAfterIngest()
+			if kbID == cw.knowledge.sel {
+				cw.refreshKnowledgeAfterIngest()
+			} else {
+				cw.reloadKnowledgeBases()
+			}
 			cw.invalidate()
 		})
 	})
@@ -181,9 +201,9 @@ func (cw *ChatWindow) importKnowledgeText() {
 	}
 	title := strings.TrimSpace(cw.knowledge.pasteTitle)
 	text := cw.knowledge.pasteText
-	cw.knowledge.pasteOpen = false
-	cw.knowledge.pasteTitle = ""
-	cw.knowledge.pasteText = ""
+	if strings.TrimSpace(text) == "" || cw.knowledge.busy {
+		return
+	}
 	cw.knowledge.busy = true
 	cw.knowledge.status = "正在建立索引…"
 	cw.withKnowledgeDB(func(db *kb.DB) {
@@ -192,9 +212,12 @@ func (cw *ChatWindow) importKnowledgeText() {
 			cw.knowledge.busy = false
 			if err != nil {
 				cw.knowledge.status = "导入失败: " + err.Error()
+				cw.toastErrorDetail("导入失败，已保留文本", err.Error())
 				cw.invalidate()
 				return
 			}
+			cw.knowledge.pasteOpen = false
+			cw.knowledge.pasteTitle, cw.knowledge.pasteText = "", ""
 			cw.knowledge.status = "已导入粘贴文本"
 			cw.emit("knowledge.imported", map[string]any{"kbId": kbID, "added": 1})
 			cw.refreshKnowledgeAfterIngest()
@@ -215,13 +238,18 @@ func (cw *ChatWindow) reindexKnowledge() {
 		result, err := db.Reindex(kbID)
 		cw.postMain(func() {
 			cw.knowledge.busy = false
-			cw.knowledge.status = describeIngest("重建完成", result, err)
 			if err == nil {
 				cw.emit("knowledge.imported", map[string]any{
 					"kbId": kbID, "added": result.Added, "updated": result.Updated,
 					"skipped": result.Skipped, "failed": result.Failed,
 				})
 			}
+			if cw.knowledge.sel != kbID {
+				cw.reloadKnowledgeBases()
+				cw.toast(describeIngest("重建完成", result, err), mcore.SeverityInfo)
+				return
+			}
+			cw.knowledge.status = describeIngest("重建完成", result, err)
 			cw.refreshKnowledgeAfterIngest()
 			cw.invalidate()
 		})
@@ -231,8 +259,14 @@ func (cw *ChatWindow) reindexKnowledge() {
 // runKnowledgeSearch searches the selected knowledge base, or the selected
 // document when the retrieval test is scoped to one.
 func (cw *ChatWindow) runKnowledgeSearch(b kb.KnowledgeBase) {
+	cw.searchKnowledgePage(b, 0)
+}
+
+const knowledgePageSize = 10
+
+func (cw *ChatWindow) searchKnowledgePage(b kb.KnowledgeBase, page int) {
 	query := strings.TrimSpace(cw.knowledge.query)
-	if query == "" {
+	if query == "" || page < 0 || b.ID == "" || b.ID != cw.knowledge.sel {
 		return
 	}
 	kbID, docID := b.ID, cw.knowledge.searchDoc
@@ -241,15 +275,9 @@ func (cw *ChatWindow) runKnowledgeSearch(b kb.KnowledgeBase) {
 	cw.knowledge.searchBusy = true
 	cw.knowledge.searchErr = ""
 	cw.withKnowledgeDB(func(db *kb.DB) {
-		var results []kb.Result
-		var err error
-		if docID != "" {
-			results, err = db.SearchDocument(docID, query, 10)
-		} else {
-			results, err = db.Search(kbID, query, 10)
-		}
+		results, err := db.SearchPage(kbID, docID, query, knowledgePageSize+1, page*knowledgePageSize)
 		cw.postMain(func() {
-			if token != cw.knowledge.searchToken {
+			if token != cw.knowledge.searchToken || cw.knowledge.sel != kbID {
 				return
 			}
 			cw.knowledge.searchBusy = false
@@ -261,7 +289,9 @@ func (cw *ChatWindow) runKnowledgeSearch(b kb.KnowledgeBase) {
 				return
 			}
 			cw.knowledge.searchErr = ""
-			cw.knowledge.results = results
+			cw.knowledge.searchPage = page
+			cw.knowledge.searchMore = len(results) > knowledgePageSize
+			cw.knowledge.results = results[:min(len(results), knowledgePageSize)]
 			cw.invalidate()
 		})
 	})
@@ -369,9 +399,13 @@ func resolveKnowledgeBase(db *kb.DB, name string) (string, error) {
 // refreshKnowledgeAfterIngest reloads the lists an import or deletion changed,
 // including the chunks of the open document.
 func (cw *ChatWindow) refreshKnowledgeAfterIngest() {
+	cw.resetKnowledgeSearch()
 	cw.reloadKnowledgeDocs()
 	cw.reloadKnowledgeBases()
 	cw.knowledge.chunksFor = ""
+	cw.knowledge.chunksToken++
+	cw.knowledge.chunksBusy = false
+	cw.knowledge.chunksErr = ""
 	if cw.knowledge.docSel != "" {
 		if _, ok := cw.currentKnowledgeDoc(); !ok {
 			cw.selectKnowledgeDoc("")

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"chatgo/internal/channel"
@@ -26,18 +28,73 @@ func channelIcon(c *mgo.Context, typ string, size float32) {
 func (cw *ChatWindow) channelTab(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Gap(u * 2).Padding(u).MaxWidth(640).Children(func() {
-			mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, "渠道").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-			})
-			mgo.Text(c, "启用渠道后，可通过消息触发 Agent 对话，也可在自动任务中设置完成通知。").
+	filter := &cw.settings.channelFilter
+	settingsColumn(c, func() {
+		var rows []int
+		settingsHeader(c, "渠道", "启用渠道后，可通过消息触发 Agent 对话，也可在自动任务中设置完成通知。", func() {
+			words := strings.Fields(strings.ToLower(filter.query))
+			mgo.Text(c, taskCount(len(cw.filteredChannels(words)), len(cw.cfg.Channels))).
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
-			for i := range cw.cfg.Channels {
-				cw.channelCard(c, i)
-			}
+		})
+		words := filter.settingsBar(c, "搜索渠道、平台、Agent 或工作区", "全部", "已启用", "已禁用", "异常")
+		rows = cw.filteredChannels(words)
+		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+			mgo.Column(c).FillWidth().Shrink(0).Gap(u*2).Padding(0, 0, u*6, 0).Children(func() {
+				if len(rows) == 0 {
+					emptyFilterHint(c, "没有匹配的渠道")
+				}
+				for _, i := range rows {
+					cw.channelCard(c, i)
+				}
+			})
 		})
 	})
+}
+
+func (cw *ChatWindow) filteredChannels(words []string) []int {
+	var rows []int
+	for i, ch := range cw.cfg.Channels {
+		switch cw.settings.channelFilter.status {
+		case 1:
+			if !ch.Enabled {
+				continue
+			}
+		case 2:
+			if ch.Enabled {
+				continue
+			}
+		case 3:
+			state, note := cw.channelStatus(ch.ID)
+			if !ch.Enabled || channel.Summarize(state, note).State != channel.StateError {
+				continue
+			}
+		}
+		if matchesAllWords(words, ch.Name, ch.Type, channelTypeName(ch.Type), ch.Agent, ch.Workspace) {
+			rows = append(rows, i)
+		}
+	}
+	return rows
+}
+
+func (cw *ChatWindow) toggleChannel(i int, en bool) {
+	ch := &cw.cfg.Channels[i]
+	if en {
+		if msg := channelConfigError(*ch); msg != "" {
+			cw.fail(msg)
+			return
+		}
+	}
+	old := ch.Enabled
+	ch.Enabled = en
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		ch.Enabled = old
+		cw.toastErrorDetail("保存渠道状态失败", err.Error())
+		return
+	}
+	if cw.settings.channel.editing == i {
+		cw.settings.channel.enabled = en
+	}
+	cw.reloadChannel(ch.ID)
 }
 
 func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
@@ -45,49 +102,39 @@ func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
 	k := mcore.Tokens(c)
 	ch := cw.cfg.Channels[i]
 	expanded := cw.settings.channel.editing == i
+	platform := channelTypeName(ch.Type)
+	name := firstNonEmptyStr(ch.Name, platform)
 
-	card := mgo.Column(c).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius)
-	if expanded {
-		card.Background(k.Selection)
-	} else {
-		card.Background(k.Surface)
-	}
-	card.Children(func() {
-		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				channelIcon(c, ch.Type, 24)
-				platform := channelTypeName(ch.Type)
-				name := firstNonEmptyStr(ch.Name, platform)
-				mgo.Text(c, name).FontWeight(600).Shrink(0)
+	expandableCard(c, "channel:"+ch.ID, expanded, func() {
+		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Gap(u * 2).Children(func() {
+			mgo.Row(c).Grow(1).MinWidth(0).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
+				channelIcon(c, ch.Type, 28)
+				mgo.Text(c, name).FontWeight(600).Shrink(0).SingleLine()
 				if !strings.EqualFold(name, platform) {
-					mgo.Text(c, platform).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).Shrink(0)
+					mgo.Text(c, platform).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+						TextColor(k.TextMuted).Shrink(0).SingleLine()
 				}
 				state, note := cw.channelStatus(ch.ID)
 				st, label := channelStatusView(state, note)
-				kit.StatusIndicator(c, st, kit.StatusIndicatorOptions{})
-				mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
-			})
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				en := ch.Enabled
-				if mgo.Switch(c, &en).Changed() {
-					if en {
-						// Turning a channel on without its credentials would
-						// only produce a connection error on every frame.
-						if msg := channelConfigError(cw.cfg.Channels[i]); msg != "" {
-							cw.fail(msg)
-							return
-						}
-					}
-					cw.cfg.Channels[i].Enabled = en
-					cw.settings.channel.enabled = en
-					_ = config.SaveConfig(cw.cfg)
-					if en {
-						cw.startChannel(cw.cfg.Channels[i])
-					} else {
-						cw.stopChannel(cw.cfg.Channels[i].ID)
-					}
+				if !ch.Enabled {
+					uiTag(c, "已禁用")
+				} else {
+					kit.StatusIndicator(c, st, kit.StatusIndicatorOptions{Label: label}).Grow(1).MinWidth(0)
 				}
-				if mcore.IconAction(c, icons.Must("chevron-down"), "展开").Clicked() {
+				_, hasDraft := cw.settings.channelDrafts[ch.ID]
+				if hasDraft || (expanded && cw.settings.channel.changed(ch)) {
+					uiToneTag(c, "未保存", k.Warning)
+				}
+				if ch.Enabled && st == kit.StatusError && kit.Button(c, "重连", kit.ButtonOptions{Variant: kit.Ghost}).Tooltip("使用已保存的配置重新连接").Clicked() {
+					cw.reloadChannel(ch.ID)
+				}
+			})
+			mgo.Row(c).Gap(u * 1.5).AlignItems(mgo.Center).Shrink(0).Children(func() {
+				en := ch.Enabled
+				if mgo.Switch(c, &en).Label("启用 " + name).Changed() {
+					cw.toggleChannel(i, en)
+				}
+				if expandToggle(c, expanded).Clicked() {
 					if expanded {
 						cw.clearChannelForm()
 					} else {
@@ -96,7 +143,7 @@ func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
 				}
 			})
 		})
-		if expanded {
+		if cw.settings.channel.editing == i {
 			mgo.Box(c).FillWidth().Height(1).Background(k.Border)
 			cw.channelFormFields(c)
 		}
@@ -148,7 +195,12 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 			in := kit.TextInput(c, &f.workspace, kit.TextInputOptions{Label: "默认工作区", Placeholder: "留空使用 Agent 工作目录 / 当前目录"})
 			in.Element.Grow(1)
 			if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
-				cw.pickDirectory("选择默认工作区", func(path string) { f.workspace = path })
+				id := f.id
+				cw.pickDirectory("选择默认工作区", func(path string) {
+					if f.id == id {
+						f.workspace = path
+					}
+				})
 			}
 		})
 		if len(f.tools) > 0 {
@@ -158,10 +210,10 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 			for ti := range f.tools {
 				ct := &f.tools[ti]
-				mgo.Column(c).FillWidth().Gap(u).Padding(u * 2).Background(k.Surface).
-					Radius(mtheme.ControlRadius).Children(func() {
+				mgo.Column(c).FillWidth().Gap(u).Padding(u*2).Background(k.Background).
+					Border(mtheme.BorderWidth, k.Border).Radius(mtheme.ControlRadius).Children(func() {
 					mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-						mgo.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+						mgo.Column(c).Gap(u / 2).Grow(1).MinWidth(0).Children(func() {
 							mgo.Text(c, config.GetChannelToolDisplayName(ct.Type)).FontWeight(600)
 							mgo.Text(c, config.GetChannelToolDescription(ct.Type)).
 								FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
@@ -179,14 +231,22 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 						if ct.Config == nil {
 							ct.Config = map[string]string{}
 						}
-						ct.Config[field] = v
+						if _, ok := ct.Config[field]; ok || v != "" {
+							ct.Config[field] = v
+						}
 					}
 				})
 			}
 		}
 		mgo.Row(c).Grow(0).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Disabled: f.scanning}).Clicked() {
 				cw.saveChannel()
+			}
+			if f.editing >= 0 && f.editing < len(cw.cfg.Channels) && kit.Button(c, "撤销更改", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				idx := f.editing
+				cw.clearChannelForm()
+				delete(cw.settings.channelDrafts, cw.cfg.Channels[idx].ID)
+				cw.loadChannelForm(idx)
 			}
 		})
 	})
@@ -213,11 +273,53 @@ func (cw *ChatWindow) channelDefaultTarget(c *mgo.Context, f *channelForm, value
 }
 
 func (cw *ChatWindow) clearChannelForm() {
+	f := cw.settings.channel
+	if f.cancelScan != nil {
+		f.cancelScan()
+	}
+	if f.id != "" && f.editing >= 0 && f.editing < len(cw.cfg.Channels) && cw.cfg.Channels[f.editing].ID == f.id && f.changed(cw.cfg.Channels[f.editing]) {
+		if cw.settings.channelDrafts == nil {
+			cw.settings.channelDrafts = map[string]channelForm{}
+		}
+		f.scanning, f.qr, f.qrTip, f.qrNotice, f.cancelScan = false, nil, "", "", nil
+		cw.settings.channelDrafts[f.id] = f
+	}
 	cw.settings.channel = channelForm{editing: -1, typ: "feishu", enabled: true}
 }
 
+func nonEmptyStringMapEqual(a, b map[string]string) bool {
+	for k, v := range a {
+		if v != "" && b[k] != v {
+			return false
+		}
+	}
+	for k, v := range b {
+		if v != "" && a[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func (f channelForm) changed(ch config.Channel) bool {
+	config.EnsureChannelTools(&ch)
+	return f.name != ch.Name || f.agent != ch.Agent || f.workspace != ch.Workspace ||
+		f.appID != ch.AppID || f.appSecret != ch.AppSecret || f.baseURL != ch.BaseURL ||
+		!nonEmptyStringMapEqual(f.options, ch.Options) ||
+		!slices.EqualFunc(f.tools, ch.Tools, func(a, b config.ChannelTool) bool {
+			return a.Type == b.Type && a.Enable == b.Enable && nonEmptyStringMapEqual(a.Config, b.Config)
+		})
+}
+
 func (cw *ChatWindow) loadChannelForm(i int) {
+	cw.clearChannelForm()
 	ch := cw.cfg.Channels[i]
+	if draft, ok := cw.settings.channelDrafts[ch.ID]; ok {
+		delete(cw.settings.channelDrafts, ch.ID)
+		draft.editing, draft.enabled = i, ch.Enabled
+		cw.settings.channel = draft
+		return
+	}
 	config.EnsureChannelTools(&ch)
 	tools := make([]config.ChannelTool, len(ch.Tools))
 	for j, t := range ch.Tools {
@@ -231,7 +333,7 @@ func (cw *ChatWindow) loadChannelForm(i int) {
 		opts[k] = v
 	}
 	cw.settings.channel = channelForm{
-		editing: i, name: ch.Name, typ: ch.Type, agent: ch.Agent, workspace: ch.Workspace,
+		id: ch.ID, editing: i, name: ch.Name, typ: ch.Type, agent: ch.Agent, workspace: ch.Workspace,
 		appID: ch.AppID, appSecret: ch.AppSecret, baseURL: ch.BaseURL, enabled: ch.Enabled,
 		tools: tools, options: opts,
 	}
@@ -247,17 +349,33 @@ func (cw *ChatWindow) saveChannel() {
 	if typ == "" {
 		typ = "feishu"
 	}
-	ch := config.Channel{Type: typ, Name: f.name, Agent: f.agent, Workspace: strings.TrimSpace(f.workspace), AppID: f.appID, AppSecret: f.appSecret, BaseURL: strings.TrimSpace(f.baseURL), Enabled: f.enabled, Options: f.options}
+	ch := config.Channel{Type: typ, Name: f.name, Agent: f.agent, Workspace: strings.TrimSpace(f.workspace), AppID: f.appID, AppSecret: f.appSecret, BaseURL: strings.TrimSpace(f.baseURL), Enabled: f.enabled, Options: maps.Clone(f.options)}
+	if ch.Enabled {
+		if msg := channelConfigError(ch); msg != "" {
+			cw.fail(msg)
+			return
+		}
+	}
+	before, idx := cw.cfg.Channels, f.editing
+	if f.id != "" && (idx < 0 || idx >= len(before) || before[idx].ID != f.id) {
+		cw.fail("渠道已变更，请重新打开")
+		return
+	}
+	cw.cfg.Channels = slices.Clone(before)
+	forget := false
 	if f.editing >= 0 && f.editing < len(cw.cfg.Channels) {
 		old := cw.cfg.Channels[f.editing]
 		ch.ID = old.ID
 		if ch.Type != old.Type || ch.AppID != old.AppID || ch.BaseURL != old.BaseURL {
-			cw.channels.targets.forget(ch.ID)
+			forget = true
 		}
 		ch.ConvID = old.ConvID
 		ch.ConvIDs = old.ConvIDs
 		ch.ActiveConv = old.ActiveConv
-		ch.Tools = f.tools
+		ch.Tools = slices.Clone(f.tools)
+		for j := range ch.Tools {
+			ch.Tools[j].Config = maps.Clone(f.tools[j].Config)
+		}
 		cw.cfg.Channels[f.editing] = ch
 	} else {
 		ch.ID = cw.newID()
@@ -265,7 +383,16 @@ func (cw *ChatWindow) saveChannel() {
 		cw.cfg.Channels = append(cw.cfg.Channels, ch)
 		f.editing = len(cw.cfg.Channels) - 1
 	}
-	_ = config.SaveConfig(cw.cfg)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.Channels, f.editing = before, idx
+		cw.toastErrorDetail("保存渠道失败", err.Error())
+		return
+	}
+	f.id = ch.ID
+	f.workspace, f.baseURL = ch.Workspace, ch.BaseURL
+	if forget {
+		cw.channels.targets.forget(ch.ID)
+	}
 	cw.toast("已保存渠道 "+ch.Name, mcore.SeveritySuccess)
 	// Only this channel reconnects; the others keep their connections.
 	cw.reloadChannel(ch.ID)
@@ -280,9 +407,18 @@ func (cw *ChatWindow) deleteChannel() {
 	id := cw.cfg.Channels[idx].ID
 	name := cw.cfg.Channels[idx].Name
 	cw.askConfirm("删除渠道", "确定删除「"+name+"」？", func() {
-		cw.cfg.Channels = append(cw.cfg.Channels[:idx], cw.cfg.Channels[idx+1:]...)
-		_ = config.SaveConfig(cw.cfg)
+		before := cw.cfg.Channels
+		if idx >= len(before) || before[idx].ID != id {
+			return
+		}
+		cw.cfg.Channels = slices.Delete(slices.Clone(before), idx, idx+1)
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.cfg.Channels = before
+			cw.toastErrorDetail("删除渠道失败", err.Error())
+			return
+		}
 		cw.clearChannelForm()
+		delete(cw.settings.channelDrafts, id)
 		// Only the deleted channel goes down; the rest stay connected.
 		cw.stopChannel(id)
 		cw.channels.targets.forget(id)
@@ -292,36 +428,29 @@ func (cw *ChatWindow) deleteChannel() {
 // mcpStatus maps a server's state to an indicator status and a note.
 
 func (cw *ChatWindow) acpTab(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Gap(u * 2).Padding(u).MaxWidth(640).Children(func() {
-			mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-				mgo.Text(c, "ACP").
-					FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-				mgo.Row(c).Gap(u).Children(func() {
-					if kit.Button(c, "从 Registry 添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("layout-grid")}).Clicked() {
-						cw.acpReg.open = true
-						cw.maybeRefreshACPRegistry()
-					}
-					if kit.Button(c, "从插件添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("layout-grid")}).Clicked() {
-						// The catalog lives in the plugins page's market tab;
-						// hand the user over there instead of a dialog here.
-						cw.goPluginMarket("catalog-acp")
-					}
-					if kit.Button(c, "新增", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
-						cw.addNewACP()
-					}
-				})
-			})
-			if len(cw.cfg.ACPAgents) == 0 {
-				mgo.Text(c, "暂无连接，从插件添加或手动新增").TextColor(k.TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+	settingsScroll(c, func() {
+		settingsHeader(c, "ACP", "", func() {
+			if kit.Button(c, "从 Registry 添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("layout-grid")}).Clicked() {
+				cw.acpReg.open = true
+				cw.maybeRefreshACPRegistry()
 			}
-			for i := range cw.cfg.ACPAgents {
-				cw.acpCard(c, i)
+			if kit.Button(c, "从插件添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("layout-grid")}).Clicked() {
+				// The catalog lives in the plugins page's market tab;
+				// hand the user over there instead of a dialog here.
+				cw.goPluginMarket("catalog-acp")
+			}
+			if kit.Button(c, "新增", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
+				cw.addNewACP()
 			}
 		})
+		if len(cw.cfg.ACPAgents) == 0 {
+			mgo.Text(c, "暂无连接，从插件添加或手动新增").TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
+		for i := range cw.cfg.ACPAgents {
+			cw.acpCard(c, i)
+		}
 	})
 }
 
@@ -347,38 +476,43 @@ func (cw *ChatWindow) channelCredentialFields(c *mgo.Context) {
 			}
 			v := f.options[field.Key]
 			val = &v
-			defer func(key, v string) {
-				if f.options == nil {
-					f.options = map[string]string{}
-				}
-				f.options[key] = v
-			}(field.Key, v)
 		}
 		if field.Secret {
 			kit.PasswordInput(c, val, kit.PasswordInputOptions{Label: field.Label, Placeholder: field.Placeholder})
-			continue
+		} else {
+			kit.TextInput(c, val, kit.TextInputOptions{Label: field.Label, Placeholder: field.Placeholder})
 		}
-		kit.TextInput(c, val, kit.TextInputOptions{Label: field.Label, Placeholder: field.Placeholder})
+		if i >= 2 {
+			if _, ok := f.options[field.Key]; ok || *val != "" {
+				f.options[field.Key] = *val
+			}
+		}
 	}
 	// The two platforms with a sign-in flow keep their buttons; every other
 	// platform just takes the pasted credentials.
 	switch f.typ {
 	case "wechat":
-		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 			if kit.Button(c, "扫码登录微信", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("globe"), Disabled: f.scanning}).Clicked() {
 				cw.startWechatLogin()
 			}
 			if f.scanning {
 				mgo.Text(c, "等待微信扫码…").TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+				if kit.Button(c, "取消扫码", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					cw.cancelChannelScan()
+				}
 			}
 		})
 	case "feishu":
-		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 			if kit.Button(c, "扫码创建应用", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("globe"), Disabled: f.scanning}).Clicked() {
 				cw.startFeishuRegister()
 			}
 			if f.scanning {
 				mgo.Text(c, "等待飞书扫码授权…").TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+				if kit.Button(c, "取消扫码", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					cw.cancelChannelScan()
+				}
 			}
 		})
 	}
@@ -416,8 +550,8 @@ func (cw *ChatWindow) channelSetupGuide(c *mgo.Context, typ string) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).FillWidth().Gap(u).Padding(u * 2).Background(k.Surface).
-		Radius(mtheme.ControlRadius).Children(func() {
+	mgo.Column(c).FillWidth().Gap(u).Padding(u*2).Background(k.Background).
+		Border(mtheme.BorderWidth, k.Border).Radius(mtheme.ControlRadius).Children(func() {
 		if len(setup.Console) > 0 {
 			mgo.Text(c, "后台管理页面").FontWeight(600).FontSize(caption)
 			for _, entry := range setup.Console {
@@ -442,7 +576,7 @@ func (cw *ChatWindow) channelConsoleRow(c *mgo.Context, entry channelConsole) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).FillWidth().Gap(2).Children(func() {
+	mgo.Column(c).FillWidth().Gap(u / 2).Children(func() {
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			mgo.Icon(c, icons.Must("circle-check")).Size(12, 12).TextColor(k.TextMuted).Shrink(0)
 			mgo.Text(c, entry.Label).FontSize(caption).FontWeight(500).

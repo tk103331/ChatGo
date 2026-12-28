@@ -501,6 +501,7 @@ func (cw *ChatWindow) startFeishuRegister() {
 	if f.scanning {
 		return
 	}
+	parent, post, finish := cw.channelScan()
 	f.scanning = true
 	f.qr = nil
 	f.qrTip = "正在获取二维码…"
@@ -509,15 +510,13 @@ func (cw *ChatWindow) startFeishuRegister() {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				cw.postMain(func() {
-					f.scanning = false
-					f.qr = nil
+				finish(func() {
 					f.qrTip = fmt.Sprintf("创建失败：%v", r)
 					cw.invalidate()
 				})
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 		defer cancel()
 		addons := &registration.AppAddons{
 			Scopes: registration.AppAddonsScopes{Tenant: []string{"im:message", "im:message:send_as_bot"}},
@@ -527,7 +526,7 @@ func (cw *ChatWindow) startFeishuRegister() {
 			Addons: addons,
 			OnQRCode: func(info *registration.QRCodeInfo) {
 				url := info.URL
-				cw.postMain(func() {
+				post(func() {
 					if bmp := qrBitmap(url); bmp != nil {
 						f.qr = bmp
 					}
@@ -536,7 +535,7 @@ func (cw *ChatWindow) startFeishuRegister() {
 				})
 			},
 			OnStatusChange: func(info *registration.StatusChangeInfo) {
-				cw.postMain(func() {
+				post(func() {
 					if info.Status == registration.StatusSlowDown {
 						f.qrTip = "等待授权中…"
 						cw.invalidate()
@@ -544,9 +543,7 @@ func (cw *ChatWindow) startFeishuRegister() {
 				})
 			},
 		})
-		cw.postMain(func() {
-			f.scanning = false
-			f.qr = nil
+		finish(func() {
 			if err != nil {
 				f.qrTip = "创建失败：" + err.Error()
 			} else {

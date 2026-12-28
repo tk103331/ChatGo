@@ -18,6 +18,7 @@ func (cw *ChatWindow) startWechatLogin() {
 	if f.scanning {
 		return
 	}
+	parent, post, finish := cw.channelScan()
 	f.scanning = true
 	f.qr = nil
 	f.qrTip = "正在获取二维码…"
@@ -26,29 +27,26 @@ func (cw *ChatWindow) startWechatLogin() {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				cw.postMain(func() {
-					f.scanning = false
-					f.qr = nil
+				finish(func() {
 					f.qrTip = fmt.Sprintf("登录失败：%v", r)
 					cw.invalidate()
 				})
 			}
 		}()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 		defer cancel()
 
 		qrResp, err := channel.FetchQRCode(ctx)
 		if err != nil {
-			cw.postMain(func() {
-				f.scanning = false
+			finish(func() {
 				f.qrTip = "获取二维码失败：" + err.Error()
 				cw.invalidate()
 			})
 			return
 		}
 
-		cw.postMain(func() {
+		post(func() {
 			if bmp := qrBitmap(qrResp.QRCodeImgContent); bmp != nil {
 				f.qr = bmp
 			}
@@ -57,7 +55,7 @@ func (cw *ChatWindow) startWechatLogin() {
 		})
 
 		creds, err := channel.PollQRStatus(ctx, qrResp.QRCode, func(status string) {
-			cw.postMain(func() {
+			post(func() {
 				switch status {
 				case "scaned":
 					f.qrTip = "已扫码，等待确认…"
@@ -67,9 +65,7 @@ func (cw *ChatWindow) startWechatLogin() {
 				cw.invalidate()
 			})
 		})
-		cw.postMain(func() {
-			f.scanning = false
-			f.qr = nil
+		finish(func() {
 			if err != nil {
 				if ctx.Err() != nil {
 					f.qrTip = "登录超时"

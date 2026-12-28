@@ -32,6 +32,7 @@ type pluginUIState struct {
 	// filter is the category the list shows ("" = all), query the name
 	// search, so the many built-in catalog plugins can be narrowed down.
 	filter string
+	status int
 	query  string
 
 	// installable holds the catalog entries not installed yet, its query
@@ -46,9 +47,8 @@ type pluginUIState struct {
 	// came from and the refresh in flight.
 	catalog pluginCatalogState
 
-	settings    map[string]string
-	settingsFor string
-	list        mgo.ListState
+	drafts map[string]map[string]string
+	list   mgo.ListState
 
 	ctxMu      sync.Mutex
 	ctxQuery   string
@@ -143,13 +143,11 @@ func (cw *ChatWindow) runPluginCommand(c plugin.CommandContribution, args string
 				cw.toastErrorDetail("命令执行失败", err.Error())
 				return
 			}
-			switch {
-			case res.Draft != "":
-				cw.draft = res.Draft
-			case res.Message != "":
-				cw.draft = res.Message
+			text := res.Draft
+			if text == "" {
+				text = res.Message
 			}
-			cw.invalidate()
+			cw.appendDraftResult(convID, text)
 		})
 	}()
 }
@@ -303,25 +301,31 @@ func (cw *ChatWindow) expandPluginContext(text string) string {
 	return text + "\n\n## 引用上下文\n\n" + strings.Join(parts, "\n\n")
 }
 
-// pluginSettingsFor returns the edit buffer for one plugin, seeded from its
-// saved values.
+// pluginSavedValues applies defaults only to absent settings.
+func pluginSavedValues(info plugin.Info) map[string]string {
+	values := map[string]string{}
+	for _, f := range info.Settings {
+		v, ok := info.Values[f.Key]
+		if !ok {
+			v = f.Default
+		}
+		if f.Type == "bool" && v == "" {
+			v = "false"
+		}
+		values[f.Key] = v
+	}
+	return values
+}
+
 func (cw *ChatWindow) pluginSettingsFor(info plugin.Info) map[string]string {
 	st := &cw.pluginUI
-	if st.settingsFor != info.ID {
-		st.settingsFor = info.ID
-		st.settings = map[string]string{}
-		for _, f := range info.Settings {
-			v := info.Values[f.Key]
-			if v == "" {
-				v = f.Default
-			}
-			st.settings[f.Key] = v
-		}
+	if st.drafts == nil {
+		st.drafts = map[string]map[string]string{}
 	}
-	if st.settings == nil {
-		st.settings = map[string]string{}
+	if st.drafts[info.ID] == nil {
+		st.drafts[info.ID] = pluginSavedValues(info)
 	}
-	return st.settings
+	return st.drafts[info.ID]
 }
 
 // togglePlugin enables or disables a plugin, asking for permissions first.
@@ -360,15 +364,17 @@ func (cw *ChatWindow) enablePlugin(id string, permissions []string, settings map
 
 // savePluginSettings persists the edit buffer, reloading a running plugin.
 func (cw *ChatWindow) savePluginSettings(info plugin.Info) {
-	values := make(map[string]string, len(cw.pluginUI.settings))
-	for k, v := range cw.pluginUI.settings {
-		values[k] = v
+	values := make(map[string]string, len(info.Settings))
+	draft := cw.pluginSettingsFor(info)
+	for _, f := range info.Settings {
+		values[f.Key] = draft[f.Key]
 	}
 	enabled := info.Status == plugin.StatusLoaded
 	if err := cw.plugins.SetEnabled(info.ID, enabled, info.Permissions, values); err != nil {
 		cw.toastErrorDetail("保存插件设置失败", err.Error())
 		return
 	}
+	delete(cw.pluginUI.drafts, info.ID)
 	cw.afterPluginChange()
 	cw.toast("插件设置已保存", mcore.SeveritySuccess)
 }
@@ -378,8 +384,10 @@ func (cw *ChatWindow) afterPluginChange() {
 	cw.syncPluginChannelTypes()
 	cw.startChannels()
 	cw.toolCache, cw.toolCacheKey = nil, ""
+	cw.skills.mu.Lock()
 	cw.skills.loaded = false
 	cw.skills.list = nil
+	cw.skills.mu.Unlock()
 	cw.colorTheme = mtheme.ByName(cw.cfg.ColorTheme)
 	cw.clientDirty.Store(true)
 	cw.invalidate()
@@ -392,6 +400,7 @@ func (cw *ChatWindow) uninstallPlugin(info plugin.Info) {
 			cw.toastErrorDetail("卸载失败", err.Error())
 			return
 		}
+		delete(cw.pluginUI.drafts, info.ID)
 		cw.afterPluginChange()
 		cw.toast("插件已卸载", mcore.SeveritySuccess)
 	})

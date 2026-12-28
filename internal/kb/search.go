@@ -21,7 +21,7 @@ type Result struct {
 // Search runs a full-text query over one knowledge base, or over every
 // knowledge base when kbID is empty.
 func (d *DB) Search(kbID, query string, limit int) ([]Result, error) {
-	return d.search(kbID, "", query, limit)
+	return d.SearchPage(kbID, "", query, limit, 0)
 }
 
 // SearchDocument runs a full-text query restricted to one document.
@@ -29,10 +29,12 @@ func (d *DB) SearchDocument(docID, query string, limit int) ([]Result, error) {
 	if strings.TrimSpace(docID) == "" {
 		return nil, nil
 	}
-	return d.search("", docID, query, limit)
+	return d.SearchPage("", docID, query, limit, 0)
 }
 
-func (d *DB) search(kbID, docID, query string, limit int) ([]Result, error) {
+// SearchPage applies both scopes when supplied. Break score ties by row ID so
+// consecutive pages of an unchanged index don't repeat or skip equal scores.
+func (d *DB) SearchPage(kbID, docID, query string, limit, offset int) ([]Result, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, nil
 	}
@@ -55,13 +57,13 @@ func (d *DB) search(kbID, docID, query string, limit int) ([]Result, error) {
 		where += ` AND chunk_fts.chunk_id GLOB ?`
 		args = append(args, docID+"#*")
 	}
-	args = append(args, limit)
+	args = append(args, limit, max(0, offset))
 	rows, err := d.conn.Query(`
 		SELECT chunk_fts.chunk_id, bm25(chunk_fts) AS score
 		FROM chunk_fts
 		WHERE `+where+`
-		ORDER BY score
-		LIMIT ?`, args...)
+		ORDER BY score, chunk_fts.rowid
+		LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
 	}

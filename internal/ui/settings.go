@@ -4,6 +4,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -35,26 +36,27 @@ const (
 type settingsTabMeta struct {
 	id    string
 	label string
+	group string
 }
 
 var settingsTabMetas = []settingsTabMeta{
-	{"appearance", "外观"},
-	{"quick", "快捷入口"},
-	{"models", "模型"},
-	{"context", "上下文"},
-	{"memory", "记忆"},
-	{"prompts", "提示词"},
-	{"voice", "语音"},
-	{"tools", "工具与审批"},
-	{"computeruse", "桌面自动化"},
-	{"agents", "Agent 接入"},
-	{"channels", "渠道"},
-	{"plugins", "插件"},
-	{"browser", "浏览器扩展"},
-	{"remote", "远程访问"},
-	{"system", "系统"},
-	{"experimental", "实验"},
-	{"data", "数据与备份"},
+	{"appearance", "外观", "外观与快捷"},
+	{"quick", "快捷入口", "外观与快捷"},
+	{"models", "模型", "模型与智能"},
+	{"context", "上下文", "模型与智能"},
+	{"memory", "记忆", "模型与智能"},
+	{"prompts", "提示词", "模型与智能"},
+	{"voice", "语音", "模型与智能"},
+	{"tools", "工具与审批", "工具与自动化"},
+	{"computeruse", "桌面自动化", "工具与自动化"},
+	{"agents", "Agent 接入", "连接与扩展"},
+	{"channels", "渠道", "连接与扩展"},
+	{"plugins", "插件", "连接与扩展"},
+	{"browser", "浏览器扩展", "连接与扩展"},
+	{"remote", "远程访问", "连接与扩展"},
+	{"system", "系统", "系统与数据"},
+	{"experimental", "实验", "系统与数据"},
+	{"data", "数据与备份", "系统与数据"},
 }
 
 // settingsTabIndex returns the position of a named settings tab, or the
@@ -92,13 +94,11 @@ func (cw *ChatWindow) openSettingsTab(id string) {
 		id = "remote"
 	}
 	cw.settings.tab = settingsTabIndex(id)
-	cw.settings.category = categoryForTab(cw.settings.tab)
 	cw.goConfigure(sectionSettings)
 }
 
 type settingsState struct {
 	tab            int
-	category       int
 	prov           providerForm
 	group          groupForm
 	mcp            mcpForm
@@ -106,6 +106,8 @@ type settingsState struct {
 	shortcut       shortcutForm
 	exclude        textForm
 	channel        channelForm
+	channelFilter  taskFilter
+	channelDrafts  map[string]channelForm
 	a2a            a2aForm
 	agui           aguiForm
 	proxy          proxyForm
@@ -117,6 +119,7 @@ type settingsState struct {
 	generalTest    string
 	generalTesting bool
 	promptEdit     promptEditState
+	promptFilter   taskFilter
 	browserMsg     string
 	dataStatus     string
 	agentsTab      int
@@ -124,18 +127,20 @@ type settingsState struct {
 }
 
 type channelForm struct {
-	editing   int
-	name      string
-	typ       string
-	agent     string
-	workspace string
-	appID     string
-	appSecret string
-	baseURL   string
-	enabled   bool
-	scanning  bool
-	qr        *mgo.Bitmap
-	qrTip     string
+	id         string
+	cancelScan func()
+	editing    int
+	name       string
+	typ        string
+	agent      string
+	workspace  string
+	appID      string
+	appSecret  string
+	baseURL    string
+	enabled    bool
+	scanning   bool
+	qr         *mgo.Bitmap
+	qrTip      string
 	// qrNotice is a warning the user must read before scanning, shown above
 	// the code.
 	qrNotice string
@@ -162,19 +167,28 @@ type textForm struct {
 }
 
 type providerForm struct {
-	editing  int
-	name     string
-	typ      string
-	apiType  string
-	apiKey   string
-	baseURL  string
-	models   []string
-	newModel string
-	enabled  bool
-	preset   bool
+	reveal     bool
+	returnChat string
+	editing    int
+	name       string
+	typ        string
+	apiType    string
+	apiKey     string
+	baseURL    string
+	models     []string
+	newModel   string
+	enabled    bool
+	preset     bool
 	// testing marks a connectivity probe in flight, so the button spins and
 	// a second click cannot start another.
-	testing bool
+	testing      bool
+	probeID      string
+	probeCancel  func()
+	probePending map[string]bool
+	probeTotal   int
+	modelQuery   string
+	failedOnly   bool
+	modelPage    int
 	// probeResults is the last per-model probe: one entry per model that was
 	// tried, so a disabled model is named instead of failing the whole check.
 	probeResults  map[string]modelProbe
@@ -232,117 +246,39 @@ type confirmState struct {
 
 var mcpTypes = []string{"stdio", "sse", "streamable_http"}
 
-// settingsCategory is one top-level settings page and the leaf pages it
-// groups under its internal segmented navigation.
-type settingsCategory struct {
-	label string
-	tabs  []string // leaf tab ids, in display order
-}
-
-var settingsCategories = []settingsCategory{
-	{"外观与快捷", []string{"appearance", "quick"}},
-	{"模型与智能", []string{"models", "context", "memory", "prompts", "voice"}},
-	{"工具与自动化", []string{"tools", "computeruse"}},
-	{"连接与扩展", []string{"agents", "channels", "plugins", "browser", "remote"}},
-	{"系统与数据", []string{"system", "experimental", "data"}},
-}
-
-// categoryForTab returns the top-level category containing a leaf tab.
-func categoryForTab(tab int) int {
-	for ci, cat := range settingsCategories {
-		for _, id := range cat.tabs {
-			if settingsTabIndex(id) == tab {
-				return ci
-			}
-		}
-	}
-	return 0
-}
-
-// settingsPage shows the top-level settings categories in the sidebar and the
-// chosen category's leaf pages as segmented sub-navigation.
+// The sidebar is a single tab list. Headings group pages without adding
+// another selection step or a second source of navigation state.
 func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
-	// A direct tab assignment (openSettingsTab, tests) selects its category.
-	cat := categoryForTab(cw.settings.tab)
-	cw.settings.category = cat
-	tabs := make([]kit.Tab, 0, len(settingsCategories))
-	for i, category := range settingsCategories {
-		i := i
-		tabs = append(tabs, kit.Tab{
-			Label: category.label,
-			Panel: func() { cw.settingsCategoryPanel(c, i) },
-		})
+	if cw.settings.tab < 0 || cw.settings.tab >= len(settingsTabMetas) {
+		cw.settings.tab = settingsAppearanceTab
 	}
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Text(c, "设置").
-			FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Shrink(0)
-		res := kit.Tabs(c, &cw.settings.category, tabs, kit.TabsOptions{
-			Vertical: true,
-			Label:    "设置分类",
-			NavWidth: 196,
-		})
-		res.Element.Grow(1).MinHeight(0)
+	tabs := make([]kit.Tab, len(settingsTabMetas))
+	for i, tab := range settingsTabMetas {
+		tabs[i] = kit.Tab{
+			Label: tab.label, Group: tab.group,
+			Panel: func() { cw.settingsTabPanel(c.Key(tab.id), tab.id) },
+		}
+	}
+	res := kit.Tabs(c, &cw.settings.tab, tabs, kit.TabsOptions{
+		Vertical:     true,
+		Label:        "设置页面",
+		NavWidth:     212,
+		PanelPadding: u * 6,
+		NavHeader: func() {
+			mgo.Text(c, "设置").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
+			search := kit.Button(c, "搜索设置", kit.ButtonOptions{
+				Variant: kit.Secondary, Icon: icons.Must("search"),
+			}).FillWidth().KeyShortcuts(mgo.Cmd, mgo.KeyF)
+			if search.Clicked() || c.Shortcut(mgo.Cmd, mgo.KeyF) {
+				cw.showQuickOpen(true)
+			}
+		},
 	})
+	res.Element.Fill().MinHeight(0)
 	cw.importDialog(c)
 	cw.acpRegistryDialog(c)
 	cw.modelRefreshDialog(c)
-}
-
-// settingsCategoryPanel renders one category: a segmented row for its leaf
-// pages above the chosen leaf page.
-func (cw *ChatWindow) settingsCategoryPanel(c *mgo.Context, catIndex int) {
-	if catIndex < 0 || catIndex >= len(settingsCategories) {
-		return
-	}
-	cat := settingsCategories[catIndex]
-	if categoryForTab(cw.settings.tab) != catIndex || !containsStr(cat.tabs, leafTabID(cw.settings.tab)) {
-		cw.settings.tab = settingsTabIndex(cat.tabs[0])
-	}
-	active := 0
-	for i, id := range cat.tabs {
-		if settingsTabIndex(id) == cw.settings.tab {
-			active = i
-			break
-		}
-	}
-	segments := make([]kit.Segment, len(cat.tabs))
-	for i, id := range cat.tabs {
-		segments[i] = kit.Segment{Label: settingsTabLabel(id)}
-	}
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Gap(u * 2).Children(func() {
-		mgo.Row(c).FillWidth().Padding(0, u).Children(func() {
-			width := min(float32(620), float32(len(cat.tabs))*140)
-			if r := kit.SegmentedControl(c, &active, segments, kit.SegmentedControlOptions{
-				Label: "设置子页", Equal: true,
-			}); r.Valid() {
-				r.Width(width)
-			}
-			if active >= 0 && active < len(cat.tabs) {
-				cw.settings.tab = settingsTabIndex(cat.tabs[active])
-			}
-		})
-		mgo.Column(c).Grow(1).MinHeight(0).Children(func() {
-			cw.settingsTabPanel(c, cat.tabs[active])
-		})
-	})
-}
-
-// leafTabID returns the meta id for a leaf tab index.
-func leafTabID(tab int) string {
-	if tab >= 0 && tab < len(settingsTabMetas) {
-		return settingsTabMetas[tab].id
-	}
-	return ""
-}
-
-// settingsTabLabel returns the visible label for a leaf tab id.
-func settingsTabLabel(id string) string {
-	if idx := settingsTabIndex(id); idx >= 0 && idx < len(settingsTabMetas) && settingsTabMetas[idx].id == id {
-		return settingsTabMetas[idx].label
-	}
-	return id
 }
 
 // settingsTabPanel draws the page a named settings tab holds.
@@ -399,8 +335,9 @@ func (cw *ChatWindow) confirmDialog(c *mgo.Context) {
 	})
 	cw.confirm.active = cw.confirm.open
 	if res.Confirmed && cw.confirm.action != nil {
-		cw.confirm.action()
+		action := cw.confirm.action
 		cw.confirm.action = nil
+		action()
 	}
 }
 
@@ -426,15 +363,20 @@ func removeStr(s []string, v string) []string {
 func (cw *ChatWindow) askDeleteConversation(id, title string) {
 	cw.askConfirm("删除会话", "确定删除「"+title+"」？此操作不可撤销。", func() {
 		cw.acpConvClose(id)
-		_ = cw.convManager.DeleteConversation(id)
+		if err := cw.convManager.DeleteConversation(id); err != nil {
+			cw.toastErrorDetail("删除会话失败", err.Error())
+			return
+		}
 		cw.removeConversationIndex(id)
-		delete(cw.drafts, id)
-		delete(cw.draftQuotes, id)
 		cw.closeConvTabs(id)
 		if cw.cur != nil && cw.cur.ID == id {
 			cw.cur = nil
+			cw.draft = ""
 			cw.mode = modeHome
 		}
+		delete(cw.drafts, id)
+		delete(cw.draftQuotes, id)
+		cw.flushDrafts()
 		cw.reloadConvs()
 		cw.emit("conversation.deleted", map[string]any{"conversationId": id, "title": title})
 		cw.toast("会话已删除", mcore.SeveritySuccess)

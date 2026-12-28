@@ -14,17 +14,14 @@ import (
 // quickAccessTab combines the compact quick-chat window and the global quick
 // task panel: both are opened by shortcuts and share the same settings page.
 func (cw *ChatWindow) quickAccessTab(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 3).MaxWidth(720).Children(func() {
-			settingsGroup(c, "quick:chat", "快捷对话（紧凑窗口）",
-				"按全局快捷键打开紧凑对话窗口，快速开始或继续一次聊天。",
-				func() { cw.quickChatBody(c) })
-			settingsGroup(c, "quick:panel", "快捷任务浮窗",
-				"在任意应用里按 "+cw.quickPanelShortcut()+
-					" 打开浮窗：自动带入选中的文本、剪贴板里的目录或当前工作区，选择 Agent、项目与模型后输入指令即可执行。",
-				func() { cw.quickPanelSection(c) })
-		})
+	settingsScroll(c, func() {
+		settingsGroup(c, "quick:chat", "快捷对话（紧凑窗口）",
+			"按全局快捷键打开紧凑对话窗口，快速开始或继续一次聊天。",
+			func() { cw.quickChatBody(c) })
+		settingsGroup(c, "quick:panel", "快捷任务浮窗",
+			"在任意应用里按 "+cw.quickPanelShortcut()+
+				" 打开浮窗：自动带入选中的文本、剪贴板里的目录或当前工作区，选择 Agent、项目与模型后输入指令即可执行。",
+			func() { cw.quickPanelSection(c) })
 	})
 }
 

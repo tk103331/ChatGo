@@ -73,9 +73,21 @@ go install github.com/tk103331/ChatGo@latest
 
 ### First Use
 
-1. Launch the app; the home page shows a centered composer
-2. Type a message and press Enter to start without a project, or choose a project and an Agent first. Use the project menu to clear a previous selection.
-3. Configure providers, tools and Agents from the Settings page
+1. Open model settings from the home page or press `⌘K` to find a provider. Enter the connection details, check the preferred model and select **启用并返回 Chat**. You can test one model from its row, or select **停止测试** at any time while keeping results already completed. Your draft stays in the composer until you send it. ACP, A2A and AG-UI agents use their own runtimes and can be selected directly.
+2. Start without a project or choose one to search its files with `@`. You can also drag files into the composer. In Git projects, search covers tracked and untracked files, and matching file names surface first even when they are nested deeper in the project. Type `/` to insert a configured prompt or open a prompt app form. Press Enter to confirm a menu choice and continue editing.
+3. Open the model or agent picker, type to filter and use ↑, ↓ and Enter to choose. A new chat keeps its model choice and draft separate from the current conversation. Draft text and references to quoted messages are saved locally in `~/.chatgo/drafts.json` and survive restarts.
+4. Press `⌘K` or `Ctrl+K` and click **草稿** or type `draft` to find drafts on the home screen and in active or archived chats. Press Enter to resume typing. Quick Open excludes draft bodies from search.
+
+### Main Desktop Window Shortcuts
+
+| macOS | Windows / Linux | Action |
+| --- | --- | --- |
+| `⌘K` | `Ctrl+K` | Find chats by title, projects, features or settings. Search for a model name to open its provider settings. |
+| `⌘⇧F` | `Ctrl+Shift+F` | Search local chat titles and message text, including archived chats. Open a message match and press Enter to find the next one. |
+| `⌘F` | `Ctrl+F` | Search the grouped Settings pages by keyword or find messages in the current chat. |
+| `⌘N` | `Ctrl+N` | Focus the new chat composer and resume your draft. |
+
+In Quick Open, select **搜索历史消息** to reuse the same query for message search. When there are more than 50 results, use `Page Up` / `Page Down` or the footer buttons to move between pages. After opening a message match, the find bar locates the matching messages; select **返回搜索结果** to restore the previous query and selected chat. Use ↑ and ↓ to select a result, Enter to open it and Esc to close the dialog.
 
 ## ⚙️ Configuration
 
@@ -317,6 +329,32 @@ quick_panel:
 - **Windows**: turn on "add to the Explorer context menu" in Settings → Quick task, then right-click a folder to open the panel. Turning on "copy the selection on the shortcut" (a simulated Ctrl+C that briefly uses the clipboard) skips the manual copy.
 - **Linux**: reads the X11 PRIMARY selection (needs `xclip`, `xsel` or `wl-clipboard`); auto popup is not supported yet. The rest works through the clipboard, drag and drop and the command line.
 - System-wide selection and Finder directory capture are fully supported on macOS only.
+
+### Memory, prompts and channels
+
+- In **Settings → 记忆**, switch between **记忆设置** and **管理记忆**. Management lists all stored memories (beyond the previous 500-item cap) with keyword search across content, tags, type, workspace and Agent, durability filtering, pagination, inline editing of content/tags/durability/importance, optimistic conflict detection against background updates, and confirmation before deleting.
+- In **Settings → 提示词**, search and filter prompt templates and prompt apps by name, content, description or field variables. Select **使用** to append a template or rendered prompt app into the new-chat draft without auto-sending, **创建副本** to clone an existing item with a unique name and preserved app fields, or **复制全文**. Duplicate slash tokens are rejected and failed config writes roll back cleanly.
+- In **Settings → 渠道**, search and filter channels by status (including error state with a one-click **重连** button). Unsaved channel edits survive switching between channels in the current window with an **未保存** indicator and **撤销更改**, toggling one channel no longer overwrites another open channel's state, extra credential fields persist reliably, and active QR sign-ins can be cancelled directly via **取消扫码** or automatically when switching/collapsing channels.
+
+### Usage, skills and plugins
+
+- Statistics default to 30 local calendar days. Choose today, 7 days or 90 days to change the range. Each active chat or task session counts once per period and once on each active day. Totals include auxiliary model usage. A notice flags incomplete cost estimates when prices or token breakdowns are missing.
+- Switch between daily tokens and estimated cost. Search by provider and model, sort by tokens, cost or record count, and use **复制明细** to copy matching rows.
+- In Skills, press `⌘F` or `Ctrl+F` to search by name, description and source. Use the arrow keys to change previews, filter by enabled state, and rescan to refresh files after edits.
+- Filter installed plugins by type and status or search by author, features and permissions. Unsaved settings survive filtering and switching plugins in the current window. Save or discard edits before closing it.
+
+### Knowledge bases, agents and MCP
+
+- Press `⌘F` or `Ctrl+F` to filter knowledge bases by name and description, or documents by title and path. Enter opens the first match. Search results show ten passages per page. Select **定位原文** to jump to the matching chunk and **返回检索结果** to return to the same page. Copy includes the entire passage.
+- Find agents by model, tool, MCP server or skill. **使用** selects the agent for a new chat. **复制** opens an independent draft that becomes a new agent on save.
+- Filter MCP servers by connection status or search by name, command, host or available tools. Open **工具** to search tool names and descriptions. Manage plugin-provided services through their plugins.
+
+### Tasks, board and project files
+
+- Press `⌘F` or `Ctrl+F` in Auto Tasks or Board to search. Combine space-separated terms with a status filter. Copying a task opens a disabled draft that becomes a separate task on save. Stop desktop runs from their cards or review failures and retry.
+- Editing a board card changes its title and description. Filters leave the background queue unchanged. Pausing automatic starts sets parallelism to zero and lets active runs finish. Retrying a failed card creates a new conversation.
+- Creating a file opens it in the editor. Open editors follow renamed folders. If another program changed a file, cancel the overwrite prompt and use **重新加载** to read the latest version.
+- Provider settings show ten configured models per page with search for long lists. After testing, select **只看失败** to inspect failures. **重试全部失败项** retries every failed model on that provider, including those outside the search results.
 
 ### Task completion notifications
 

@@ -3,157 +3,280 @@ package ui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
-
-	mgo "github.com/egoist/mygo/ui"
+	"time"
 
 	memstore "chatgo/internal/memory"
-	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
+	mgo "github.com/egoist/mygo/ui"
 )
 
+const memoryPageSize = 12
+
 type memoryPageState struct {
-	loaded bool
-	query  string
-	items  []memstore.Memory
-	status string
+	loaded, busy    bool
+	tab, page       int
+	filter          taskFilter
+	items           []memstore.Memory
+	status, loadErr string
+	edit            *memoryEdit
+}
+
+type memoryEdit struct {
+	original   memstore.Memory
+	text, tags string
+	temporary  bool
+	importance float64
 }
 
 func (cw *ChatWindow) reloadMemories() {
+	s := &cw.memPage
+	s.loaded = true
+	s.loadErr = ""
 	if cw.memStore == nil {
-		cw.memPage.loaded = true
-		cw.memPage.status = "记忆库不可用"
+		s.loadErr = "记忆库不可用"
 		return
 	}
-	items, err := cw.memStore.All(500)
-	cw.memPage.loaded = true
+	items, err := cw.memStore.ForManagement()
 	if err != nil {
-		cw.memPage.status = "读取记忆失败：" + err.Error()
+		s.loadErr = "读取记忆失败：" + err.Error()
 		return
 	}
-	cw.memPage.items = items
+	s.items = items
 }
 
-// memoryTab is the Settings → 记忆 management page: search, add, adjust
-// importance/durability/tags, delete, and consolidate.
-func (cw *ChatWindow) memoryTab(c *mgo.Context) {
-	if !cw.memPage.loaded {
-		cw.reloadMemories()
-	}
-	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
-	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	q := strings.ToLower(strings.TrimSpace(cw.memPage.query))
-	var items []memstore.Memory
-	for _, m := range cw.memPage.items {
-		if q == "" || strings.Contains(strings.ToLower(m.Content+" "+m.Kind+" "+strings.Join(m.Tags, " ")), q) {
-			items = append(items, m)
+func (s *memoryPageState) matches(words []string) []int {
+	var rows []int
+	for i, m := range s.items {
+		if s.filter.status == 1 && m.Durability != "permanent" || s.filter.status == 2 && m.Durability != "temporary" {
+			continue
+		}
+		if len(words) == 0 || matchesAllWords(words, m.Content, m.Kind, m.Workspace, m.Agent, strings.Join(m.Tags, " ")) {
+			rows = append(rows, i)
 		}
 	}
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 2).MaxWidth(860).Children(func() {
-			cw.memorySettingsSection(c)
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Text(c, "记忆").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
-				mgo.Text(c, fmt.Sprintf("共 %d 条", len(cw.memPage.items))).FontSize(caption).TextColor(k.TextMuted)
-				mgo.Spacer(c)
-				if kit.Button(c, "新增记忆", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-					cw.askInput("新增记忆", "记忆内容", "", func(content string) {
-						if strings.TrimSpace(content) == "" || cw.memStore == nil {
-							return
-						}
-						_, _ = cw.memStore.RememberFull("", "", content, "fact", "", 0.6, "permanent", nil)
-						cw.reloadMemories()
-						cw.invalidate()
-					})
+	return rows
+}
+
+func (cw *ChatWindow) memoryTab(c *mgo.Context) {
+	s := &cw.memPage
+	u := mcore.Unit(c)
+	k := mcore.Tokens(c)
+	settingsColumn(c, func() {
+		oldTab := s.tab
+		settingsHeader(c, "长期记忆", "配置长期记忆与向量检索，或直接查看、编辑和整理已保存的记忆。", func() {
+			kit.SegmentedControl(c, &s.tab, []kit.Segment{{Label: "记忆设置"}, {Label: "管理记忆"}}, kit.SegmentedControlOptions{Label: "长期记忆"})
+		})
+		if s.tab == 0 {
+			mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+				mgo.Column(c).FillWidth().Gap(u*3).Padding(0, 0, u*6, 0).Children(func() {
+					cw.memorySettingsSection(c)
+				})
+			})
+			return
+		}
+		if !s.loaded || oldTab != s.tab {
+			cw.reloadMemories()
+		}
+		before := s.filter
+		words := s.filter.settingsBar(c, "搜索内容、标签、类型、工作区或 Agent", "全部", "永久", "临时")
+		if before != s.filter {
+			s.page = 0
+		}
+		rows := s.matches(words)
+		refresh := false
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+			mgo.Text(c, taskCount(len(rows), len(s.items))).TextColor(k.TextMuted).Grow(1)
+			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				refresh = true
+			}
+			blocked := s.busy || s.edit != nil || s.loadErr != ""
+			if kit.Button(c, "新增记忆", kit.ButtonOptions{Variant: kit.Primary, Disabled: blocked}).Clicked() {
+				s.edit = &memoryEdit{importance: 0.6}
+			}
+			if kit.Button(c, "整理", kit.ButtonOptions{Disabled: blocked}).Clicked() {
+				cw.askConfirmAs("整理全部记忆", "将清理所有工作区的过期记忆并合并近重复内容，包含筛选外的记忆。", "整理", cw.organizeMemories)
+			}
+		})
+		if refresh {
+			cw.reloadMemories()
+			rows = s.matches(words)
+			cw.invalidate()
+		}
+		pages := max(1, (len(rows)+memoryPageSize-1)/memoryPageSize)
+		s.page = min(s.page, pages-1)
+		if s.status != "" {
+			inlineBanner(c, mcore.SeverityInfo, s.status)
+		}
+		if s.loadErr != "" {
+			inlineBanner(c, mcore.SeverityError, s.loadErr)
+			return
+		}
+		if s.edit != nil {
+			cw.memoryEditor(c)
+			return
+		}
+		if len(rows) == 0 {
+			label := "没有匹配的记忆，可重置筛选。"
+			if len(s.items) == 0 {
+				label = "还没有记忆。可以新增，或在对话中说「记住：……」。"
+			}
+			emptyFilterHint(c, label)
+			return
+		}
+		if pages > 1 {
+			mgo.Row(c).AlignItems(mgo.Center).Gap(u).Children(func() {
+				if kit.Button(c, "上一页", kit.ButtonOptions{Disabled: s.page == 0}).Clicked() {
+					s.page--
 				}
-				if kit.Button(c, "整理", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
-					if cw.memStore != nil {
-						cw.memPage.status = "正在整理记忆…"
-						go func() {
-							expired, merged, err := cw.consolidateMemories(context.Background())
-							cw.postMain(func() {
-								if err != nil {
-									cw.memPage.status = "整理失败：" + err.Error()
-								} else {
-									cw.memPage.status = fmt.Sprintf("已清理 %d 条过期记忆，合并 %d 条近重复记忆", expired, merged)
-								}
-								cw.reloadMemories()
-								cw.invalidate()
-							})
-						}()
-					}
+				mgo.Text(c, fmt.Sprintf("%d / %d", s.page+1, pages))
+				if kit.Button(c, "下一页", kit.ButtonOptions{Disabled: s.page >= pages-1}).Clicked() {
+					s.page++
 				}
 			})
-			kit.TextInput(c, &cw.memPage.query, kit.TextInputOptions{Label: "搜索记忆", Placeholder: "搜索记忆内容 / 类型 / 标签"})
-			if len(items) == 0 {
-				mgo.Text(c, "没有记忆。可以在对话中说「记住：……」或让 Agent 调用 memory 工具。").FontSize(caption).TextColor(k.TextMuted)
-				return
+		}
+		start := s.page * memoryPageSize
+		mgo.Scroll(c).Key(fmt.Sprintf("mem:%d:%d:%s", s.page, s.filter.status, s.filter.query)).Grow(1).MinHeight(0).Children(func() {
+			mgo.Column(c).FillWidth().Gap(2 * u).Children(func() {
+				for _, i := range rows[start:min(start+memoryPageSize, len(rows))] {
+					cw.memoryCard(c, s.items[i])
+				}
+			})
+		})
+	})
+}
+
+func (cw *ChatWindow) memoryCard(c *mgo.Context, m memstore.Memory) {
+	s := &cw.memPage
+	k := mcore.Tokens(c)
+	u := mcore.Unit(c)
+	cardShell(c, "mem:"+m.ID, func() {
+		mgo.Text(c, m.Content).MaxLines(4)
+		dur := "永久"
+		if m.Durability == "temporary" {
+			dur = "临时"
+		}
+		parts := []string{m.Kind, dur, fmt.Sprintf("重要度 %.1f", m.Importance), m.UpdatedAt.Format(time.DateOnly)}
+		if m.Workspace != "" {
+			parts = append(parts, workspaceTitle(m.Workspace))
+		} else {
+			parts = append(parts, "全局")
+		}
+		if m.Agent != "" {
+			parts = append(parts, m.Agent)
+		}
+		if len(m.Tags) > 0 {
+			parts = append(parts, "#"+strings.Join(m.Tags, " #"))
+		}
+		mgo.Text(c, strings.Join(parts, " · ")).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+		mgo.Row(c).Gap(u).Wrap().Children(func() {
+			if kit.Button(c, "编辑", kit.ButtonOptions{Disabled: s.busy}).Clicked() {
+				s.edit = &memoryEdit{original: m, text: m.Content, tags: strings.Join(m.Tags, ", "), importance: m.Importance, temporary: m.Durability == "temporary"}
 			}
-			for _, m := range items {
-				m := m
-				cardShell(c, "mem:"+m.ID, func() {
-					mgo.Text(c, m.Content).FontSize(mcore.FontSize(c, mtheme.BodySize)).MaxLines(4)
-					meta := fmt.Sprintf("%s · 重要度 %.1f · %s", m.Kind, m.Importance, m.Durability)
-					if m.Workspace != "" {
-						meta += " · " + workspaceTitle(m.Workspace)
+			if kit.Button(c, "复制全文", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				c.WriteClipboard(m.Content)
+				cw.toast("已复制记忆", mcore.SeveritySuccess)
+			}
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Ghost, Disabled: s.busy}).Clicked() {
+				cw.askConfirm("删除记忆", "确定删除「"+truncate(m.Content, 60)+"」？", func() {
+					if cw.memStore == nil {
+						return
 					}
-					if len(m.Tags) > 0 {
-						meta += " · #" + strings.Join(m.Tags, " #")
+					if err := cw.memStore.Edit(m, nil); err != nil {
+						cw.toastErrorDetail("删除记忆失败", err.Error())
+					} else {
+						cw.toast("已删除记忆", mcore.SeveritySuccess)
 					}
-					mgo.Text(c, meta).FontSize(caption).TextColor(k.TextMuted).SingleLine().Ellipsis("…")
-					mgo.Row(c).FillWidth().Gap(u / 2).Wrap().Children(func() {
-						if kit.Button(c, "更重要", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
-							imp := m.Importance + 0.1
-							if imp > 1 {
-								imp = 1
-							}
-							if cw.memStore != nil {
-								_ = cw.memStore.SetMeta(m.ID, imp, m.Durability, m.Tags)
-							}
-							cw.reloadMemories()
-							cw.invalidate()
-						}
-						label := "设为临时"
-						nextDur := "temporary"
-						if m.Durability == "temporary" {
-							label = "设为永久"
-							nextDur = "permanent"
-						}
-						if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
-							if cw.memStore != nil {
-								_ = cw.memStore.SetMeta(m.ID, m.Importance, nextDur, m.Tags)
-							}
-							cw.reloadMemories()
-							cw.invalidate()
-						}
-						if kit.Button(c, "编辑标签", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
-							cw.askInput("编辑标签", "逗号分隔", strings.Join(m.Tags, ","), func(s string) {
-								var tags []string
-								for _, t := range strings.Split(s, ",") {
-									if t = strings.TrimSpace(t); t != "" {
-										tags = append(tags, t)
-									}
-								}
-								if cw.memStore != nil {
-									_ = cw.memStore.SetMeta(m.ID, m.Importance, m.Durability, tags)
-								}
-								cw.reloadMemories()
-								cw.invalidate()
-							})
-						}
-						if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
-							if cw.memStore != nil {
-								_ = cw.memStore.Delete(m.ID)
-							}
-							cw.reloadMemories()
-							cw.invalidate()
-						}
-					})
+					cw.reloadMemories()
+					cw.invalidate()
 				})
 			}
 		})
 	})
+}
+
+func (cw *ChatWindow) memoryEditor(c *mgo.Context) {
+	f := cw.memPage.edit
+	u := mcore.Unit(c)
+	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
+			scope := firstNonEmptyStr(f.original.Workspace, "全局") + " · " + firstNonEmptyStr(f.original.Agent, "所有 Agent")
+			mgo.Text(c, scope).FontWeight(600)
+			kit.TextArea(c, &f.text, kit.TextAreaOptions{Label: "记忆内容", Placeholder: "记忆内容", MinHeight: u * 20, MaxHeight: u * 55})
+			kit.TextInput(c, &f.tags, kit.TextInputOptions{Label: "标签", Placeholder: "标签，用逗号分隔"})
+			kit.SwitchRow(c, &f.temporary, "临时记忆", kit.SwitchRowOptions{})
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
+				if kit.Button(c, "降低", kit.ButtonOptions{Disabled: f.importance <= 0 || f.original.ID == "" && f.importance <= 0.101}).Clicked() {
+					f.importance = max(0, math.Round((f.importance-0.1)*10)/10)
+				}
+				mgo.Text(c, fmt.Sprintf("重要度 %.1f", f.importance))
+				if kit.Button(c, "提高", kit.ButtonOptions{Disabled: f.importance >= 1}).Clicked() {
+					f.importance = min(1, math.Round((f.importance+0.1)*10)/10)
+				}
+			})
+			mgo.Row(c).Gap(u).Children(func() {
+				if kit.Button(c, "保存记忆", kit.ButtonOptions{Variant: kit.Primary, Disabled: strings.TrimSpace(f.text) == ""}).Clicked() {
+					cw.saveMemoryEdit()
+				}
+				if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					cw.memPage.edit = nil
+				}
+			})
+		})
+	})
+}
+
+func (cw *ChatWindow) saveMemoryEdit() {
+	s := &cw.memPage
+	f := s.edit
+	if f == nil || cw.memStore == nil {
+		return
+	}
+	m := f.original
+	m.Content = f.text
+	m.Importance = f.importance
+	m.Tags = strings.Split(strings.ReplaceAll(f.tags, "，", ","), ",")
+	m.Durability = "permanent"
+	if f.temporary {
+		m.Durability = "temporary"
+	}
+	var err error
+	if m.ID == "" {
+		_, err = cw.memStore.RememberFull("", "", m.Content, "fact", "", m.Importance, m.Durability, m.Tags)
+	} else {
+		err = cw.memStore.Edit(f.original, &m)
+	}
+	if err != nil {
+		cw.toastErrorDetail("保存记忆失败", err.Error())
+		return
+	}
+	s.edit = nil
+	s.page = 0
+	cw.reloadMemories()
+	cw.toast("记忆已保存", mcore.SeveritySuccess)
+	cw.invalidate()
+}
+
+func (cw *ChatWindow) organizeMemories() {
+	s := &cw.memPage
+	if s.busy || cw.memStore == nil {
+		return
+	}
+	s.busy = true
+	s.status = "正在整理记忆…"
+	go func() {
+		expired, merged, err := cw.consolidateMemories(context.Background())
+		cw.postMain(func() {
+			s.busy = false
+			s.status = fmt.Sprintf("已清理 %d 条过期记忆，合并 %d 条近重复记忆", expired, merged)
+			if err != nil {
+				s.status = "整理失败：" + err.Error()
+			}
+			cw.reloadMemories()
+			cw.invalidate()
+		})
+	}()
 }

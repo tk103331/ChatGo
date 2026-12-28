@@ -408,7 +408,13 @@ func (cw *ChatWindow) addPluginChannel(c plugin.ChannelContribution) {
 	}
 	config.EnsureChannelTools(&ch)
 	cw.cfg.Channels = append(cw.cfg.Channels, ch)
-	_ = config.SaveConfig(cw.cfg)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.Channels = cw.cfg.Channels[:len(cw.cfg.Channels)-1]
+		cw.toastErrorDetail("添加渠道失败", err.Error())
+		return
+	}
+	cw.settings.channelFilter = taskFilter{}
+	cw.loadChannelForm(len(cw.cfg.Channels) - 1)
 	cw.openSettingsTab("channels")
 	cw.toast("已添加渠道 "+c.Spec.Name+"，请填写凭证并启用", mcore.SeveritySuccess)
 	cw.invalidate()

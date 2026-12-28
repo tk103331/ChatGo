@@ -14,36 +14,32 @@ import (
 )
 
 func (cw *ChatWindow) builtinTab(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Gap(u * 2).Padding(u).MaxWidth(640).Children(func() {
-			mgo.Text(c, "工具").
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-			cw.toolApprovalSection(c)
-			settingsGroup(c, "tools:skills", "技能", "控制 Skill 的上下文注入方式。", func() {
-				autoSkills := cw.cfg.AutoSelectSkills()
-				if kit.SwitchRow(c, &autoSkills, "自动选择相关 Skill", kit.SwitchRowOptions{
-					Hint: "默认只向模型注入 Skill 目录，按当前任务只加载相关 Skill 正文；关闭后会把所有启用的 Skill 全文注入上下文。",
-				}).Changed() {
-					cw.cfg.SkillAutoSelect = &autoSkills
-					_ = config.SaveConfig(cw.cfg)
-					cw.toast("Skill 设置已保存", mcore.SeveritySuccess)
-				}
-			})
-			settingsFormLabel(c, "内置工具")
-			if len(cw.cfg.BuiltinTools) == 0 {
-				mgo.Text(c, "暂无工具").TextColor(k.TextMuted).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-			}
-			for i := range cw.cfg.BuiltinTools {
-				// Plugin tools are managed on the plugin page, not here.
-				if cw.cfg.BuiltinTools[i].Type == "plugin" {
-					continue
-				}
-				cw.builtinCard(c, i)
+	settingsScroll(c, func() {
+		settingsHeader(c, "工具", "", nil)
+		cw.toolApprovalSection(c)
+		settingsGroup(c, "tools:skills", "技能", "控制 Skill 的上下文注入方式。", func() {
+			autoSkills := cw.cfg.AutoSelectSkills()
+			if kit.SwitchRow(c, &autoSkills, "自动选择相关 Skill", kit.SwitchRowOptions{
+				Hint: "默认只向模型注入 Skill 目录，按当前任务只加载相关 Skill 正文；关闭后会把所有启用的 Skill 全文注入上下文。",
+			}).Changed() {
+				cw.cfg.SkillAutoSelect = &autoSkills
+				_ = config.SaveConfig(cw.cfg)
+				cw.toast("Skill 设置已保存", mcore.SeveritySuccess)
 			}
 		})
+		settingsFormLabel(c, "内置工具")
+		if len(cw.cfg.BuiltinTools) == 0 {
+			mgo.Text(c, "暂无工具").TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
+		for i := range cw.cfg.BuiltinTools {
+			// Plugin tools are managed on the plugin page, not here.
+			if cw.cfg.BuiltinTools[i].Type == "plugin" {
+				continue
+			}
+			cw.builtinCard(c, i)
+		}
 	})
 }
 
@@ -52,14 +48,8 @@ func (cw *ChatWindow) builtinCard(c *mgo.Context, i int) {
 	k := mcore.Tokens(c)
 	t := cw.cfg.BuiltinTools[i]
 	expanded := cw.settings.builtin.editing == i
-	card := mgo.Column(c).Key(fmt.Sprintf("builtin:%d", i)).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius)
-	if expanded {
-		card.Background(k.Selection)
-	} else {
-		card.Background(k.Surface)
-	}
-	card.Children(func() {
-		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
+	expandableCard(c, fmt.Sprintf("builtin:%d", i), expanded, func() {
+		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 				mgo.Icon(c, icons.Must("settings")).Size(18, 18).TextColor(k.Text).Shrink(0)
 				mgo.Text(c, config.GetBuiltinToolDisplayName(t.Type)).FontWeight(600).Shrink(0)
@@ -73,7 +63,7 @@ func (cw *ChatWindow) builtinCard(c *mgo.Context, i int) {
 					_ = config.SaveConfig(cw.cfg)
 					cw.clientDirty.Store(true)
 				}
-				if mcore.IconAction(c, icons.Must("chevron-down"), "展开").Clicked() {
+				if expandToggle(c, expanded).Clicked() {
 					if expanded {
 						cw.settings.builtin = builtinForm{editing: -1}
 					} else {

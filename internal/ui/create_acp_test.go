@@ -65,7 +65,7 @@ func TestCreateACPChoicesRideTheConversation(t *testing.T) {
 	cw.createACPSet("model", "m2")
 	cw.createACPSet("think", "false")
 	cw.cur = &models.Conversation{ID: "c", Title: "t"}
-	cw.applyCreateACPConfig()
+	cw.applyCreateACPConfig(cw.create.acpConfig)
 	if cw.cur.ACPConfig["model"] != "m2" {
 		t.Fatalf("the model's choice was lost: %v", cw.cur.ACPConfig)
 	}

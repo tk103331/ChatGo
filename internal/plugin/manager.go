@@ -264,27 +264,34 @@ func (m *Manager) Reload(id string) error {
 // SetEnabled turns a plugin on or off, applying or reverting its
 // contributions immediately.
 func (m *Manager) SetEnabled(id string, enabled bool, permissions []string, settings map[string]string) error {
-	m.mu.RLock()
+	m.mu.Lock()
 	inst, ok := m.instances[id]
-	m.mu.RUnlock()
 	if !ok {
+		m.mu.Unlock()
 		return fmt.Errorf("插件不存在: %s", id)
 	}
-	m.mu.Lock()
-	inst.Ref.Enabled = enabled
+	ref := inst.Ref
+	ref.Enabled = enabled
 	if permissions != nil {
-		inst.Ref.Permissions = permissions
+		ref.Permissions = permissions
 	}
 	if settings != nil {
-		inst.Ref.Settings = settings
+		ref.Settings = settings
 	}
-	for i := range m.cfg.Plugins {
-		if m.cfg.Plugins[i].ID == id {
-			m.cfg.Plugins[i] = inst.Ref
+	next := *m.cfg
+	next.Plugins = append([]config.PluginRef(nil), m.cfg.Plugins...)
+	for i := range next.Plugins {
+		if next.Plugins[i].ID == id {
+			next.Plugins[i] = ref
 		}
 	}
+	if err := config.SaveConfig(&next); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.cfg.Plugins = next.Plugins
+	inst.Ref = ref
 	m.mu.Unlock()
-	_ = config.SaveConfig(m.cfg)
 
 	if !enabled {
 		m.unload(inst)

@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+func TestUsageRangeRevision(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	start := time.Unix(100, 0)
+	for i := -1; i <= 2; i++ {
+		if err := st.Record(Entry{Input: i + 2, CreatedAt: start.Add(time.Duration(i) * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.EntriesBetween(start, start.Add(2*time.Second))
+	if err != nil || len(rows) != 2 || rows[0].Input != 2 || rows[1].Input != 3 || st.Revision() != 4 {
+		t.Fatal(rows, err, st.Revision())
+	}
+	if err := st.Clear(); err != nil || st.Revision() != 5 {
+		t.Fatal(err, st.Revision())
+	}
+}
+
 func TestUsageRecordAndRead(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "usage.db"))
 	if err != nil {

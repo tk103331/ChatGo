@@ -213,24 +213,25 @@ func (cw *ChatWindow) pluginMarketTab(c *mgo.Context) {
 			shown = append(shown, e)
 		}
 		if len(shown) == 0 {
-			mgo.Text(c, "没有匹配的插件").FontSize(small).TextColor(k.TextMuted)
+			emptyFilterHint(c, "没有匹配的插件")
 			return
 		}
 		mgo.Scroll(c).Fill().MinHeight(0).Children(func() {
-			mgo.Column(c).Gap(u).Children(func() {
+			mgo.Column(c).FillWidth().Gap(u*2).Padding(0, 0, u*6, 0).Children(func() {
 				for _, e := range shown {
 					e := e
 					mgo.Row(c).Key(e.ID).FillWidth().Gap(u*2).AlignItems(mgo.Center).
-						Padding(u, u*2).Radius(mtheme.CardRadius).Border(mtheme.BorderWidth, k.Border).
+						Padding(u*2.5, u*3).Radius(mtheme.CardRadius).
+						Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
 						Children(func() {
 							mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
 								mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 									mgo.Text(c, e.Name).FontWeight(600).SingleLine()
-									mgo.Text(c, catalogKindLabel(e.Kind)).FontSize(small).TextColor(k.Accent)
+									uiToneTag(c, catalogKindLabel(e.Kind), k.Accent)
 									mgo.Text(c, "v"+e.Version).FontSize(small).TextColor(k.TextMuted)
 								})
 								if e.Description != "" {
-									mgo.Text(c, e.Description).FontSize(small).TextColor(k.TextMuted).MaxLines(1)
+									mgo.Text(c, e.Description).FontSize(small).TextColor(k.TextMuted).MaxLines(1).Ellipsis("…")
 								}
 							})
 							if st.installing == e.ID {

@@ -44,7 +44,7 @@ func (qp *quickPanel) panelFrame(c *mgo.Context) mgo.Element {
 	k := mcore.Tokens(c)
 	return mgo.Column(c).Key(fmt.Sprintf("quick:%d:%d", qp.seq, qp.mode)).Fill().
 		Background(k.Background).
-		Radius(12).
+		Radius(mtheme.PopupRadius).
 		Border(mtheme.BorderWidth, k.Border)
 }
 

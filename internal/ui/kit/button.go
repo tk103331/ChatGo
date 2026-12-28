@@ -108,7 +108,8 @@ func variantLook(b mgo.Element, k *mgo.Theme, v ButtonVariant, disabled bool) mg
 		return k.Text
 	case Outline:
 		fg := k.Accent
-		b.Background(mgo.Transparent).Border(theme.BorderWidth, k.Accent).TextColor(fg)
+		b.Background(mgo.Transparent).Border(theme.BorderWidth, k.Accent).TextColor(fg).
+			Transition(uikit.ColorFade)
 		if b.Pressed() {
 			b.Background(k.Selection)
 		} else if hover {
@@ -117,7 +118,8 @@ func variantLook(b mgo.Element, k *mgo.Theme, v ButtonVariant, disabled bool) mg
 		return fg
 	case Ghost:
 		fg := k.Accent
-		b.Background(mgo.Transparent).BorderWidth(0, 0, 0, 0).TextColor(fg)
+		b.Background(mgo.Transparent).BorderWidth(0, 0, 0, 0).TextColor(fg).
+			Transition(uikit.ColorFade)
 		if b.Pressed() {
 			b.Background(k.Selection)
 		} else if hover {
@@ -125,14 +127,18 @@ func variantLook(b mgo.Element, k *mgo.Theme, v ButtonVariant, disabled bool) mg
 		}
 		return fg
 	case Danger:
-		fg, bg := k.AccentText, k.Danger
+		fg, bg := theme.OnColor(k.Danger), k.Danger
+		target := mgo.RGB(0, 0, 0)
+		if k.Dark {
+			target = mgo.RGB(255, 255, 255)
+		}
 		switch {
 		case b.Pressed():
-			bg = k.Danger.Mix(mgo.RGB(0, 0, 0), 0.25)
+			bg = k.Danger.Mix(mgo.RGB(0, 0, 0), 0.22)
 		case hover:
-			bg = k.Danger.Mix(mgo.RGB(0, 0, 0), 0.12)
+			bg = k.Danger.Mix(target, 0.12)
 		}
-		b.Background(bg).BorderWidth(0, 0, 0, 0).TextColor(fg)
+		b.Background(bg).BorderWidth(0, 0, 0, 0).TextColor(fg).Transition(uikit.ColorFade)
 		return fg
 	}
 	return k.Text

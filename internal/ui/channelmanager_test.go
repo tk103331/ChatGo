@@ -321,7 +321,7 @@ func (d *plainDriver) Send(context.Context, string, string) error { return nil }
 func TestQuickLoginRejectsUnsupportedPlatform(t *testing.T) {
 	cw := testWindow()
 	cw.settings.channel = channelForm{typ: "telegram"}
-	_, err := cw.channelQuickBegin("telegram")
+	_, err := cw.channelQuickBegin(context.Background(), "telegram")
 	if err == nil {
 		t.Fatal("Telegram has no quick setup and must say so")
 	}

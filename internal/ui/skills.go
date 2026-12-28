@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,9 +96,10 @@ func (cw *ChatWindow) loadSkills() {
 		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
 	})
 	cw.skills.mu.Lock()
+	defer cw.skills.mu.Unlock()
 	cw.skills.list = out
+	cw.skills.filesFor, cw.skills.fileBodyOf = "", ""
 	cw.skills.loaded = true
-	cw.skills.mu.Unlock()
 	// A skill seen for the first time starts enabled; after that the user's
 	// toggle wins, which is what SkillsKnown remembers.
 	changed := false
@@ -111,7 +114,9 @@ func (cw *ChatWindow) loadSkills() {
 		}
 	}
 	if changed {
-		_ = config.SaveConfig(cw.cfg)
+		if err := config.SaveConfig(cw.cfg); err != nil {
+			cw.toastErrorDetail("新 Skill 的启用状态仅本次有效", err.Error())
+		}
 	}
 }
 
@@ -139,30 +144,23 @@ func (cw *ChatWindow) skillsPage(c *mgo.Context) {
 	if !cw.skills.loaded {
 		cw.loadSkills()
 	}
-	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 2).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-			mgo.Text(c, "Skill").
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
-			mgo.Text(c, "共 "+strconv.Itoa(len(cw.skills.list))+" 个").TextColor(k.TextMuted).
-				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+	if len(cw.skills.list) == 0 {
+		pageShell(c, "Skill", "为 Agent 扩展可复用的专业工作流与提示指令。", func() {
 			if kit.Button(c, "导入", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("arrow-down")}).Clicked() {
 				cw.openImportDialog(importSkills)
 			}
 			if kit.Button(c, "重新扫描", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.loadSkills()
 			}
-		})
-		if len(cw.skills.list) == 0 {
+		}, func() {
 			cw.skillsEmptyState(c)
-			return
-		}
-		mgo.Row(c).Grow(1).MinWidth(0).MinHeight(0).Gap(u * 3).AlignItems(mgo.Stretch).Children(func() {
-			cw.skillsList(c)
-			mgo.Divider(c)
-			cw.skillViewer(c)
 		})
+		cw.importDialog(c)
+		return
+	}
+	mgo.Row(c).Fill().MinWidth(0).MinHeight(0).AlignItems(mgo.Stretch).Children(func() {
+		cw.skillsList(c)
+		cw.skillViewer(c)
 	})
 	cw.importDialog(c)
 }
@@ -196,39 +194,103 @@ func (cw *ChatWindow) skillsEmptyState(c *mgo.Context) {
 func (cw *ChatWindow) skillsList(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Column(c).Width(340).Shrink(0).Gap(u * 2).Children(func() {
-		in := kit.TextInput(c, &cw.skills.query, kit.TextInputOptions{Label: "搜索", Placeholder: "搜索 Skill"})
+	width := float32(304)
+	if managementColumns(c) == 1 {
+		width = 216
+	}
+	border := k.Border
+	nav := mgo.Column(c).Width(width).Shrink(0).FillHeight().Background(k.Surface).
+		Padding(u*4, u*3, u*3, u*3).Gap(u * 2)
+	nav.Draw(func(p *mgo.Painter, r mgo.Rect) {
+		p.Fill(mgo.Rect{X: r.X + r.W - 1, Y: r.Y, W: 1, H: r.H}, border, 0)
+	})
+	nav.Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+			mgo.Text(c, "Skill").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
+			mgo.Text(c, "共 "+strconv.Itoa(len(cw.skills.list))+" 个").TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		})
+		mgo.Row(c).FillWidth().Gap(u).Children(func() {
+			if kit.Button(c, "导入", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("arrow-down")}).Grow(1).Clicked() {
+				cw.openImportDialog(importSkills)
+			}
+			if kit.Button(c, "重新扫描", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {
+				cw.loadSkills()
+			}
+		})
+		st := &cw.skills
+		old, filter := st.query, st.filter
+		in := kit.SearchInput(c, &st.query, kit.SearchInputOptions{Label: "搜索 Skill", Placeholder: "名称、描述、来源"})
 		in.Element.FillWidth()
+		if c.Shortcut(mgo.Cmd, mgo.KeyF) {
+			in.Input.Focus()
+		}
+		kit.SegmentedControl(c, &st.filter, []kit.Segment{{Label: "全部"}, {Label: "启用"}, {Label: "禁用"}}, kit.SegmentedControlOptions{Label: "Skill 状态", Equal: true}).FillWidth()
 		items := cw.filteredSkills()
+		if old != st.query || filter != st.filter {
+			st.listState = mgo.ListState{}
+		}
+		if st.query != "" || st.filter != 0 {
+			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
+				mgo.Text(c, taskCount(len(items), len(st.list))).Grow(1).
+					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+				if kit.Button(c, "重置", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					st.query, st.filter, st.listState = "", 0, mgo.ListState{}
+				}
+			})
+		}
 		if len(items) == 0 {
-			mgo.Text(c, "没有匹配的 Skill").TextColor(k.TextMuted)
+			st.sel = ""
+			emptyFilterHint(c, "没有匹配的 Skill")
 			return
+		}
+		idx := slices.IndexFunc(items, func(s skill) bool { return s.ID == st.sel })
+		switch {
+		case in.Input.Shortcut(0, mgo.KeyDown):
+			idx = min(idx+1, len(items)-1)
+		case in.Input.Shortcut(0, mgo.KeyUp):
+			idx = max(0, idx-1)
+		case in.Submitted(), idx < 0:
+			idx = 0
+		}
+		if st.sel != items[idx].ID {
+			st.sel = items[idx].ID
+			st.listState.ScrollTo(idx, mgo.Start)
 		}
 		mgo.List(c, &cw.skills.listState, len(items), func(i int) {
 			s := items[i]
 			selected := cw.skills.sel == s.ID
 			enabled := cw.skillEnabled(s.ID)
 			b := mgo.ButtonBase(c).Key(s.ID).FillWidth().MinHeight(mcore.Density(c).ControlHeight()).
-				Padding(u, u*2).Gap(u).AlignItems(mgo.Center).Justify(mgo.Start).
-				Radius(mtheme.ControlRadius)
+				Padding(u*1.75, u*3).Gap(u * 1.5).AlignItems(mgo.Center).Justify(mgo.Start).
+				Radius(mtheme.ControlRadius).TextColor(k.Text).
+				FocusRing(false).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
 			if selected {
 				b.Background(k.Selection)
 			} else if b.Hovered() {
 				b.Background(k.SurfaceHover)
 			}
-			if selected {
-				b.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
-					p.Fill(mgo.Rect{X: r.X, Y: r.Y + u, W: u * 0.75, H: r.H - u*2}, k.Accent, u*0.375)
-				})
-			}
+			accent, focus := k.Accent, k.Focus
+			ringVisible := b.FocusVisible()
+			b.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
+				if selected {
+					barW, inset := float32(3), u*1.5
+					if r.H > inset*2 {
+						p.Fill(mgo.Rect{X: r.X + 3, Y: r.Y + inset, W: barW, H: r.H - 2*inset}, accent, barW/2)
+					}
+				}
+				if ringVisible {
+					mcore.FocusRing(p, r, mtheme.ControlRadius, focus)
+				}
+			})
 			b.Children(func() {
 				icon, iconColor := "circle", k.TextMuted
 				if enabled {
 					icon, iconColor = "circle-check", k.Success
 				}
-				mgo.Icon(c, icons.Must(icon)).Size(16, 16).TextColor(iconColor).Shrink(0)
+				mgo.Icon(c, icons.Must(icon)).Size(15, 15).TextColor(iconColor).Shrink(0)
 				mgo.Column(c).Gap(u / 2).MinWidth(0).Grow(1).Children(func() {
-					name := mgo.Text(c, s.Name).FontWeight(600).SingleLine().MinWidth(0).Ellipsis("…")
+					name := mgo.Text(c, s.Name).FontWeight(600).TextColor(k.Text).SingleLine().MinWidth(0).Ellipsis("…")
 					if !enabled {
 						name.TextColor(k.TextMuted)
 					}
@@ -246,13 +308,16 @@ func (cw *ChatWindow) skillsList(c *mgo.Context) {
 }
 
 func (cw *ChatWindow) filteredSkills() []skill {
-	q := strings.ToLower(strings.TrimSpace(cw.skills.query))
-	if q == "" {
+	q := strings.Fields(strings.ToLower(cw.skills.query))
+	if len(q) == 0 && cw.skills.filter == 0 {
 		return cw.skills.list
 	}
 	var out []skill
 	for _, s := range cw.skills.list {
-		if strings.Contains(strings.ToLower(s.Name), q) || strings.Contains(strings.ToLower(s.Description), q) {
+		if cw.skills.filter != 0 && cw.skillEnabled(s.ID) != (cw.skills.filter == 1) {
+			continue
+		}
+		if matchesAllWords(q, s.Name, s.Description, s.Source, skillSourceLabel(s.Source), s.Path) {
 			out = append(out, s)
 		}
 	}
@@ -263,79 +328,116 @@ func (cw *ChatWindow) skillViewer(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Grow(1).MinWidth(0).Gap(u * 3).Children(func() {
-		var s *skill
-		for i := range cw.skills.list {
-			if cw.skills.list[i].ID == cw.skills.sel {
-				s = &cw.skills.list[i]
-			}
-		}
-		if s == nil {
-			mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
-				mgo.Icon(c, icons.Must("brain")).Size(36, 36).TextColor(k.TextMuted)
-				mgo.Text(c, "从左侧选择一个 Skill 查看详情").TextColor(k.TextMuted)
-			})
-			return
-		}
-		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Text(c, s.Name).
-					FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				on := cw.skillEnabled(s.ID)
-				mgo.Text(c, "启用").FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-				if mgo.Switch(c, &on).Label("启用").Changed() {
-					cw.setSkillEnabled(s.ID, on)
+	mgo.Column(c).Grow(1).MinWidth(0).MinHeight(0).Padding(u * 6).Children(func() {
+		mgo.Column(c).Fill().MinWidth(0).MaxWidth(settingsMaxWidth).AlignSelf(mgo.Center).Gap(u * 3).Children(func() {
+			var s *skill
+			for i := range cw.skills.list {
+				if cw.skills.list[i].ID == cw.skills.sel {
+					s = &cw.skills.list[i]
 				}
-			})
-			if s.Description != "" {
-				mgo.Text(c, s.Description).TextColor(k.TextMuted).MaxLines(3)
 			}
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				agentTag(c, skillSourceLabel(s.Source))
-				mgo.Text(c, filepath.Base(s.Path)).Font(mtheme.MonoFont).FontSize(caption).
-					TextColor(k.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).
-					Tooltip(s.Path)
-			})
-		})
-		dir := filepath.Dir(s.Path)
-		if cw.skills.filesFor != s.ID {
-			cw.skills.files = listSkillFiles(dir)
-			cw.skills.filesFor = s.ID
-			cw.skills.fileSel = "SKILL.md"
-			cw.skills.fileBodyOf = ""
-		}
-		if cw.skills.fileSel == "" {
-			cw.skills.fileSel = "SKILL.md"
-		}
-		if len(cw.skills.files) > 0 {
-			mgo.Divider(c)
-			mgo.Text(c, "文件").FontWeight(600)
-			mgo.Column(c).FillWidth().
-				Radius(mtheme.ControlRadius).Border(mtheme.BorderWidth, k.Border).
-				Padding(u, u*2).Children(func() {
-				mgo.Scroll(c).MaxHeight(u * 40).Children(func() {
-					cw.skillFileTree(c, dir)
+			if s == nil {
+				mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
+					mgo.Icon(c, icons.Must("brain")).Size(36, 36).TextColor(k.TextMuted)
+					mgo.Text(c, "从左侧选择一个 Skill 查看详情").TextColor(k.TextMuted)
+				})
+				return
+			}
+			cardShell(c, "skill-head:"+s.ID, func() {
+				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+					mgo.Text(c, s.Name).
+						FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					on := cw.skillEnabled(s.ID)
+					mgo.Text(c, "启用").FontSize(caption).TextColor(k.TextMuted).Shrink(0)
+					if mgo.Switch(c, &on).Label("启用").Changed() {
+						cw.setSkillEnabled(s.ID, on)
+					}
+				})
+				if s.Description != "" {
+					mgo.Text(c, s.Description).FontSize(caption).TextColor(k.TextMuted).MaxLines(3)
+				}
+				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Wrap().Children(func() {
+					uiTag(c, skillSourceLabel(s.Source))
+					mgo.Text(c, filepath.Base(s.Path)).Font(mtheme.MonoFont).FontSize(caption).
+						TextColor(k.TextMuted).SingleLine().Ellipsis("…").Tooltip(s.Path)
 				})
 			})
-		}
-		if cw.skills.fileBodyOf != cw.skills.fileSel {
-			data, err := os.ReadFile(filepath.Join(dir, cw.skills.fileSel))
-			if err != nil {
-				cw.skills.fileBody = "读取失败：" + err.Error()
-			} else {
-				cw.skills.fileBody = string(data)
+			if s.Path == "" {
+				mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() { kit.MarkdownView(c, s.Body) })
+				return
 			}
-			cw.skills.fileBodyOf = cw.skills.fileSel
-		}
-		mgo.Divider(c)
-		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			if strings.HasSuffix(strings.ToLower(cw.skills.fileSel), ".md") {
-				kit.MarkdownView(c, cw.skills.fileBody)
-			} else {
-				mgo.Text(c, cw.skills.fileBody).Font(mtheme.MonoFont).FontSize(caption)
+			dir := filepath.Dir(s.Path)
+			if cw.skills.filesFor != s.ID {
+				cw.skills.files = listSkillFiles(dir)
+				cw.skills.filesFor = s.ID
+				cw.skills.fileSel = "SKILL.md"
+				cw.skills.fileBodyOf = ""
 			}
+			if cw.skills.fileSel == "" {
+				cw.skills.fileSel = "SKILL.md"
+			}
+			if len(cw.skills.files) > 1 {
+				mgo.Column(c).FillWidth().Gap(u).Children(func() {
+					mgo.Text(c, "附带文件").FontSize(caption).FontWeight(600).TextColor(k.TextMuted)
+					mgo.Column(c).FillWidth().
+						Radius(mtheme.CardRadius).Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
+						Padding(u, u*2).Children(func() {
+						mgo.Scroll(c).MaxHeight(u * 36).Children(func() {
+							cw.skillFileTree(c, dir)
+						})
+					})
+				})
+			}
+			if cw.skills.fileBodyOf != cw.skills.fileSel {
+				data, err := skillPreview(dir, cw.skills.fileSel)
+				if err != nil {
+					cw.skills.fileBody = "读取失败：" + err.Error()
+				} else {
+					cw.skills.fileBody = data
+				}
+				cw.skills.fileBodyOf = cw.skills.fileSel
+			}
+			mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+				if strings.HasSuffix(strings.ToLower(cw.skills.fileSel), ".md") {
+					kit.MarkdownView(c, cw.skills.fileBody)
+				} else {
+					mgo.Text(c, cw.skills.fileBody).Font(mtheme.MonoFont).FontSize(caption)
+				}
+			})
 		})
 	})
+}
+
+func skillPreview(dir, name string) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Stat(name)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "仅支持预览普通文件", nil
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	const limit = 128 << 10
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(b, byte(0)) {
+		return "二进制文件，无法预览", nil
+	}
+	if len(b) > limit {
+		return strings.ToValidUTF8(string(b[:limit]), "�") + "\n\n仅预览前 128 KiB", nil
+	}
+	return string(b), nil
 }
 
 func (cw *ChatWindow) skillFileTree(c *mgo.Context, dir string) {
@@ -458,11 +560,19 @@ func (cw *ChatWindow) skillRuntime(id string) bool {
 }
 
 func (cw *ChatWindow) setSkillEnabled(id string, on bool) {
-	cw.cfg.SkillsEnabled = setTool(cw.cfg.SkillsEnabled, id, on)
+	cw.skills.mu.Lock()
+	defer cw.skills.mu.Unlock()
+	before, known := cw.cfg.SkillsEnabled, cw.cfg.SkillsKnown
+	cw.cfg.SkillsEnabled = setTool(slices.Clone(before), id, on)
 	if !containsStr(cw.cfg.SkillsKnown, id) {
 		cw.cfg.SkillsKnown = append(cw.cfg.SkillsKnown, id)
 	}
-	_ = config.SaveConfig(cw.cfg)
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.SkillsEnabled, cw.cfg.SkillsKnown = before, known
+		cw.toastErrorDetail("保存 Skill 状态失败", err.Error())
+		return
+	}
+	cw.clientDirty.Store(true)
 }
 
 // skillPrompt returns the Skill context for the conversation on screen.
@@ -517,6 +627,7 @@ func (cw *ChatWindow) agentSkillPrompt(agent string) string {
 	cw.skills.mu.RLock()
 	loaded := cw.skills.loaded
 	list := cw.skills.list
+	enabled := cw.cfg.SkillsEnabled
 	cw.skills.mu.RUnlock()
 	if !loaded {
 		return ""
@@ -534,7 +645,7 @@ func (cw *ChatWindow) agentSkillPrompt(agent string) string {
 	}
 	var parts []string
 	for _, s := range list {
-		if s.Body == "" || !cw.skillEnabled(s.ID) {
+		if s.Body == "" || !containsStr(enabled, s.ID) {
 			continue
 		}
 		if allow != nil && !allow[s.Name] {
@@ -566,6 +677,7 @@ type skillsState struct {
 	loaded    bool
 	sel       string
 	query     string
+	filter    int
 	listState mgo.ListState
 
 	files      []string

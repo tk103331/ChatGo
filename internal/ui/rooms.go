@@ -111,41 +111,33 @@ func (cw *ChatWindow) roomsPage(c *mgo.Context) {
 }
 
 func (cw *ChatWindow) roomListPage(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-			mgo.Column(c).Grow(1).Children(func() {
-				mgo.Text(c, "群聊").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-				mgo.Text(c, "把多个 Agent 拉进一个群，让它们围绕同一个问题各自发言。").
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
-			})
-			if kit.Button(c, "新建群聊", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-				cw.newRoomForm()
-			}
-		})
+	pageShell(c, "群聊", "把多个 Agent 拉进一个群，让它们围绕同一个问题各自发言。", func() {
+		if kit.Button(c, "新建群聊", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+			cw.newRoomForm()
+		}
+	}, func() {
 		if len(cw.cfg.Rooms) == 0 {
 			cw.roomEmptyState(c)
 			return
 		}
 		mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			mgo.Row(c).FillWidth().Gap(u*2).Wrap().AlignItems(mgo.Start).
-				Padding(0, 0, u*4, 0).Children(func() {
-				for i := range cw.cfg.Rooms {
-					cw.roomCard(c, i)
-				}
+			cardRows(c, managementColumns(c), len(cw.cfg.Rooms), func(i int) {
+				cw.roomCard(c, i)
 			})
 		})
 	})
 }
 
 func (cw *ChatWindow) roomEmptyState(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
-	k := mcore.Tokens(c)
-	mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
-		mgo.Icon(c, icons.Must("users")).Size(40, 40).TextColor(k.TextMuted)
-		mgo.Text(c, "还没有群聊").FontWeight(600)
-		mgo.Text(c, "新建一个群，选几个 Agent 进来，绑定一个工作目录。").
-			FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+	emptyState(c, emptyStateOptions{
+		Icon:  "users",
+		Title: "还没有群聊",
+		Hint:  "新建一个群，选几个 Agent 进来，绑定一个工作目录。",
+		Actions: func() {
+			if kit.Button(c, "新建群聊", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+				cw.newRoomForm()
+			}
+		},
 	})
 }
 
@@ -155,9 +147,11 @@ func (cw *ChatWindow) roomCard(c *mgo.Context, i int) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	r := cw.cfg.Rooms[i]
-	b := mgo.ButtonBase(c).Key(fmt.Sprintf("room:%d", i)).Width(320).
-		AlignItems(mgo.Stretch).Padding(u*3).Radius(mtheme.ControlRadius).
-		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Label("进入 " + r.Name)
+	b := mgo.ButtonBase(c).Key(fmt.Sprintf("room:%d", i)).FillWidth().MinWidth(0).
+		AlignItems(mgo.Stretch).Padding(u*3).Radius(mtheme.CardRadius).
+		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
+		Label("进入 " + r.Name).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+	mcore.Ring(b, k.Focus, mtheme.CardRadius)
 	if b.Hovered() {
 		b.Background(k.SurfaceHover)
 	}
@@ -191,8 +185,9 @@ func (cw *ChatWindow) roomCard(c *mgo.Context, i int) {
 func (cw *ChatWindow) roomMemberChip(c *mgo.Context, m config.RoomMember) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Row(c).Gap(u).AlignItems(mgo.Center).Padding(u/2, u, u/2, u).
-		Radius(mtheme.ControlRadius).Background(k.SurfaceHover).Children(func() {
+	mgo.Row(c).Gap(u).AlignItems(mgo.Center).Padding(u/2, u*1.5).
+		Radius(mtheme.ControlRadius).Background(k.Background).
+		Border(mtheme.BorderWidth, k.Border).Children(func() {
 		cw.roomMemberAvatar(c, m.Agent, 18)
 		mgo.Text(c, roomMemberName(m)).
 			FontSize(mcore.FontSize(c, mtheme.CaptionSize)).SingleLine()

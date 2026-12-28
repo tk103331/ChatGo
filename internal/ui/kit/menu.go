@@ -170,7 +170,7 @@ func ContextMentionMenu(c *mgo.Context, composer InputResult, value *string, ite
 	}
 	rows, order := data.rows, data.order
 	st := mgo.Local(composer.Element, slashMenuKey{"mention"}, func() slashMenuState { return slashMenuState{} })
-	at := contextMentionAt(*value)
+	at := ContextMentionAt(*value)
 	var r ContextMentionResult
 	if at >= 0 {
 		r.query = (*value)[at+1:]
@@ -192,8 +192,8 @@ func ContextMentionMenu(c *mgo.Context, composer InputResult, value *string, ite
 	return r
 }
 
-// contextMentionAt returns where the trailing "@query" starts, or -1.
-func contextMentionAt(s string) int {
+// ContextMentionAt returns where the trailing "@query" starts, or -1.
+func ContextMentionAt(s string) int {
 	at := strings.LastIndexByte(s, '@')
 	if at < 0 || strings.ContainsAny(s[at+1:], " \t\n") || at > 0 && !strings.ContainsRune(" \t\n", rune(s[at-1])) {
 		return -1
@@ -283,8 +283,14 @@ func slashMenuShow(c *mgo.Context, composer InputResult, st *slashMenuState, que
 				st.hi = (max(st.hi, 0) + d + n) % n
 			}
 		case mgo.KeyEnter:
+			if n == 0 {
+				return false
+			}
 			st.pick = slashMenuChose
 		case mgo.KeyTab:
+			if n == 0 {
+				return false
+			}
 			st.pick = slashMenuCompleted
 		case mgo.KeyEscape:
 			q := query

@@ -120,12 +120,64 @@ func (cw *ChatWindow) renamePath(path string) {
 		if name == "" || name == filepath.Base(path) {
 			return
 		}
-		if err := os.Rename(path, filepath.Join(filepath.Dir(path), name)); err != nil {
-			cw.toast("重命名失败："+err.Error(), mcore.SeverityError)
+		if !validTreeName(name) {
+			cw.toast("请输入单个文件或文件夹名称", mcore.SeverityError)
 			return
 		}
+		dst := filepath.Join(filepath.Dir(path), name)
+		if err := renameTreeEntry(path, dst); err != nil {
+			cw.treeOpError("重命名", err)
+			return
+		}
+		cw.retargetFileTabs(path, dst)
+		cw.invalidateMentionIndex()
 		cw.invalidate()
 	})
+}
+
+func validTreeName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && filepath.Base(name) == name
+}
+
+func (cw *ChatWindow) treeOpError(action string, err error) {
+	if os.IsExist(err) {
+		cw.toast("已存在同名文件或文件夹，请换一个名称", mcore.SeverityWarning)
+		return
+	}
+	cw.toastErrorDetail(action+"失败", err.Error())
+}
+
+// Keep unsaved buffers attached to their file across directory renames.
+func (cw *ChatWindow) retargetFileTabs(src, dst string) {
+	visit := func(state *centerState) {
+		if state == nil {
+			return
+		}
+		for _, pi := range state.visiblePanes() {
+			for _, tab := range state.panes[pi].tabs {
+				if tab.Path == "" || (tab.ID != "file:"+tab.Path && tab.ID != "editor:"+tab.Path) {
+					continue
+				}
+				rel, err := filepath.Rel(src, tab.Path)
+				if err != nil || !filepath.IsLocal(rel) {
+					continue
+				}
+				prefix := strings.TrimSuffix(tab.ID, tab.Path)
+				tab.Path = filepath.Join(dst, rel)
+				tab.ID, tab.Title = prefix+tab.Path, titleOfPath(tab.Path)
+				tab.Lang = langOfExt(strings.ToLower(filepath.Ext(tab.Path)))
+				if tab.Edit != nil {
+					tab.Edit.st.Buffer.SetLanguage(editorLanguageOf(tab.Path))
+				}
+			}
+		}
+	}
+	visit(cw.center)
+	for _, state := range cw.centerStates {
+		if state != cw.center {
+			visit(state)
+		}
+	}
 }
 
 func (cw *ChatWindow) deletePath(path string) {
@@ -134,6 +186,7 @@ func (cw *ChatWindow) deletePath(path string) {
 			cw.toast("删除失败："+err.Error(), mcore.SeverityError)
 			return
 		}
+		cw.invalidateMentionIndex()
 		cw.invalidate()
 	})
 }
@@ -143,10 +196,22 @@ func (cw *ChatWindow) newFileIn(dir string) {
 		if name == "" {
 			return
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
-			cw.toast("新建失败："+err.Error(), mcore.SeverityError)
+		if !validTreeName(name) {
+			cw.toast("请输入单个文件名", mcore.SeverityError)
 			return
 		}
+		path := filepath.Join(dir, name)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			cw.treeOpError("新建文件", err)
+			return
+		}
+		if err := f.Close(); err != nil {
+			cw.treeOpError("关闭文件", err)
+			return
+		}
+		cw.invalidateMentionIndex()
+		cw.openEditor(path)
 		cw.invalidate()
 	})
 }
@@ -156,17 +221,37 @@ func (cw *ChatWindow) newDirIn(dir string) {
 		if name == "" {
 			return
 		}
-		if err := os.MkdirAll(filepath.Join(dir, name), 0o755); err != nil {
-			cw.toast("新建失败："+err.Error(), mcore.SeverityError)
+		if !filepath.IsLocal(name) || filepath.Clean(name) == "." {
+			cw.toast("请输入当前目录下的文件夹路径", mcore.SeverityError)
 			return
 		}
+		name = filepath.Clean(name)
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			cw.treeOpError("打开目录", err)
+			return
+		}
+		defer root.Close()
+		if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			cw.treeOpError("新建文件夹", err)
+			return
+		}
+		if err := root.Mkdir(name, 0o755); err != nil {
+			cw.treeOpError("新建文件夹", err)
+			return
+		}
+		cw.invalidateMentionIndex()
 		cw.invalidate()
 	})
 }
 
 // workspaceRel is path relative to the workspace root, or path when outside it.
 func (cw *ChatWindow) workspaceRel(path string) string {
-	rel, err := filepath.Rel(cw.fileRoot(), path)
+	return relativeToRoot(cw.fileRoot(), path)
+}
+
+func relativeToRoot(root, path string) string {
+	rel, err := filepath.Rel(root, path)
 	if err != nil || rel == "" || strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(path)
 	}

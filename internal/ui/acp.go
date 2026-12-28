@@ -63,23 +63,16 @@ func (cw *ChatWindow) acpCard(c *mgo.Context, i int) {
 	k := mcore.Tokens(c)
 	a := cw.cfg.ACPAgents[i]
 	expanded := cw.acpForm.editing == i
-	card := mgo.Column(c).Key(fmt.Sprintf("acp:%d", i)).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius)
-	if expanded {
-		card.Background(k.Selection)
-	} else {
-		card.Background(k.Surface)
-	}
-	card.Children(func() {
-		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+	expandableCard(c, fmt.Sprintf("acp:%d", i), expanded, func() {
+		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 				cw.acpLeading(c, a.Name, 18)
 				mgo.Text(c, a.Name).FontWeight(600).Shrink(0)
 				cw.acpUpdBadge(c, a.Name)
 				if cw.acpModelError(a.Name) != "" {
 					// A failed warm-up is visible right on the card, so a
 					// CLI that cannot start never fails silently.
-					mgo.Text(c, "预热失败").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
-						TextColor(k.Danger).Shrink(0)
+					uiToneTag(c, "预热失败", k.Danger)
 				}
 			})
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
@@ -94,7 +87,7 @@ func (cw *ChatWindow) acpCard(c *mgo.Context, i int) {
 						cw.acpWarmConnection(a.Name)
 					}
 				}
-				if mcore.IconAction(c, icons.Must("chevron-down"), "展开").Clicked() {
+				if expandToggle(c, expanded).Clicked() {
 					if expanded {
 						cw.clearACPForm()
 					} else {

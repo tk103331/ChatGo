@@ -82,12 +82,63 @@ func (cw *ChatWindow) modelPickRowLabel(ref string) string {
 	return ref
 }
 
-// modelPickerButton draws the composer's model control: a ghost button naming
-// the current model, opening the picker popover above it.
+// The pinned search field keeps keyboard focus while the list scrolls. Only
+// selectable rows participate in navigation, even when a failed agent is shown.
+type pickerSearch struct {
+	input kit.InputResult
+	index *int
+	moved bool
+}
+
+func searchPicker(c *mgo.Context, query *string, label string) pickerSearch {
+	in := kit.TextInput(c, query, kit.TextInputOptions{Placeholder: label + "…", Label: label})
+	in.Element.FillWidth().Shrink(0)
+	mcore.AutoFocus(c, in.Input)
+	index := mgo.Local(in.Input, "picker.index", func() int { return -1 })
+	if in.Changed() {
+		*index = -1
+	}
+	return pickerSearch{input: in, index: index}
+}
+
+func (s *pickerSearch) navigate(n, current int, disabled func(int) bool) int {
+	if n == 0 {
+		*s.index = -1
+		return -1
+	}
+	i, step := *s.index, 0
+	if i < 0 || i >= n {
+		i, s.moved = max(0, current), true
+	}
+	switch {
+	case s.input.Input.Shortcut(0, mgo.KeyDown):
+		step = 1
+	case s.input.Input.Shortcut(0, mgo.KeyUp):
+		step = -1
+	}
+	if step != 0 {
+		i, s.moved = (i+step+n)%n, true
+	} else {
+		step = 1
+	}
+	for range n {
+		if disabled == nil || !disabled(i) {
+			*s.index = i
+			return i
+		}
+		i = (i + step + n) % n
+	}
+	*s.index = -1
+	return -1
+}
+
 func (cw *ChatWindow) modelPickerButton(c *mgo.Context, refs []string) {
+	cw.modelPicker(c, refs, cw.currentModelRef(), cw.pickModelRef)
+}
+
+func (cw *ChatWindow) modelPicker(c *mgo.Context, refs []string, cur string, pick func(string)) {
 	// A ref outside the list (the chat selection's provider with no model,
 	// say) reads as the list's first entry, the way the old select showed it.
-	cur := cw.currentModelRef()
 	// The button names the model alone; its provider is in the picker's rows.
 	label := cw.modelPickRowLabel(cur)
 	if !containsStr(refs, cur) && len(refs) > 0 {
@@ -101,57 +152,62 @@ func (cw *ChatWindow) modelPickerButton(c *mgo.Context, refs []string) {
 	query := mgo.Local(b, "modelpicker.query", func() string { return "" })
 	if b.Clicked() {
 		*open = !*open
+		*query = ""
 	}
 	if !*open {
 		return
 	}
+	var search pickerSearch
 	kit.Popover(c, b, open, kit.PopoverOptions{
 		Label: "选择模型", Width: 480, Up: true,
 		MaxHeight: mcore.Density(c).Unit() * 120,
 		// The search field is pinned above the list, so it stays put while
 		// the models scroll.
-		Header: func() { cw.modelPickerSearch(c, query) },
+		Header: func() { search = searchPicker(c, query, "搜索模型") },
 	}, func() {
-		cw.modelPickerList(c, refs, query, func() { *open = false })
+		cw.modelPickerList(c, refs, cur, *query, search, func(ref string) {
+			pick(ref)
+			*open = false
+		})
 	})
 }
 
-// modelPickerSearch is the picker's search field, pinned above the list.
-func (cw *ChatWindow) modelPickerSearch(c *mgo.Context, query *string) {
-	in := kit.TextInput(c, query, kit.TextInputOptions{Placeholder: "搜索模型…", Label: "搜索模型"})
-	in.Element.FillWidth()
-}
-
 // modelPickerList is the picker's model list, narrowed by the search.
-func (cw *ChatWindow) modelPickerList(c *mgo.Context, refs []string, query *string, close func()) {
+func (cw *ChatWindow) modelPickerList(c *mgo.Context, refs []string, current, query string, search pickerSearch, pick func(string)) {
 	groups := cw.modelPickGroups(refs)
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	current := cw.currentModelRef()
-	q := strings.ToLower(strings.TrimSpace(*query))
+	q := strings.ToLower(strings.TrimSpace(query))
+	initial := -1
 	var rows []string
 	for _, ref := range refs {
 		if q != "" && !strings.Contains(strings.ToLower(cw.modelPickRowLabel(ref)), q) &&
 			!strings.Contains(strings.ToLower(groupOf(ref)), q) {
 			continue
 		}
+		if q == "" && ref == current {
+			initial = len(rows)
+		}
 		rows = append(rows, ref)
 	}
+	selected := search.navigate(len(rows), initial, nil)
 	if len(rows) == 0 {
 		mgo.Text(c, "没有匹配的模型").FontSize(caption).TextColor(k.TextMuted).
 			Padding(u * 3)
 		return
 	}
 	mgo.Column(c).FillWidth().Gap(u * 0.5).Children(func() {
-		for _, ref := range rows {
-			ref := ref
+		for i, ref := range rows {
 			on := ref == current
 			row := mgo.ButtonBase(c).FillWidth().MinHeight(mcore.Density(c).ControlHeight()).
 				Padding(u, u*2).Gap(u).AlignItems(mgo.Center).Justify(mgo.Start).
 				Radius(mtheme.ControlRadius).Label(cw.modelPickRowLabel(ref))
-			if on {
+			if i == selected {
 				row.Background(k.Selection)
+				if search.moved {
+					row.ScrollIntoView()
+				}
 			} else if row.Hovered() {
 				row.Background(k.SurfaceHover)
 			}
@@ -172,9 +228,8 @@ func (cw *ChatWindow) modelPickerList(c *mgo.Context, refs []string, query *stri
 						TextColor(k.Accent)
 				}
 			})
-			if row.Clicked() {
-				cw.pickModelRef(ref)
-				close()
+			if row.Clicked() || i == selected && search.input.Submitted() {
+				pick(ref)
 			}
 		}
 	})
@@ -183,8 +238,11 @@ func (cw *ChatWindow) modelPickerList(c *mgo.Context, refs []string, query *stri
 // modelPickerBody is the picker's search field and list, factored out so
 // tests can drive the query directly.
 func (cw *ChatWindow) modelPickerBody(c *mgo.Context, refs []string, query *string, close func()) {
-	cw.modelPickerSearch(c, query)
-	cw.modelPickerList(c, refs, query, close)
+	search := searchPicker(c, query, "搜索模型")
+	cw.modelPickerList(c, refs, cw.currentModelRef(), *query, search, func(ref string) {
+		cw.pickModelRef(ref)
+		close()
+	})
 }
 
 // pickModelRef applies a row's choice, the same path the old select took.

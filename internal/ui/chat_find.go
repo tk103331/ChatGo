@@ -29,7 +29,9 @@ type chatListState struct {
 
 type chatFind struct {
 	open, focus   bool
+	focusDelay    int
 	query, needle string
+	historyQuery  string
 	rows          []findRow
 	hits          []int
 	current, step int
@@ -101,16 +103,16 @@ func (s *chatListState) findButton(c *mgo.Context) bool {
 		b.Background(mcore.Tokens(c).Selection).TextColor(mcore.Tokens(c).Accent)
 	}
 	if b.Clicked() {
-		s.find.open, s.find.focus = true, true
+		s.find.open, s.find.focus, s.find.focusDelay = true, true, 1
 		return true
 	}
 	return false
 }
 
-func (s *chatListState) findBar(c *mgo.Context, msgs []models.Message, active bool) {
+func (s *chatListState) findBar(c *mgo.Context, msgs []models.Message, active bool, history func(string)) {
 	f := &s.find
 	if active && c.Shortcut(mgo.Cmd, mgo.KeyF) {
-		f.open, f.focus = true, true
+		f.open, f.focus, f.focusDelay = true, true, 1
 	}
 	if !f.open {
 		return
@@ -122,8 +124,19 @@ func (s *chatListState) findBar(c *mgo.Context, msgs []models.Message, active bo
 		in := kit.TextInput(c, &f.query, kit.TextInputOptions{Label: "查找消息", Placeholder: "查找当前对话"})
 		in.Element.Grow(1).MinWidth(0)
 		if f.focus {
-			in.Input.Focus()
-			f.focus = false
+			// Let the field commit its state and finish any overlay focus
+			// restoration before treating focus as settled.
+			if f.focusDelay > 0 {
+				f.focusDelay--
+				c.Invalidate()
+			} else if f.focusDelay < 0 && in.Input.Focused() {
+				f.focus = false
+				c.Invalidate()
+			} else {
+				in.Input.Focus()
+				f.focusDelay = -1
+				c.Invalidate()
+			}
 		}
 		in.Input.HandleInput(func(ev mgo.InputEvent) bool {
 			if ev.Kind != mgo.InputKeyDown {
@@ -167,6 +180,9 @@ func (s *chatListState) findBar(c *mgo.Context, msgs []models.Message, active bo
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
 		} else if f.needle != "" {
 			mgo.Text(c, "无结果").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
+		}
+		if f.historyQuery != "" && mcore.IconAction(c, icons.Must("history"), "返回搜索结果").Tooltip("返回历史搜索结果").Clicked() {
+			history(f.historyQuery)
 		}
 		if mcore.IconAction(c, icons.Must("arrow-up"), "上一条匹配").Tooltip("上一条 (↑)").Disabled(n == 0).Clicked() {
 			f.step = -1

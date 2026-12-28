@@ -61,10 +61,21 @@ func (cw *ChatWindow) newConversation() {
 // newConversationIn creates a conversation in ws, run by the chosen agent.
 
 func (cw *ChatWindow) newConversationIn(ws, agent string) bool {
+	return cw.newConversationWithModel(ws, agent, "")
+}
+
+func (cw *ChatWindow) newConversationWithModel(ws, agent, ref string) bool {
 	if aw := cw.agentWorkspace(agent); ws != "" && aw != "" {
 		ws = aw
 	}
 	name, model := cw.defaultTarget()
+	if ref != "" {
+		provider, selected := splitModelRef(ref)
+		if provider != "" {
+			name = provider
+		}
+		model = selected
+	}
 	conv, err := cw.convManager.CreateConversation(defaultTitle, name, model)
 	if err != nil {
 		cw.toastErrorDetail("创建会话失败", err.Error())
@@ -73,13 +84,18 @@ func (cw *ChatWindow) newConversationIn(ws, agent string) bool {
 	conv.Workspace = ws
 	conv.Agent = agent
 	_ = cw.convManager.SaveConversation(conv)
+	from := cw.draftOwner()
 	cw.cur = conv
+	cw.switchDraft(from, conv.ID)
 	cw.provider = name
 	cw.pointAtWorkspace(ws)
 	cw.mode = modeChat
 	cw.focusConvTab(conv)
 	cw.scrollChatToEnd()
 	cw.applyConversationAgent(conv)
+	if ref != "" {
+		cw.applyModel(name, model)
+	}
 	cw.reloadConvs()
 	cw.emit("conversation.created", map[string]any{
 		"conversationId": conv.ID, "agent": conv.Agent, "workspace": conv.Workspace,
@@ -154,9 +170,11 @@ func (cw *ChatWindow) switchDraft(from, to string) {
 	}
 	if to == "" {
 		cw.draft = ""
+		cw.flushDrafts()
 		return
 	}
 	cw.draft = cw.drafts[to]
+	cw.flushDrafts()
 }
 
 // sendDraft appends the draft as a user turn and streams the assistant reply.
@@ -188,6 +206,7 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 	conv := cw.cur
 	if fromComposer && text == "/compact" && !isRemoteAgentRef(conv.Agent) {
 		cw.draft = ""
+		cw.flushDrafts()
 		cw.compactConversationNow()
 		return
 	}
@@ -201,6 +220,7 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 			delete(cw.draftQuotes, conv.ID)
 		}
 		cw.draft = ""
+		cw.flushDrafts()
 	}
 	cw.closeDonePlan(conv)
 	now := time.Now()
@@ -328,7 +348,9 @@ func (cw *ChatWindow) newAppConversation(id string) {
 	}
 	_ = cw.convManager.SaveConversation(conv)
 	cw.appConv[id] = conv.ID
+	from := cw.draftOwner()
 	cw.cur = conv
+	cw.switchDraft(from, conv.ID)
 	cw.mode = modeChat
 	cw.applyApp(id)
 	cw.scrollChatToEnd()

@@ -19,91 +19,88 @@ import (
 // contextTab holds the conversation context compaction settings.
 func (cw *ChatWindow) contextTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	if cw.cfg == nil {
 		return
 	}
 	cw.cfg.Context.Ensure()
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 3).MaxWidth(720).Children(func() {
-			settingsGroup(c, "context:compaction", "上下文压缩",
-				"长对话接近模型上下文上限时，自动把较早的消息总结成摘要并保留最近消息。",
-				func() {
-					on := cw.cfg.Context.AutoCompactEnabled()
-					if kit.SwitchRow(c, &on, "启用自动压缩", kit.SwitchRowOptions{
-						Hint: "关闭后仍可在对话中手动执行 /compact。",
-					}).Changed() {
-						cw.cfg.Context.AutoCompact = &on
-						_ = config.SaveConfig(cw.cfg)
-						cw.toast("上下文压缩设置已保存", mcore.SeveritySuccess)
-					}
-					threshold := cw.cfg.Context.Threshold
-					if threshold <= 0 || threshold > 100 {
-						threshold = 80
-					}
-					thresholdOpts := []kit.SelectOption[int]{
-						{Value: 60, Label: "60%（更早压缩）"},
-						{Value: 70, Label: "70%"},
-						{Value: 80, Label: "80%（默认）"},
-						{Value: 90, Label: "90%（更晚压缩）"},
-					}
-					if !hasIntOption(thresholdOpts, threshold) {
-						thresholdOpts = append(thresholdOpts, kit.SelectOption[int]{Value: threshold, Label: fmt.Sprintf("%d%%（当前）", threshold)})
-					}
-					mgo.Text(c, "自动压缩触发阈值").FontSize(small).TextColor(k.TextMuted)
-					if r := kit.Select(c, &threshold, thresholdOpts, kit.SelectOptions{
-						Label: "自动压缩阈值", Placeholder: "选择触发阈值",
-					}); r.Changed() {
-						cw.cfg.Context.Threshold = threshold
-						_ = config.SaveConfig(cw.cfg)
-					}
-					keep := cw.cfg.Context.KeepRecentTurns
-					if keep <= 0 {
-						keep = 4
-					}
-					keepOpts := []kit.SelectOption[int]{
-						{Value: 2, Label: "2 轮"},
-						{Value: 4, Label: "4 轮（默认）"},
-						{Value: 6, Label: "6 轮"},
-						{Value: 8, Label: "8 轮"},
-						{Value: 12, Label: "12 轮"},
-					}
-					if !hasIntOption(keepOpts, keep) {
-						keepOpts = append(keepOpts, kit.SelectOption[int]{Value: keep, Label: fmt.Sprintf("%d 轮（当前）", keep)})
-					}
-					mgo.Text(c, "压缩时保留最近消息").FontSize(small).TextColor(k.TextMuted)
-					if r := kit.Select(c, &keep, keepOpts, kit.SelectOptions{
-						Label: "保留最近消息", Placeholder: "选择保留轮数",
-					}); r.Changed() {
-						cw.cfg.Context.KeepRecentTurns = keep
-						_ = config.SaveConfig(cw.cfg)
-					}
-					maxTokens := cw.cfg.Context.MaxContextTokens
-					if maxTokens <= 0 {
-						maxTokens = 128000
-					}
-					tokenOpts := []kit.SelectOption[int]{
-						{Value: 32000, Label: "32K"},
-						{Value: 64000, Label: "64K"},
-						{Value: 128000, Label: "128K（默认）"},
-						{Value: 200000, Label: "200K"},
-						{Value: 256000, Label: "256K"},
-					}
-					if !hasIntOption(tokenOpts, maxTokens) {
-						tokenOpts = append(tokenOpts, kit.SelectOption[int]{Value: maxTokens, Label: fmt.Sprintf("%d（当前）", maxTokens)})
-					}
-					mgo.Text(c, "默认上下文上限（模型未单独设置时）").FontSize(small).TextColor(k.TextMuted)
-					if r := kit.Select(c, &maxTokens, tokenOpts, kit.SelectOptions{
-						Label: "默认上下文上限", Placeholder: "未单独设置能力时使用的回退值",
-					}); r.Changed() {
-						cw.cfg.Context.MaxContextTokens = maxTokens
-						_ = config.SaveConfig(cw.cfg)
-					}
-					mgo.Text(c, "以上设置会立即生效，并保存在 ~/.chatgo/config.yaml。").
-						FontSize(small).TextColor(k.TextMuted)
-				})
-		})
+	settingsScroll(c, func() {
+		settingsGroup(c, "context:compaction", "上下文压缩",
+			"长对话接近模型上下文上限时，自动把较早的消息总结成摘要并保留最近消息。",
+			func() {
+				on := cw.cfg.Context.AutoCompactEnabled()
+				if kit.SwitchRow(c, &on, "启用自动压缩", kit.SwitchRowOptions{
+					Hint: "关闭后仍可在对话中手动执行 /compact。",
+				}).Changed() {
+					cw.cfg.Context.AutoCompact = &on
+					_ = config.SaveConfig(cw.cfg)
+					cw.toast("上下文压缩设置已保存", mcore.SeveritySuccess)
+				}
+				threshold := cw.cfg.Context.Threshold
+				if threshold <= 0 || threshold > 100 {
+					threshold = 80
+				}
+				thresholdOpts := []kit.SelectOption[int]{
+					{Value: 60, Label: "60%（更早压缩）"},
+					{Value: 70, Label: "70%"},
+					{Value: 80, Label: "80%（默认）"},
+					{Value: 90, Label: "90%（更晚压缩）"},
+				}
+				if !hasIntOption(thresholdOpts, threshold) {
+					thresholdOpts = append(thresholdOpts, kit.SelectOption[int]{Value: threshold, Label: fmt.Sprintf("%d%%（当前）", threshold)})
+				}
+				mgo.Text(c, "自动压缩触发阈值").FontSize(small).TextColor(k.TextMuted)
+				if r := kit.Select(c, &threshold, thresholdOpts, kit.SelectOptions{
+					Label: "自动压缩阈值", Placeholder: "选择触发阈值",
+				}); r.Changed() {
+					cw.cfg.Context.Threshold = threshold
+					_ = config.SaveConfig(cw.cfg)
+				}
+				keep := cw.cfg.Context.KeepRecentTurns
+				if keep <= 0 {
+					keep = 4
+				}
+				keepOpts := []kit.SelectOption[int]{
+					{Value: 2, Label: "2 轮"},
+					{Value: 4, Label: "4 轮（默认）"},
+					{Value: 6, Label: "6 轮"},
+					{Value: 8, Label: "8 轮"},
+					{Value: 12, Label: "12 轮"},
+				}
+				if !hasIntOption(keepOpts, keep) {
+					keepOpts = append(keepOpts, kit.SelectOption[int]{Value: keep, Label: fmt.Sprintf("%d 轮（当前）", keep)})
+				}
+				mgo.Text(c, "压缩时保留最近消息").FontSize(small).TextColor(k.TextMuted)
+				if r := kit.Select(c, &keep, keepOpts, kit.SelectOptions{
+					Label: "保留最近消息", Placeholder: "选择保留轮数",
+				}); r.Changed() {
+					cw.cfg.Context.KeepRecentTurns = keep
+					_ = config.SaveConfig(cw.cfg)
+				}
+				maxTokens := cw.cfg.Context.MaxContextTokens
+				if maxTokens <= 0 {
+					maxTokens = 128000
+				}
+				tokenOpts := []kit.SelectOption[int]{
+					{Value: 32000, Label: "32K"},
+					{Value: 64000, Label: "64K"},
+					{Value: 128000, Label: "128K（默认）"},
+					{Value: 200000, Label: "200K"},
+					{Value: 256000, Label: "256K"},
+				}
+				if !hasIntOption(tokenOpts, maxTokens) {
+					tokenOpts = append(tokenOpts, kit.SelectOption[int]{Value: maxTokens, Label: fmt.Sprintf("%d（当前）", maxTokens)})
+				}
+				mgo.Text(c, "默认上下文上限（模型未单独设置时）").FontSize(small).TextColor(k.TextMuted)
+				if r := kit.Select(c, &maxTokens, tokenOpts, kit.SelectOptions{
+					Label: "默认上下文上限", Placeholder: "未单独设置能力时使用的回退值",
+				}); r.Changed() {
+					cw.cfg.Context.MaxContextTokens = maxTokens
+					_ = config.SaveConfig(cw.cfg)
+				}
+				mgo.Text(c, "以上设置会立即生效，并保存在 ~/.chatgo/config.yaml。").
+					FontSize(small).TextColor(k.TextMuted)
+			})
 	})
 }
 

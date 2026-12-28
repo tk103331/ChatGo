@@ -27,7 +27,7 @@ func (cw *ChatWindow) homeView(c *mgo.Context) {
 				mgo.Text(c, "ChatGo").FontSize(mcore.FontSize(c, mtheme.H1Size)).
 					FontWeight(650).TextColor(k.Text)
 			})
-			cw.startComposer(c, "输入消息，按 Enter 开始对话", cw.startFromCreate)
+			cw.createComposer(c)
 			cw.createChipRow(c)
 			cw.recentConversations(c)
 		})
@@ -49,8 +49,9 @@ func (cw *ChatWindow) recentConversations(c *mgo.Context) {
 			arrow, label = "chevron-down", "收起最近会话"
 		}
 		header := mgo.ButtonBase(c).FillWidth().MinHeight(mcore.Density(c).ControlHeight()).
-			AlignItems(mgo.Center).Gap(u*2).Padding(0, u*3).Radius(mtheme.PopupRadius).
-			Label(label).Expanded(*open).Cursor(mgo.CursorPointer)
+			AlignItems(mgo.Center).Gap(u*2).Padding(0, u*3).Radius(mtheme.ControlRadius).
+			Label(label).Expanded(*open).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+		mcore.Ring(header, k.Focus, mtheme.ControlRadius)
 		if header.Hovered() || header.FocusVisible() {
 			header.Background(k.Surface)
 		}
@@ -84,8 +85,9 @@ func (cw *ChatWindow) recentConversationRow(c *mgo.Context, conv models.Conversa
 	u := mcore.Unit(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	b := mgo.ButtonBase(c).Key(conv.ID).FillWidth().Height(rowH).Shrink(0).Gap(u*3).
-		AlignItems(mgo.Center).Padding(0, u*3).Radius(mtheme.PopupRadius).
+		AlignItems(mgo.Center).Padding(0, u*3).Radius(mtheme.ControlRadius).
 		Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+	mcore.Ring(b, k.Focus, mtheme.ControlRadius)
 	if b.Pressed() {
 		b.Background(k.Selection)
 	} else if b.Hovered() || b.FocusVisible() {

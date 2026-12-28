@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -443,11 +444,22 @@ func (s *Store) Count(workspace, agent string) (int, error) {
 
 // All returns every memory regardless of workspace, newest first.
 func (s *Store) All(limit int) ([]Memory, error) {
+	return s.all(limit, true)
+}
+
+// ForManagement omits the potentially large embedding blobs from the editor.
+func (s *Store) ForManagement() ([]Memory, error) { return s.all(0, false) }
+
+func (s *Store) all(limit int, vectors bool) ([]Memory, error) {
 	if s == nil {
 		return nil, nil
 	}
-	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags, embedding, embed_model
-		FROM memories ORDER BY updated_at DESC`)
+	cols := "NULL, ''"
+	if vectors {
+		cols = "embedding, embed_model"
+	}
+	rows, err := s.conn.Query(`SELECT id, content, kind, workspace, agent, source_conv, created_at, updated_at, importance, durability, tags, ` + cols + `
+		FROM memories ORDER BY updated_at DESC, rowid DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -474,6 +486,62 @@ func (s *Store) All(limit int) ([]Memory, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// Edit checks the original values inside the transaction because timestamps
+// have second precision. A nil replacement deletes the reviewed version.
+func (s *Store) Edit(original Memory, replacement *Memory) error {
+	tx, err := s.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var content, durability, tags string
+	var importance float64
+	err = tx.QueryRow(`SELECT content, importance, durability, tags FROM memories WHERE id=?`, original.ID).Scan(&content, &importance, &durability, &tags)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if err == sql.ErrNoRows || content != original.Content || importance != original.Importance || durability != original.Durability || !slices.Equal(parseTags(tags), original.Tags) {
+		return fmt.Errorf("记忆已被修改或删除，请刷新后重试")
+	}
+	if replacement == nil {
+		_, err = tx.Exec(`DELETE FROM memories WHERE id=?`, original.ID)
+	} else {
+		text := normalizeContent(replacement.Content)
+		if text == "" {
+			return fmt.Errorf("记忆内容不能为空")
+		}
+		if text != content {
+			var duplicate bool
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM memories WHERE workspace=? AND agent=? AND id<>? AND lower(trim(content))=lower(?))`, original.Workspace, original.Agent, original.ID, text).Scan(&duplicate)
+			if err != nil {
+				return err
+			}
+			if duplicate {
+				return fmt.Errorf("相同范围内已有这条记忆")
+			}
+			if _, err = tx.Exec(`UPDATE memories SET embedding=NULL, embed_model='' WHERE id=?`, original.ID); err != nil {
+				return err
+			}
+		}
+		data, _ := json.Marshal(normalizeTags(replacement.Tags))
+		dur := "permanent"
+		if replacement.Durability == "temporary" {
+			dur = "temporary"
+		}
+		_, err = tx.Exec(`UPDATE memories SET content=?, importance=?, durability=?, tags=?, updated_at=? WHERE id=?`, text, max(0, min(1, replacement.Importance)), dur, string(data), time.Now().Unix(), original.ID)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetEmbeddingFor discards late results if the source text has changed.
+func (s *Store) SetEmbeddingFor(m Memory, model string, vec []float32) error {
+	_, err := s.conn.Exec(`UPDATE memories SET embedding=?, embed_model=? WHERE id=? AND content=?`, encodeEmbedding(vec), model, m.ID, m.Content)
+	return err
 }
 
 // SetMeta updates a memory's importance, durability and tags.

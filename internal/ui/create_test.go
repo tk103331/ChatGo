@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -108,10 +112,114 @@ func TestCreateTabPreselectsProject(t *testing.T) {
 	}
 }
 
+// Exercise first sends against a configured, local model endpoint.
+func setupCreateModel(t *testing.T, cw *ChatWindow) {
+	t.Helper()
+	server := sseChildServer(t)
+	t.Cleanup(server.Close)
+	cw.cfg.Providers[0].APIKey = "test"
+	cw.cfg.Providers[0].BaseURL = server.URL
+}
+
+func TestCreatePickerKeyboardSelectionUsedForFirstTurn(t *testing.T) {
+	isolateHome(t)
+	cw := worktreeWindow(t, "")
+	requested := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		select {
+		case requested <- req.Model:
+		default:
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	cw.cfg.Providers[0].APIKey, cw.cfg.Providers[0].BaseURL = "test", server.URL
+	cm, err := models.NewConversationManagerAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cw.convManager = cm
+	cw.cfg.Agents = []config.AgentDef{{Name: "Review", Models: []string{"OpenAI::gpt-4", "OpenAI::gpt-4o"}}}
+	cw.model = "gpt-4"
+	cw.draft = "existing draft"
+	cw.openCreateTab()
+	tr := cw.tester(1100, 780, "新会话")
+	if err := tr.Click("Chat"); err != nil {
+		t.Fatal(err)
+	}
+	settleUI(tr)
+	tr.Type("review")
+	settleUI(tr)
+	tr.Key(0, mgo.KeyEnter)
+	settleUI(tr)
+	if cw.create.agent != "agent:Review" {
+		t.Fatalf("agent selection failed: %v", tr.Texts())
+	}
+	if err := tr.Click("gpt-4"); err != nil {
+		t.Fatal(err)
+	}
+	settleUI(tr)
+	tr.Type("GPT")
+	settleUI(tr)
+	tr.Key(0, mgo.KeyDown)
+	tr.Key(0, mgo.KeyEnter)
+	settleUI(tr)
+	if cw.create.modelRef != "OpenAI::gpt-4o" || cw.model != "gpt-4" || cw.draft != "existing draft" {
+		t.Fatalf("model selection crossed tabs: %q %q %v", cw.create.modelRef, cw.model, tr.Texts())
+	}
+	tr.Type("hello")
+	settleUI(tr)
+	tr.Key(0, mgo.KeyEnter)
+	settleUI(tr)
+	if cw.cur == nil || cw.cur.Agent != "agent:Review" || cw.cur.Model != "gpt-4o" || len(cw.cur.Turns) != 1 || cw.cur.Turns[0].Model != "gpt-4o" {
+		t.Fatalf("wrong first turn: %v", tr.Texts())
+	}
+	cw.waitFor("model reply", func() bool { return !cw.streamingCur() })
+	select {
+	case model := <-requested:
+		if model != "gpt-4o" {
+			t.Fatalf("first request used %q instead of the selected model", model)
+		}
+	default:
+		t.Fatal("no request reached the model endpoint")
+	}
+}
+
+func TestCreateIncompleteProviderPreservesText(t *testing.T) {
+	isolateHome(t)
+	for _, key := range []string{"", "test"} {
+		cw := testWindow()
+		if key != "" {
+			cw.cfg.Providers[0].APIKey = key
+			cw.cfg.Providers[0].Model = ""
+			cw.cfg.Providers[0].Models = nil
+		}
+		cw.create.draft = "keep"
+		cw.startFromCreate()
+		if cw.cur != nil || cw.section != sectionSettings || cw.settings.prov.name != "OpenAI" || cw.create.draft != "keep" {
+			t.Fatal("invalid setup should preserve the draft and open its provider")
+		}
+		tr := mgo.NewTester(cw.view, 900, 650)
+		settleUI(tr)
+		tr.Type("fixed")
+		settleUI(tr)
+		if key == "" && cw.settings.prov.apiKey != "fixed" || key != "" && cw.settings.prov.newModel != "fixed" {
+			t.Fatalf("focus missed the missing field: %v", tr.Texts())
+		}
+	}
+}
+
 func TestCreateWithoutProjectFromHomeAndTab(t *testing.T) {
+	isolateHome(t)
 	for _, home := range []bool{true, false} {
 		dir := t.TempDir()
 		cw := worktreeWindow(t, dir)
+		setupCreateModel(t, cw.ChatWindow)
 		cm, err := models.NewConversationManagerAt(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -142,7 +250,7 @@ func TestCreateWithoutProjectFromHomeAndTab(t *testing.T) {
 		if cw.create.ws != "" || cw.create.wt != "" || cw.create.branch != "" || cw.create.newBranch || tr.HasText("选择分支") {
 			t.Fatalf("project selection survived clearing (home=%v): %+v", home, cw.create)
 		}
-		cw.draft = "hello"
+		cw.create.draft = "hello"
 		cw.startFromCreate()
 		if cw.cur == nil || cw.cur.ID == project.ID || cw.cur.Workspace != "" || cw.cur.Agent != "agent:Helper" {
 			t.Fatalf("wrong session: %+v", cw.cur)
@@ -237,14 +345,16 @@ func TestCreateTabIsCentered(t *testing.T) {
 
 // A session started with a new worktree lands in the created directory.
 func TestCreateSessionLandsInNewWorktree(t *testing.T) {
+	isolateHome(t)
 	dir := newTestRepo(t)
 	cw := worktreeWindow(t, dir)
+	setupCreateModel(t, cw.ChatWindow)
 	cm, err := models.NewConversationManagerAt(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cw.convManager = cm
-	cw.draft = "hello"
+	cw.create.draft = "hello"
 	cw.create.ws = dir
 	cw.create.wt = createNewWorktree
 	cw.create.branch = "fresh"
@@ -524,9 +634,11 @@ func TestCreateModelPickerRenders(t *testing.T) {
 // center state of the project picked there, not the window's previous
 // workspace.
 func TestCreateSessionTabBelongsToPickedProject(t *testing.T) {
+	isolateHome(t)
 	projA := newTestRepo(t)
 	projB := newTestRepo(t)
 	cw := worktreeWindow(t, projA)
+	setupCreateModel(t, cw.ChatWindow)
 	cm, err := models.NewConversationManagerAt(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -534,14 +646,14 @@ func TestCreateSessionTabBelongsToPickedProject(t *testing.T) {
 	cw.convManager = cm
 	cw.convGit.info[projA] = &convGitInfo{Project: &Project{Main: projA}}
 	cw.convGit.info[projB] = &convGitInfo{Project: &Project{Main: projB}}
-	cw.draft = "hi"
+	cw.create.draft = "hi"
 	cw.openCreateTab()
 	cw.create.ws = projA
 	cw.create.wt = projA
 	cw.startFromCreate()
 	cw.create.ws = projB
 	cw.create.wt = projB
-	cw.draft = "hi again"
+	cw.create.draft = "hi again"
 	cw.startFromCreate()
 
 	keyA := centerStateKey(projA)

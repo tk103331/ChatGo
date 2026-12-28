@@ -61,11 +61,12 @@ const (
 	MonoFont = "monospace"
 )
 
-// Shape metrics in DIPs; the radii match MyGo's own Theme.Radius.
+// Shape metrics in DIPs; ControlRadius matches MyGo's Theme.Radius while cards
+// and popups step gently softer for clear visual elevation.
 const (
 	ControlRadius float32 = 6
-	CardRadius    float32 = 6
-	PopupRadius   float32 = 8
+	CardRadius    float32 = 8
+	PopupRadius   float32 = 10
 	BorderWidth   float32 = 1
 	FocusWidth    float32 = 2
 	FocusGap      float32 = 2

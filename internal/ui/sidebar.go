@@ -157,10 +157,11 @@ func (cw *ChatWindow) sidebarSearch(c *mgo.Context) {
 			v.Element.Grow(1).MinHeight(0)
 		}
 		if v.Chosen != "" {
-			cw.selectConversation(v.Chosen)
-			if tab := cw.center.activeTab(); v.BodyMatch && tab != nil && tab.ConvID == v.Chosen {
-				tab.msgList.find = chatFind{open: true, focus: true, query: strings.TrimSpace(cw.searchQuery)}
+			query := ""
+			if v.BodyMatch {
+				query = strings.TrimSpace(cw.searchQuery)
 			}
+			cw.openSearchResult(v.Chosen, query)
 			cw.searchQuery = ""
 		}
 	})
@@ -600,6 +601,9 @@ func (cw *ChatWindow) convRow(c *mgo.Context, i int, branchShown bool) {
 	var v kit.ConversationItemView
 	mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
 		cw.convLeading(c, conv, 16)
+		if cw.hasDraft(conv.ID) {
+			mgo.Text(c, "草稿").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).Accent).SingleLine().Shrink(0)
+		}
 		mgo.Box(c).Grow(1).MinWidth(0).Children(func() {
 			v = kit.ConversationItem(c, &mc, kit.ConversationItemOptions{
 				Selected: selected, Status: cw.convStatusOf(conv.ID),

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	mgo "github.com/egoist/mygo/ui"
@@ -22,6 +23,7 @@ type promptEditState struct {
 	name        string
 	description string
 	content     string
+	fields      []config.PromptAppField
 }
 
 func (cw *ChatWindow) promptsTab(c *mgo.Context) {
@@ -31,99 +33,184 @@ func (cw *ChatWindow) promptsTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-		mgo.Column(c).Gap(u * 3).MaxWidth(760).Children(func() {
-			mgo.Column(c).Gap(u * 2).Children(func() {
-				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-					mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
-						mgo.Text(c, "提示词").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
-						mgo.Text(c, "在输入框输入 / 从斜杠菜单插入，适合常用指令和固定格式要求。").
-							FontSize(small).TextColor(k.TextMuted)
-					})
-					if kit.Button(c, "新增提示词", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-						cw.openPromptEditor("prompt", -1)
-					}
-				})
-				if cw.settings.promptEdit.open && cw.settings.promptEdit.kind == "prompt" {
-					cw.promptEditor(c)
-				}
-				if len(cw.cfg.Prompts) == 0 {
-					mgo.Text(c, "还没有提示词。添加后可在输入框通过 /prompt-名称 插入。").
-						FontSize(small).TextColor(k.TextMuted)
-				}
-				for i, p := range cw.cfg.Prompts {
-					i, p := i, p
-					cw.promptCard(c, p.Name, p.Content, func() { cw.openPromptEditor("prompt", i) }, func() {
-						cw.cfg.Prompts = append(cw.cfg.Prompts[:i], cw.cfg.Prompts[i+1:]...)
-						_ = config.SaveConfig(cw.cfg)
-						if cw.settings.promptEdit.open && cw.settings.promptEdit.kind == "prompt" && cw.settings.promptEdit.editing == i {
-							cw.settings.promptEdit = promptEditState{}
+	if cw.settings.promptEdit.open {
+		settingsScroll(c, func() { cw.promptEditor(c) })
+		return
+	}
+	filter := &cw.settings.promptFilter
+	settingsColumn(c, func() {
+		settingsHeader(c, "提示词与提示词应用", "在输入框输入 / 插入常用提示词，或通过带变量的表单应用快速生成提示词。", nil)
+		words := filter.settingsBar(c, "搜索名称、内容、说明或变量", "全部", "提示词", "应用")
+		count := 0
+		mgo.Scroll(c).Key("prompt-list").Grow(1).MinHeight(0).Children(func() {
+			mgo.Column(c).FillWidth().Gap(u*3).Padding(0, 0, u*6, 0).Children(func() {
+				if filter.status != 2 {
+					mgo.Column(c).Gap(u * 2).Children(func() {
+						mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
+							mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
+								mgo.Text(c, "提示词").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
+								mgo.Text(c, "在输入框输入 / 从斜杠菜单插入，适合常用指令和固定格式要求。").
+									FontSize(small).TextColor(k.TextMuted)
+							})
+							if kit.Button(c, "新增提示词", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+								cw.openPromptEditor("prompt", -1)
+							}
+						})
+						if len(cw.cfg.Prompts) == 0 {
+							mgo.Text(c, "还没有提示词。添加后可在输入框通过 /prompt-名称 插入。").
+								FontSize(small).TextColor(k.TextMuted)
 						}
-						cw.toast("已删除提示词", mcore.SeveritySuccess)
-					})
-				}
-			})
-
-			mgo.Box(c).FillWidth().Height(1).Background(k.Border)
-
-			mgo.Column(c).Gap(u * 2).Children(func() {
-				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-					mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
-						mgo.Text(c, "提示词应用").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
-						mgo.Text(c, "带 {{变量}} 的表单模板；保存时会按模板里的变量自动生成输入字段（可在 config.yaml 中进一步调整类型/默认值）。").
-							FontSize(small).TextColor(k.TextMuted)
-					})
-					if kit.Button(c, "新增应用", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
-						cw.openPromptEditor("app", -1)
-					}
-				})
-				if cw.settings.promptEdit.open && cw.settings.promptEdit.kind == "app" {
-					cw.promptEditor(c)
-				}
-				if len(cw.cfg.PromptApps) == 0 {
-					mgo.Text(c, "还没有提示词应用。添加后可在输入框通过 /app-名称 打开填报表单。").
-						FontSize(small).TextColor(k.TextMuted)
-				}
-				for i, app := range cw.cfg.PromptApps {
-					i, app := i, app
-					desc := app.Description
-					if desc == "" {
-						desc = "提示词应用"
-					}
-					cw.promptCard(c, app.Name+" · "+desc, app.Template, func() { cw.openPromptEditor("app", i) }, func() {
-						cw.cfg.PromptApps = append(cw.cfg.PromptApps[:i], cw.cfg.PromptApps[i+1:]...)
-						_ = config.SaveConfig(cw.cfg)
-						if cw.settings.promptEdit.open && cw.settings.promptEdit.kind == "app" && cw.settings.promptEdit.editing == i {
-							cw.settings.promptEdit = promptEditState{}
+						for i, p := range cw.cfg.Prompts {
+							if !matchesAllWords(words, p.Name, p.Content, "/prompt-"+skillToken(p.Name)) {
+								continue
+							}
+							count++
+							cw.promptCard(c, "prompt", i, p.Name, p.Content)
 						}
-						cw.toast("已删除提示词应用", mcore.SeveritySuccess)
 					})
+
+				}
+				if filter.status == 0 {
+					mgo.Box(c).FillWidth().Height(1).Background(k.Border)
+				}
+				if filter.status != 1 {
+
+					mgo.Column(c).Gap(u * 2).Children(func() {
+						mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
+							mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
+								mgo.Text(c, "提示词应用").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.H3Size))
+								mgo.Text(c, "带 {{变量}} 的表单模板；保存时会按模板里的变量自动生成输入字段（可在 config.yaml 中进一步调整类型/默认值）。").
+									FontSize(small).TextColor(k.TextMuted)
+							})
+							if kit.Button(c, "新增应用", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
+								cw.openPromptEditor("app", -1)
+							}
+						})
+						if len(cw.cfg.PromptApps) == 0 {
+							mgo.Text(c, "还没有提示词应用。添加后可在输入框通过 /app-名称 打开填报表单。").
+								FontSize(small).TextColor(k.TextMuted)
+						}
+						for i, app := range cw.cfg.PromptApps {
+							fields := make([]string, 0, len(app.Fields)*2+4)
+							fields = append(fields, app.Name, app.Description, app.Template, "/app-"+skillToken(app.Name))
+							for _, fl := range app.Fields {
+								fields = append(fields, fl.Name, fl.Label)
+							}
+							if !matchesAllWords(words, fields...) {
+								continue
+							}
+							count++
+							desc := app.Description
+							if desc == "" {
+								desc = "提示词应用"
+							}
+							cw.promptCard(c, "app", i, app.Name+" · "+desc, app.Template)
+						}
+					})
+				}
+				if count == 0 && len(words) > 0 {
+					emptyFilterHint(c, "没有匹配的提示词或应用")
 				}
 			})
 		})
 	})
 }
 
-func (cw *ChatWindow) promptCard(c *mgo.Context, title, body string, edit, remove func()) {
+func (cw *ChatWindow) promptCard(c *mgo.Context, kind string, index int, title, body string) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
-	card := mgo.Column(c).FillWidth().Gap(u).Padding(u * 2).Radius(mtheme.ControlRadius).Background(k.Surface)
-	card.Children(func() {
+	cardShell(c, kind+":"+itoa(index)+":"+title, func() {
 		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 			mgo.Text(c, title).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if mcore.IconAction(c, icons.Must("pencil"), "编辑").Clicked() {
-				edit()
+				cw.openPromptEditor(kind, index)
 			}
 			if mcore.IconAction(c, icons.Must("x"), "删除").Clicked() {
-				remove()
+				cw.askConfirm("删除提示词或应用", "确定删除「"+title+"」？", func() { cw.removePrompt(kind, index) })
 			}
 		})
 		preview := strings.TrimSpace(body)
 		if preview != "" {
 			mgo.Text(c, preview).FontSize(small).TextColor(k.TextMuted).MaxLines(2)
 		}
+		mgo.Row(c).Gap(u).Wrap().Children(func() {
+			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary}).Tooltip("追加到新会话草稿，不自动发送").Clicked() {
+				if kind == "app" {
+					cw.openPromptApp(index, cw.cfg.PromptApps[index], &cw.create.draft)
+					cw.promptApp.newChat = true
+				} else {
+					cw.insertNewPrompt(body)
+				}
+			}
+			if kit.Button(c, "创建副本", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				cw.duplicatePrompt(kind, index)
+			}
+			if kit.Button(c, "复制全文", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				c.WriteClipboard(body)
+				cw.toast("已复制全文", mcore.SeveritySuccess)
+			}
+		})
 	})
+}
+
+func (cw *ChatWindow) removePrompt(kind string, i int) {
+	before, apps := cw.cfg.Prompts, cw.cfg.PromptApps
+	if kind == "app" {
+		if i < 0 || i >= len(apps) {
+			return
+		}
+		cw.cfg.PromptApps = slices.Delete(slices.Clone(apps), i, i+1)
+	} else {
+		if i < 0 || i >= len(before) {
+			return
+		}
+		cw.cfg.Prompts = slices.Delete(slices.Clone(before), i, i+1)
+	}
+	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.Prompts, cw.cfg.PromptApps = before, apps
+		cw.toastErrorDetail("删除失败", err.Error())
+		return
+	}
+	cw.toast("已删除", mcore.SeveritySuccess)
+}
+
+func (cw *ChatWindow) promptNameTaken(kind, name string, except int) bool {
+	token := skillToken(strings.ToLower(name))
+	if kind == "app" {
+		for i, a := range cw.cfg.PromptApps {
+			if i != except && skillToken(strings.ToLower(a.Name)) == token {
+				return true
+			}
+		}
+	} else {
+		for i, p := range cw.cfg.Prompts {
+			if i != except && skillToken(strings.ToLower(p.Name)) == token {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (cw *ChatWindow) duplicatePrompt(kind string, i int) {
+	if kind == "app" && (i < 0 || i >= len(cw.cfg.PromptApps)) || kind != "app" && (i < 0 || i >= len(cw.cfg.Prompts)) {
+		return
+	}
+	cw.openPromptEditor(kind, i)
+	f := &cw.settings.promptEdit
+	f.editing = -1
+	if kind == "app" {
+		f.fields = slices.Clone(cw.cfg.PromptApps[i].Fields)
+		for j := range f.fields {
+			f.fields[j].Options = slices.Clone(f.fields[j].Options)
+		}
+	}
+	base := f.name + " 副本"
+	f.name = base
+	for n := 2; cw.promptNameTaken(kind, f.name, -1); n++ {
+		f.name = base + " " + itoa(n)
+	}
 }
 
 func (cw *ChatWindow) openPromptEditor(kind string, index int) {
@@ -156,9 +243,7 @@ func (cw *ChatWindow) promptEditor(c *mgo.Context) {
 	if f.editing < 0 {
 		title = strings.Replace(title, "编辑", "新增", 1)
 	}
-	card := mgo.Column(c).FillWidth().Gap(u * 2).Padding(u * 2).Radius(mtheme.ControlRadius).
-		Background(k.Selection)
-	card.Children(func() {
+	expandableCard(c, "prompt:editor", true, func() {
 		mgo.Text(c, title).FontWeight(600)
 		kit.TextInput(c, &f.name, kit.TextInputOptions{Label: "名称", Placeholder: "名称，例如 code-review 或 translator"})
 		if f.kind == "app" {
@@ -199,8 +284,14 @@ func (cw *ChatWindow) savePromptEditor() {
 		cw.toast("名称和内容不能为空", mcore.SeverityWarning)
 		return
 	}
+	if cw.promptNameTaken(f.kind, name, f.editing) {
+		cw.fail("斜杠命令已存在，请更换名称")
+		return
+	}
+	before, apps := cw.cfg.Prompts, cw.cfg.PromptApps
 	if f.kind == "app" {
-		app := config.PromptApp{Name: name, Description: strings.TrimSpace(f.description), Template: content}
+		cw.cfg.PromptApps = slices.Clone(apps)
+		app := config.PromptApp{Name: name, Description: strings.TrimSpace(f.description), Template: content, Fields: f.fields}
 		if f.editing >= 0 && f.editing < len(cw.cfg.PromptApps) {
 			app = cw.cfg.PromptApps[f.editing]
 			app.Name, app.Description, app.Template = name, strings.TrimSpace(f.description), content
@@ -228,6 +319,7 @@ func (cw *ChatWindow) savePromptEditor() {
 			cw.cfg.PromptApps = append(cw.cfg.PromptApps, app)
 		}
 	} else {
+		cw.cfg.Prompts = slices.Clone(before)
 		prompt := config.PromptTemplate{Name: name, Content: content}
 		if f.editing >= 0 && f.editing < len(cw.cfg.Prompts) {
 			cw.cfg.Prompts[f.editing] = prompt
@@ -236,6 +328,7 @@ func (cw *ChatWindow) savePromptEditor() {
 		}
 	}
 	if err := config.SaveConfig(cw.cfg); err != nil {
+		cw.cfg.Prompts, cw.cfg.PromptApps = before, apps
 		cw.fail("保存失败：" + err.Error())
 		return
 	}

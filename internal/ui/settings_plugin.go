@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 
@@ -18,17 +19,15 @@ import (
 // its own type filter and search.
 func (cw *ChatWindow) pluginsTab(c *mgo.Context) {
 	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
 	if cw.plugins == nil {
 		mgo.Text(c, "插件系统未初始化").TextColor(k.TextMuted)
 		return
 	}
-	mgo.Column(c).Fill().Gap(u * 2).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
+	settingsColumn(c, func() {
+		settingsHeader(c, "插件", "管理已安装的扩展插件，或从插件市场添加模型目录、ACP、渠道与工具。", func() {
 			kit.SegmentedControl(c, &cw.pluginUI.marketTab, []kit.Segment{
 				{Label: "我的插件"}, {Label: "插件市场"},
-			}, kit.SegmentedControlOptions{Label: "插件", Equal: true}).Width(320)
-			mgo.Spacer(c)
+			}, kit.SegmentedControlOptions{Label: "插件"})
 			if kit.Button(c, "安装插件", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
 				cw.pluginUI.installOpen = !cw.pluginUI.installOpen
 			}
@@ -49,32 +48,50 @@ func (cw *ChatWindow) myPluginsTab(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	infos := cw.plugins.List()
-	visible := filterPlugins(infos, cw.pluginUI.filter, cw.pluginUI.query)
-	mgo.Column(c).Fill().Gap(u * 2).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Children(func() {
-			mgo.Text(c, "共 "+strconv.Itoa(len(visible))+" / "+strconv.Itoa(len(infos))+" 个").
-				FontSize(small).TextColor(k.TextMuted).Grow(1)
-		})
-		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
+	st := &cw.pluginUI
+	oldFilter, oldStatus, oldQuery := st.filter, st.status, st.query
+	mgo.Column(c).Fill().MinWidth(0).Gap(u * 2).Children(func() {
+		mgo.Row(c).FillWidth().Gap(u * 1.5).AlignItems(mgo.Center).Wrap().Children(func() {
 			cw.pluginFilterControl(c)
-			in := kit.SearchInput(c, &cw.pluginUI.query, kit.SearchInputOptions{Placeholder: "搜索插件", Label: "搜索插件"})
-			in.Element.Grow(1).MinWidth(0)
+			in := kit.SearchInput(c, &cw.pluginUI.query, kit.SearchInputOptions{Placeholder: "名称、作者、功能或权限", Label: "搜索插件"})
+			in.Element.Grow(1).MinWidth(170)
+			if in.Submitted() {
+				st.selected = ""
+				st.list = mgo.ListState{}
+			}
+			kit.SegmentedControl(c, &st.status, []kit.Segment{{Label: "全部"}, {Label: "已启用"}, {Label: "已禁用"}, {Label: "异常"}}, kit.SegmentedControlOptions{Label: "插件状态"})
+			if (st.status != 0 || st.query != "" || st.filter != "") && kit.Button(c, "重置", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				st.query, st.filter, st.status = "", "", 0
+			}
 		})
+		if oldQuery != st.query || oldStatus != st.status || oldFilter != st.filter {
+			st.list = mgo.ListState{}
+			st.selected = ""
+		}
+		visible := filterPlugins(infos, st.filter, st.query, st.status)
 		if len(infos) > 0 && len(visible) == 0 {
-			mgo.Text(c, "没有符合过滤条件的插件").TextColor(k.TextMuted)
+			emptyFilterHint(c, "没有符合过滤条件的插件")
 			return
 		}
 		if len(infos) == 0 {
-			mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("layout-grid")).Size(40, 40).TextColor(k.TextMuted)
-				mgo.Text(c, "还没有插件").TextColor(k.TextMuted)
-				mgo.Text(c, "从插件市场安装，或支持目录、ZIP、Git 与 npm 四种来源").FontSize(small).TextColor(k.TextMuted)
+			emptyState(c, emptyStateOptions{
+				Icon:  "layout-grid",
+				Title: "还没有插件",
+				Hint:  "从插件市场安装，或支持目录、ZIP、Git 与 npm 四种来源",
+				Actions: func() {
+					if kit.Button(c, "浏览插件市场", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+						cw.pluginUI.marketTab = 1
+					}
+					if kit.Button(c, "安装插件", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
+						cw.pluginUI.installOpen = true
+					}
+				},
 			})
 			return
 		}
-		mgo.Row(c).Grow(1).MinHeight(0).Gap(u * 3).AlignItems(mgo.Stretch).Children(func() {
+		mgo.Text(c, taskCount(len(visible), len(infos))).FontSize(small).TextColor(k.TextMuted)
+		mgo.Row(c).Grow(1).MinWidth(0).MinHeight(0).Gap(u * 3).AlignItems(mgo.Stretch).Children(func() {
 			cw.pluginList(c, visible)
-			mgo.Divider(c)
 			cw.pluginDetail(c, visible)
 		})
 	})
@@ -114,24 +131,25 @@ func pluginFilterCategories() []pluginFilter {
 }
 
 // filterPlugins narrows the list by the chosen category and the name query.
-func filterPlugins(infos []plugin.Info, filterID, query string) []plugin.Info {
+func filterPlugins(infos []plugin.Info, filterID, query string, status int) []plugin.Info {
 	var category *pluginFilter
-	for i := range pluginFilterCategories() {
-		cats := pluginFilterCategories()
+	cats := pluginFilterCategories()
+	for i := range cats {
 		if cats[i].id == filterID {
 			category = &cats[i]
 			break
 		}
 	}
-	q := strings.ToLower(strings.TrimSpace(query))
+	words := strings.Fields(strings.ToLower(query))
 	out := make([]plugin.Info, 0, len(infos))
 	for _, info := range infos {
 		if category != nil && category.id != "" && !category.match(info) {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(info.Name), q) &&
-			!strings.Contains(strings.ToLower(info.Description), q) &&
-			!strings.Contains(strings.ToLower(info.ID), q) {
+		if status == 1 && info.Status != plugin.StatusLoaded || status == 2 && info.Status != plugin.StatusDisabled || status == 3 && info.Status != plugin.StatusError {
+			continue
+		}
+		if len(words) > 0 && !matchesAllWords(words, info.Name, info.Description, info.ID, info.Author, pluginCountsText(info.Counts), strings.Join(info.Permissions, " "), strings.Join(info.Missing, " ")) {
 			continue
 		}
 		out = append(out, info)
@@ -144,23 +162,42 @@ func (cw *ChatWindow) pluginList(c *mgo.Context, infos []plugin.Info) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Width(300).Shrink(0).Gap(u).Children(func() {
+	width := float32(240)
+	if managementColumns(c) == 1 {
+		width = 168
+	}
+	mgo.Column(c).Width(width).Shrink(0).Gap(u).Children(func() {
 		list := mgo.List(c, &cw.pluginUI.list, len(infos), func(i int) {
 			info := infos[i]
+			selected := cw.pluginUI.selected == info.ID
 			b := mgo.ButtonBase(c).Key("plugin:"+info.ID).FillWidth().
-				Padding(u, u*2).Gap(u).AlignItems(mgo.Center).Justify(mgo.Start).
-				Radius(mtheme.ControlRadius)
-			if cw.pluginUI.selected == info.ID {
+				Padding(u*1.75, u*3).Gap(u).AlignItems(mgo.Center).Justify(mgo.Start).
+				Radius(mtheme.ControlRadius).TextColor(k.Text).Selected(selected).
+				FocusRing(false).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+			if selected {
 				b.Background(k.Selection)
 			} else if b.Hovered() {
 				b.Background(k.SurfaceHover)
 			}
+			accent, focus := k.Accent, k.Focus
+			ringVisible := b.FocusVisible()
+			b.DrawOver(func(p *mgo.Painter, r mgo.Rect) {
+				if selected {
+					barW, inset := float32(3), u*1.5
+					if r.H > inset*2 {
+						p.Fill(mgo.Rect{X: r.X + 3, Y: r.Y + inset, W: barW, H: r.H - 2*inset}, accent, barW/2)
+					}
+				}
+				if ringVisible {
+					mcore.FocusRing(p, r, mtheme.ControlRadius, focus)
+				}
+			})
 			b.Children(func() {
-				mgo.Column(c).Grow(1).MinWidth(0).Gap(u * 0.3).Children(func() {
+				mgo.Column(c).Grow(1).MinWidth(0).Gap(u * 0.5).Children(func() {
 					mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-						mgo.Text(c, info.Name).FontWeight(600).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
+						mgo.Text(c, info.Name).FontWeight(600).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 						if info.Builtin {
-							mgo.Text(c, "内置").FontSize(small).TextColor(k.Accent).Shrink(0)
+							uiToneTag(c, "内置", k.Accent)
 						}
 					})
 					state := "已禁用"
@@ -172,6 +209,9 @@ func (cw *ChatWindow) pluginList(c *mgo.Context, infos []plugin.Info) {
 						state, color = "错误", k.Danger
 					}
 					line := state + " · v" + info.Version
+					if cw.pluginUI.drafts[info.ID] != nil {
+						line = "未保存 · " + line
+					}
 					// A catalog plugin's line names what it offers, so the
 					// filter's categories read on the rows too.
 					if info.Counts.CatalogProviders > 0 {
@@ -188,7 +228,6 @@ func (cw *ChatWindow) pluginList(c *mgo.Context, infos []plugin.Info) {
 			})
 			if b.Clicked() {
 				cw.pluginUI.selected = info.ID
-				cw.pluginUI.settingsFor = ""
 				cw.invalidate()
 			}
 		})
@@ -216,54 +255,81 @@ func (cw *ChatWindow) pluginDetail(c *mgo.Context, infos []plugin.Info) {
 	if !found {
 		return
 	}
-	mgo.Scroll(c).Grow(1).MinWidth(0).Children(func() {
-		mgo.Column(c).Gap(u * 2).Padding(u).Children(func() {
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Column(c).Grow(1).MinWidth(0).Children(func() {
-					mgo.Text(c, info.Name).FontWeight(600)
-					mgo.Text(c, info.Description).FontSize(small).TextColor(k.TextMuted)
-				})
-				label := "启用"
-				if info.Status == plugin.StatusLoaded {
-					label = "禁用"
-				}
-				if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
-					cw.togglePlugin(info.ID)
-				}
-				if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Secondary, Disabled: info.Status != plugin.StatusLoaded}).Clicked() {
-					if err := cw.plugins.Reload(info.ID); err != nil {
-						cw.toastErrorDetail("重新加载失败", err.Error())
-					} else {
-						cw.afterPluginChange()
-						cw.toast("插件已重新加载", mcore.SeveritySuccess)
+	mgo.Scroll(c).Key("plugin-detail:" + info.ID).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
+		mgo.Column(c).FillWidth().Padding(0, 0, u*4, 0).Children(func() {
+			cardShell(c, "plugin-card:"+info.ID, func() {
+				mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
+					mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+						mgo.Text(c, info.Name).FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600)
+						switch info.Status {
+						case plugin.StatusLoaded:
+							uiToneTag(c, "已启用", k.Success)
+						case plugin.StatusError:
+							uiToneTag(c, "异常", k.Danger)
+						default:
+							uiTag(c, "已禁用")
+						}
+						if info.Version != "" {
+							mgo.Text(c, "v"+info.Version).FontSize(small).TextColor(k.TextMuted)
+						}
+					})
+					if strings.TrimSpace(info.Description) != "" {
+						mgo.Text(c, info.Description).FontSize(small).TextColor(k.TextMuted)
 					}
+					if !info.Builtin {
+						mgo.Row(c).FillWidth().Wrap().Gap(u).Children(func() {
+							label, variant := "启用", kit.Primary
+							if info.Status == plugin.StatusError {
+								label = "重试启用"
+							}
+							if info.Status == plugin.StatusLoaded {
+								label, variant = "禁用", kit.Secondary
+							}
+							if kit.Button(c, label, kit.ButtonOptions{Variant: variant}).Clicked() {
+								cw.togglePlugin(info.ID)
+							}
+							if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Secondary, Disabled: info.Status != plugin.StatusLoaded}).Clicked() {
+								if err := cw.plugins.Reload(info.ID); err != nil {
+									cw.toastErrorDetail("重新加载失败", err.Error())
+								} else {
+									cw.afterPluginChange()
+									cw.toast("插件已重新加载", mcore.SeveritySuccess)
+								}
+							}
+							if kit.Button(c, "卸载", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+								cw.uninstallPlugin(info)
+							}
+						})
+					}
+				})
+				if info.Error != "" {
+					inlineBanner(c, mcore.SeverityError, info.Error)
 				}
-				if kit.Button(c, "卸载", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
-					cw.uninstallPlugin(info)
+				for _, w := range info.Warnings {
+					inlineBanner(c, mcore.SeverityWarning, w)
 				}
+				mgo.Box(c).FillWidth().Height(1).Background(k.Border)
+				mgo.Column(c).FillWidth().Gap(u * 1.5).Children(func() {
+					cw.pluginFactRow(c, "作者", info.Author)
+					cw.pluginFactRow(c, "来源", pluginSourceText(info))
+					cw.pluginFactRow(c, "贡献", pluginCountsText(info.Counts))
+					cw.pluginFactRow(c, "目录", info.Dir)
+					perms := info.Permissions
+					if len(perms) == 0 {
+						perms = []string{"store"}
+					}
+					cw.pluginFactRow(c, "已授权", strings.Join(perms, " · "))
+				})
+				if len(info.Missing) > 0 {
+					inlineBanner(c, mcore.SeverityWarning, "待授权："+strings.Join(info.Missing, " · "))
+				}
+				if len(info.Settings) > 0 {
+					mgo.Box(c).FillWidth().Height(1).Background(k.Border)
+					mgo.Text(c, "插件设置").FontWeight(600)
+					cw.pluginSettingsForm(c, info)
+				}
+				cw.pluginChannelSection(c, info)
 			})
-			if info.Error != "" {
-				mgo.Text(c, info.Error).FontSize(small).TextColor(k.Danger)
-			}
-			for _, w := range info.Warnings {
-				mgo.Text(c, "⚠ "+w).FontSize(small).TextColor(k.Warning)
-			}
-			cw.pluginFactRow(c, "来源", pluginSourceText(info))
-			cw.pluginFactRow(c, "贡献", pluginCountsText(info.Counts))
-			cw.pluginFactRow(c, "目录", info.Dir)
-			perms := info.Permissions
-			if len(perms) == 0 {
-				perms = []string{"store"}
-			}
-			cw.pluginFactRow(c, "已授权", strings.Join(perms, " · "))
-			if len(info.Missing) > 0 {
-				mgo.Text(c, "待授权："+strings.Join(info.Missing, " · ")).FontSize(small).TextColor(k.Warning)
-			}
-			if len(info.Settings) > 0 {
-				mgo.Text(c, "插件设置").FontWeight(600).Padding(u*2, 0, 0, 0)
-				cw.pluginSettingsForm(c, info)
-			}
-			cw.pluginChannelSection(c, info)
 		})
 	})
 }
@@ -296,9 +362,20 @@ func (cw *ChatWindow) pluginSettingsForm(c *mgo.Context, info plugin.Info) {
 			}
 			values[key] = v
 		}
-		if kit.Button(c, "保存设置", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
-			cw.savePluginSettings(info)
+		if maps.Equal(values, pluginSavedValues(info)) {
+			delete(cw.pluginUI.drafts, info.ID)
+			return
 		}
+		inlineBanner(c, mcore.SeverityWarning, "有未保存的更改，仅保留在当前窗口")
+		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+			if kit.Button(c, "保存设置", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+				cw.savePluginSettings(info)
+			}
+			if kit.Button(c, "撤销更改", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				delete(cw.pluginUI.drafts, info.ID)
+				cw.invalidate()
+			}
+		})
 	})
 }
 
@@ -309,9 +386,9 @@ func (cw *ChatWindow) pluginFactRow(c *mgo.Context, label, value string) {
 	}
 	k := mcore.Tokens(c)
 	small := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Row(c).FillWidth().Gap(mcore.Density(c).Unit()).Children(func() {
-		mgo.Text(c, label).Width(64).Shrink(0).FontSize(small).TextColor(k.TextMuted)
-		mgo.Text(c, value).Grow(1).MinWidth(0).FontSize(small).MaxLines(3)
+	mgo.Row(c).FillWidth().Gap(mcore.Density(c).Unit() * 2).AlignItems(mgo.Start).Children(func() {
+		mgo.Text(c, label).Width(60).Shrink(0).FontSize(small).TextColor(k.TextMuted)
+		mgo.Text(c, value).Grow(1).MinWidth(0).FontSize(small).MaxLines(2).Ellipsis("…").Tooltip(value)
 	})
 }
 
@@ -387,8 +464,7 @@ func pluginSourceText(info plugin.Info) string {
 	parts := []string{pluginKindLabel(src.Kind)}
 	if src.URL != "" {
 		parts = append(parts, src.URL)
-	}
-	if src.Path != "" {
+	} else if src.Path != "" {
 		parts = append(parts, src.Path)
 	}
 	if src.Ref != "" {
@@ -405,11 +481,15 @@ func pluginCountsText(c plugin.Counts) string {
 		}
 	}
 	add(c.Tools, "工具")
+	add(c.CatalogProviders, "模型目录")
+	add(c.CatalogACP, "ACP")
+	add(c.Importers, "导入器")
 	add(c.Providers, "模型")
 	add(c.Middleware, "中间件")
 	add(c.MCPServers, "MCP")
 	add(c.Skills, "Skill")
 	add(c.Agents, "Agent")
+	add(c.ACPAgents, "ACP Agent")
 	add(c.Themes, "主题")
 	add(c.Commands, "命令")
 	add(c.Contexts, "上下文")

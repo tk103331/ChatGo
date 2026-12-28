@@ -28,7 +28,7 @@ func TestSettingsTabsAreNamed(t *testing.T) {
 func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
-	tr := mgo.NewTester(cw.view, 1200, 900)
+	tr := mgo.NewTester(cw.view, 1200, 1200)
 	for range 8 {
 		tr.Frame()
 	}
@@ -37,29 +37,15 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 			t.Fatalf("settings navigation lacks category %q; texts: %v", category, tr.Texts())
 		}
 	}
-	// The sidebar holds categories only; leaf pages live in the sub-tabs.
-	if _, ok := tr.Find("工具与审批"); ok {
-		if r, _ := tr.Find("工具与审批"); r.H > 0 {
-			t.Fatal("leaf pages should not be listed directly in the category sidebar")
+	var prev mgo.Rect
+	for _, tab := range settingsTabMetas {
+		heading, ok := tr.Find(tab.group)
+		row, found := tr.AccessByRole(mgo.RoleTab, tab.label)
+		r := row.Bounds
+		if !ok || !found || r.H <= 0 || r.Y < heading.Y+heading.H || r.Y < prev.Y+prev.H || (prev.H > 0 && r.X != prev.X) {
+			t.Fatalf("%s is not under %s in the sidebar: %+v heading=%+v previous=%+v", tab.label, tab.group, r, heading, prev)
 		}
-	}
-	if err := tr.Click("模型与智能"); err != nil {
-		t.Fatalf("click category: %v", err)
-	}
-	for range 4 {
-		tr.Frame()
-	}
-	if !tr.HasText("上下文") || !tr.HasText("提示词") || !tr.HasText("语音") {
-		t.Fatalf("model category sub-tabs missing; texts: %v", tr.Texts())
-	}
-	if err := tr.Click("工具与自动化"); err != nil {
-		t.Fatalf("click tools category: %v", err)
-	}
-	for range 4 {
-		tr.Frame()
-	}
-	if !tr.HasText("工具与审批") || !tr.HasText("桌面自动化") {
-		t.Fatalf("tools category sub-tabs missing; texts: %v", tr.Texts())
+		prev = r
 	}
 	if err := tr.Click("工具与审批"); err != nil {
 		t.Fatalf("click sub-tab: %v", err)
@@ -70,23 +56,17 @@ func TestSettingsUsesGroupedVerticalNavigation(t *testing.T) {
 	if !tr.HasText("危险工具") || !tr.HasText("工具审批") {
 		t.Fatalf("tools page did not open: %v", tr.Texts())
 	}
-	if err := tr.Click("连接与扩展"); err != nil {
-		t.Fatalf("click connect category: %v", err)
+	if r, ok := tr.Find("工具审批"); !ok || r.X <= prev.X+prev.W {
+		t.Fatalf("page content should be to the right of the tabs: %+v", r)
+	}
+	if err := tr.Click("数据与备份"); err != nil {
+		t.Fatal(err)
 	}
 	for range 4 {
 		tr.Frame()
 	}
-	if !tr.HasText("远程访问") || !tr.HasText("浏览器扩展") {
-		t.Fatalf("connect category sub-tabs missing; texts: %v", tr.Texts())
-	}
-	if err := tr.Click("系统与数据"); err != nil {
-		t.Fatalf("click system category: %v", err)
-	}
-	for range 4 {
-		tr.Frame()
-	}
-	if !tr.HasText("实验") || !tr.HasText("数据与备份") {
-		t.Fatalf("system category sub-tabs missing; texts: %v", tr.Texts())
+	if cw.settings.tab != settingsDataTab || !tr.HasText("自动备份") || tr.HasText("危险工具") {
+		t.Fatalf("cross-group change did not replace the panel: %v", tr.Texts())
 	}
 }
 
@@ -132,26 +112,45 @@ func TestSettingsSelectedTabStaysVisible(t *testing.T) {
 	cw := testWindow()
 	cw.section = sectionSettings
 	cw.settings.tab = settingsDataTab
-	tr := mgo.NewTester(cw.view, 1200, 850)
+	tr := mgo.NewTester(cw.view, 860, 520)
 	for range 8 {
 		tr.Frame()
 	}
-	if r, ok := tr.Find("数据与备份"); !ok || r.H <= 0 {
+	if r, ok := tr.Find("数据与备份"); !ok || r.H <= 0 || r.Y+r.H > 520 {
 		t.Fatalf("the selected settings sub-tab is clipped: ok=%v rect=%+v", ok, r)
 	}
 	if r, ok := tr.Find("系统与数据"); !ok || r.H <= 0 {
 		t.Fatalf("the selected settings category is clipped: ok=%v rect=%+v", ok, r)
 	}
+	if err := tr.Click("数据与备份"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Key(0, mgo.KeyUp)
+	tr.Frame()
+	if cw.settings.tab != settingsExperimentalTab {
+		t.Fatalf("up arrow did not select 实验, tab=%d", cw.settings.tab)
+	}
+	cw.openSettingsTab("appearance")
+	for range 5 {
+		tr.Frame()
+	}
+	if tab, ok := tr.AccessByRole(mgo.RoleTab, "外观"); !ok || tab.Bounds.H <= 0 || tab.Bounds.Y < 90 {
+		t.Fatalf("jump to first page left the tab outside the sidebar: %+v", tab.Bounds)
+	}
 }
 
 func TestSettingsNavigationFromSidebar(t *testing.T) {
 	cw := testWindow()
-	tr := mgo.NewTester(cw.view, 1200, 900)
+	cw.cfg.WebEnabled = true
+	tr := mgo.NewTester(cw.view, 720, 520)
 	for range 4 {
 		tr.Frame()
 	}
 	if cw.section == sectionSettings {
 		t.Fatal("settings should not be open initially")
+	}
+	if r, ok := tr.Find("设置"); !ok || r.H <= 0 || r.Y+r.H > 520 {
+		t.Fatalf("settings is outside the window: %+v", r)
 	}
 	if err := tr.Click("设置"); err != nil {
 		t.Fatalf("click settings nav: %v", err)
@@ -176,9 +175,6 @@ func TestSettingsOpenTabJumps(t *testing.T) {
 		}
 		if cw.settings.tab != settingsTabIndex(meta.id) {
 			t.Fatalf("openSettingsTab(%q) tab = %d, want %d", meta.id, cw.settings.tab, settingsTabIndex(meta.id))
-		}
-		if cw.settings.category != categoryForTab(settingsTabIndex(meta.id)) {
-			t.Fatalf("openSettingsTab(%q) category = %d", meta.id, cw.settings.category)
 		}
 	}
 	// Legacy jump names keep working after tabs were merged.

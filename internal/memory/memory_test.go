@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,5 +197,109 @@ func TestClearAllMemories(t *testing.T) {
 	items, err := st.All(10)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("after ClearAll: %+v err=%v", items, err)
+	}
+}
+
+func TestForManagementAndEdit(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Exceed the old 500-item UI cap and confirm vectors are omitted.
+	for i := 0; i < 515; i++ {
+		m, err := st.RememberFull("/ws", "coder", fmt.Sprintf("第 %03d 条记忆内容", i), "fact", "", 0.6, "permanent", []string{"batch"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := st.SetEmbedding(m.ID, "emb-v1", []float32{1, 0}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	all, err := st.ForManagement()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 515 {
+		t.Fatalf("ForManagement returned %d items, want 515", len(all))
+	}
+	if all[0].Content != "第 514 条记忆内容" || all[len(all)-1].Content != "第 000 条记忆内容" {
+		t.Fatalf("unexpected ordering: first=%q last=%q", all[0].Content, all[len(all)-1].Content)
+	}
+	for _, m := range all {
+		if len(m.Embedding) != 0 || m.EmbedModel != "" {
+			t.Fatalf("ForManagement should omit embeddings, got %+v", m)
+		}
+	}
+
+	// Metadata-only edit preserves existing embedding.
+	first := all[len(all)-1]
+	metaOnly := first
+	metaOnly.Importance = 0.9
+	metaOnly.Durability = "temporary"
+	metaOnly.Tags = []string{"alpha", "beta"}
+	if err := st.Edit(first, &metaOnly); err != nil {
+		t.Fatalf("metadata edit failed: %v", err)
+	}
+	loaded, err := st.Get(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Importance != 0.9 || loaded.Durability != "temporary" || len(loaded.Tags) != 2 || len(loaded.Embedding) != 2 || loaded.EmbedModel != "emb-v1" {
+		t.Fatalf("metadata edit state = %+v", loaded)
+	}
+
+	// Editing with stale original values must fail instead of overwriting.
+	if err := st.Edit(first, &metaOnly); err == nil {
+		t.Fatal("stale edit should have been rejected")
+	}
+
+	// Content edit rejects duplicates in the same scope.
+	dup := loaded
+	dup.Content = "第 001 条记忆内容"
+	if err := st.Edit(loaded, &dup); err == nil {
+		t.Fatal("duplicate content edit should have been rejected")
+	}
+
+	// Changing content clears stale embedding; SetEmbeddingFor drops stale text.
+	edited := loaded
+	edited.Content = "更新后的第 000 条记忆"
+	if err := st.Edit(loaded, &edited); err != nil {
+		t.Fatalf("content edit failed: %v", err)
+	}
+	after, err := st.Get(loaded.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Content != edited.Content || len(after.Embedding) != 0 || after.EmbedModel != "" {
+		t.Fatalf("content edit should clear embedding, got %+v", after)
+	}
+	if err := st.SetEmbeddingFor(loaded, "emb-v1", []float32{0.5, 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	afterStaleVec, _ := st.Get(loaded.ID)
+	if len(afterStaleVec.Embedding) != 0 {
+		t.Fatalf("stale embedding must be discarded, got %+v", afterStaleVec.Embedding)
+	}
+	if err := st.SetEmbeddingFor(after, "emb-v2", []float32{0.2, 0.8}); err != nil {
+		t.Fatal(err)
+	}
+	afterFreshVec, _ := st.Get(loaded.ID)
+	if len(afterFreshVec.Embedding) != 2 || afterFreshVec.EmbedModel != "emb-v2" {
+		t.Fatalf("fresh embedding not stored: %+v", afterFreshVec)
+	}
+
+	// Deleting with stale version fails; deleting with current version succeeds.
+	if err := st.Edit(loaded, nil); err == nil {
+		t.Fatal("stale delete should fail")
+	}
+	if err := st.Edit(afterFreshVec, nil); err != nil {
+		t.Fatalf("current delete failed: %v", err)
+	}
+	if _, err := st.Get(loaded.ID); err == nil {
+		t.Fatal("deleted memory still exists")
 	}
 }
