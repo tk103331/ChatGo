@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 
@@ -16,27 +19,51 @@ import (
 
 func (cw *ChatWindow) computerUseService() *computeruse.Service {
 	if cw.computerUse == nil {
-		cw.computerUse = &computeruse.Service{}
+		svc := &computeruse.Service{}
+		svc.Takeover = &computeruse.TakeoverTracker{
+			OnEmergencyStop: func() {
+				cw.emergencyStopComputerUse()
+			},
+		}
+		cw.computerUse = svc
 	}
 	return cw.computerUse
 }
 
 type computerUseInput struct {
-	Action  string `json:"action"`
-	X       int    `json:"x"`
-	Y       int    `json:"y"`
-	X2      int    `json:"x2"`
-	Y2      int    `json:"y2"`
-	Delta   int    `json:"delta"`
-	Text    string `json:"text"`
-	Key     string `json:"key"`
-	App     string `json:"app"`
-	Observe bool   `json:"observe"`
+	Action  string                    `json:"action"`
+	Actions []computeruse.BatchAction `json:"actions,omitempty"`
+	X       *float64                  `json:"x,omitempty"`
+	Y       *float64                  `json:"y,omitempty"`
+	X2      *float64                  `json:"x2,omitempty"`
+	Y2      *float64                  `json:"y2,omitempty"`
+	DX      int                       `json:"dx,omitempty"`
+	DY      int                       `json:"dy,omitempty"`
+	Delta   int                       `json:"delta,omitempty"`
+	Text    string                    `json:"text,omitempty"`
+	Key     string                    `json:"key,omitempty"`
+	App     string                    `json:"app,omitempty"`
+	Seconds *float64                  `json:"seconds,omitempty"`
+	Observe *bool                     `json:"observe,omitempty"`
+}
+
+func (cw *ChatWindow) computerUseModel(conv *models.Conversation) (provider, model string) {
+	provider, model = cw.provider, cw.model
+	if conv != nil {
+		if p := turnProvider(conv); p != "" {
+			provider = p
+		}
+		if m := turnModel(conv); m != "" {
+			model = m
+		}
+	}
+	return provider, model
 }
 
 // computerUseEnhancedTool returns the multimodal implementation: screenshot
-// results include the PNG as an image part so a vision model can actually see
-// the screen.
+// results include the downscaled image part and exact coordinate system hints
+// so vision models can point accurately, and supports batch execution with
+// screen stillness waiting and user-first takeover yielding.
 func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*models.Conversation) func(context.Context, string) (*schema.ToolResult, error) {
 	var convPtr *models.Conversation
 	if len(conv) > 0 {
@@ -52,16 +79,55 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		}
 		svc := cw.computerUseService()
 		action := strings.ToLower(strings.TrimSpace(in.Action))
-		done := func(text string) (*schema.ToolResult, error) {
+		if action == "" && len(in.Actions) > 0 {
+			action = "batch"
+		}
+
+		// Start listening for user mouse/keyboard takeover on interactive runs.
+		switch action {
+		case "batch", "click", "rightclick", "doubleclick", "move", "drag", "scroll", "type", "key", "hold", "release", "activate":
+			svc.StartTakeoverMonitor()
+		}
+
+		_, model := cw.computerUseModel(convPtr)
+		grid := computeruse.GridOf(model)
+		frame := svc.LastFrame()
+
+		mapPoint := func(x, y *float64) (int, int, error) {
+			if x == nil || y == nil {
+				return 0, 0, fmt.Errorf("缺少坐标 x 或 y")
+			}
+			gx, gy, err := frame.MapModelPoint(*x, *y, grid)
+			if err != nil {
+				return 0, 0, err
+			}
+			return int(math.Round(gx)), int(math.Round(gy)), nil
+		}
+
+		hud := cw.computerUseHUD()
+		observeRequested := in.Observe != nil && *in.Observe
+
+		done := func(text string, wantObserve bool, settle bool) (*schema.ToolResult, error) {
 			parts := []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}
-			if in.Observe && action != "screenshot" && action != "status" && action != "windows" && action != "active_window" {
-				obs, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "操作后屏幕")
+			if wantObserve && action != "screenshot" && action != "status" && action != "windows" && action != "active_window" {
+				obs, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "操作后屏幕", settle)
 				if err == nil {
 					parts = append(parts, obs...)
 				}
 			}
+			hud.show("桌面自动化 · "+text, false, true)
 			return &schema.ToolResult{Parts: parts}, nil
 		}
+
+		failHUD := func(err error) (*schema.ToolResult, error) {
+			if errors.Is(err, computeruse.ErrUserTakeover) {
+				hud.show("用户接管中，桌面自动化已让权", true, true)
+			} else if err != nil {
+				hud.show("桌面自动化中断："+err.Error(), true, true)
+			}
+			return nil, err
+		}
+
 		switch action {
 		case "status":
 			out, _ := json.MarshalIndent(svc.Info(), "", "  ")
@@ -79,17 +145,41 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			if err := svc.Stop(); err != nil {
 				return nil, err
 			}
+			hud.hide()
 			return textToolResult("Computer Use 已紧急停止；调用 resume 或到设置页恢复"), nil
 		case "resume":
 			if err := svc.Resume(); err != nil {
 				return nil, err
 			}
 			return textToolResult("Computer Use 已恢复可用"), nil
-		case "activate":
-			if err := svc.Activate(ctx, in.App); err != nil {
+		case "letgo":
+			if err := svc.LetGo(); err != nil {
 				return nil, err
 			}
-			return done("已激活应用 " + in.App)
+			return textToolResult("已释放所有按住的键盘按键与鼠标按键"), nil
+		case "batch":
+			hud.show(fmt.Sprintf("桌面自动化 · 正在批量执行 %d 步操作…", len(in.Actions)), false, false)
+			res, err := svc.ExecuteBatch(ctx, in.Actions, frame, grid)
+			summary, _ := json.Marshal(res)
+			if err != nil {
+				// Return partial progress + error to the model so it knows which step failed.
+				msg := fmt.Sprintf("批量动作在第 %d/%d 步停止：%v\n执行记录：%s", res.Completed+1, res.Total, err, string(summary))
+				if errors.Is(err, computeruse.ErrUserTakeover) {
+					hud.show("用户接管中，批量操作已让权暂停", true, true)
+				} else {
+					hud.show(fmt.Sprintf("批量操作在第 %d 步失败", res.Completed+1), true, true)
+				}
+				return textToolResult(msg), nil
+			}
+			// Batch actions observe by default unless explicitly disabled via observe:false.
+			wantObs := in.Observe == nil || *in.Observe
+			return done(fmt.Sprintf("已完成 %d/%d 步批量操作：%s", res.Completed, res.Total, string(summary)), wantObs, true)
+		case "activate":
+			hud.show("桌面自动化 · 切换应用 "+in.App, false, false)
+			if err := svc.Activate(ctx, in.App); err != nil {
+				return failHUD(err)
+			}
+			return done("已激活应用 "+in.App, observeRequested, true)
 		case "windows":
 			list, err := svc.Windows(ctx)
 			if err != nil {
@@ -115,53 +205,128 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			out, _ := json.Marshal(info)
 			return textToolResult(string(out)), nil
 		case "screenshot":
-			parts, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "截图已捕获")
+			parts, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "截图已捕获", false)
 			if err != nil {
 				return nil, err
 			}
 			return &schema.ToolResult{Parts: parts}, nil
 		case "click":
-			if err := svc.Click(ctx, in.X, in.Y); err != nil {
+			x, y, err := mapPoint(in.X, in.Y)
+			if err != nil {
 				return nil, err
 			}
-			return done(fmt.Sprintf("已点击 (%d, %d)", in.X, in.Y))
+			hud.show(fmt.Sprintf("桌面自动化 · 点击 (%d, %d)", x, y), false, false)
+			if err := svc.Click(ctx, x, y); err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已点击 (%d, %d)", x, y), observeRequested, true)
 		case "rightclick":
-			if err := svc.RightClick(ctx, in.X, in.Y); err != nil {
+			x, y, err := mapPoint(in.X, in.Y)
+			if err != nil {
 				return nil, err
 			}
-			return done(fmt.Sprintf("已右键点击 (%d, %d)", in.X, in.Y))
+			hud.show(fmt.Sprintf("桌面自动化 · 右键 (%d, %d)", x, y), false, false)
+			if err := svc.RightClick(ctx, x, y); err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已右键点击 (%d, %d)", x, y), observeRequested, true)
 		case "doubleclick":
-			if err := svc.DoubleClick(ctx, in.X, in.Y); err != nil {
+			x, y, err := mapPoint(in.X, in.Y)
+			if err != nil {
 				return nil, err
 			}
-			return done(fmt.Sprintf("已双击 (%d, %d)", in.X, in.Y))
+			hud.show(fmt.Sprintf("桌面自动化 · 双击 (%d, %d)", x, y), false, false)
+			if err := svc.DoubleClick(ctx, x, y); err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已双击 (%d, %d)", x, y), observeRequested, true)
 		case "move":
-			if err := svc.Move(ctx, in.X, in.Y); err != nil {
+			x, y, err := mapPoint(in.X, in.Y)
+			if err != nil {
 				return nil, err
 			}
-			return done(fmt.Sprintf("已移动到 (%d, %d)", in.X, in.Y))
+			hud.show(fmt.Sprintf("桌面自动化 · 移动光标 (%d, %d)", x, y), false, false)
+			if err := svc.Move(ctx, x, y); err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已移动到 (%d, %d)", x, y), observeRequested, false)
 		case "drag":
-			if err := svc.Drag(ctx, in.X, in.Y, in.X2, in.Y2); err != nil {
+			x1, y1, err := mapPoint(in.X, in.Y)
+			if err != nil {
 				return nil, err
 			}
-			return done(fmt.Sprintf("已从 (%d, %d) 拖拽到 (%d, %d)", in.X, in.Y, in.X2, in.Y2))
+			x2, y2, err := mapPoint(in.X2, in.Y2)
+			if err != nil {
+				return nil, err
+			}
+			hud.show(fmt.Sprintf("桌面自动化 · 拖拽 (%d,%d)->(%d,%d)", x1, y1, x2, y2), false, false)
+			if err := svc.Drag(ctx, x1, y1, x2, y2); err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已从 (%d, %d) 拖拽到 (%d, %d)", x1, y1, x2, y2), observeRequested, true)
 		case "scroll":
-			if err := svc.Scroll(ctx, in.Delta); err != nil {
-				return nil, err
+			if in.X != nil && in.Y != nil {
+				if x, y, err := mapPoint(in.X, in.Y); err == nil {
+					_ = svc.Move(ctx, x, y)
+				}
 			}
-			return done(fmt.Sprintf("已滚动 %d", in.Delta))
+			dy := in.Delta
+			if in.DY != 0 {
+				dy = in.DY
+			}
+			hud.show(fmt.Sprintf("桌面自动化 · 滚动 (%d, %d)", in.DX, dy), false, false)
+			var err error
+			if in.DX != 0 {
+				err = svc.ScrollXY(ctx, in.DX, dy)
+			} else {
+				err = svc.Scroll(ctx, dy)
+			}
+			if err != nil {
+				return failHUD(err)
+			}
+			return done(fmt.Sprintf("已滚动 dx=%d dy=%d", in.DX, dy), observeRequested, true)
 		case "type":
+			hud.show("桌面自动化 · 输入文本", false, false)
 			if err := svc.Type(ctx, in.Text); err != nil {
-				return nil, err
+				return failHUD(err)
 			}
-			return done("已输入文本")
+			return done("已输入文本", observeRequested, true)
 		case "key":
+			hud.show("桌面自动化 · 按键 "+in.Key, false, false)
 			if err := svc.Key(ctx, in.Key); err != nil {
-				return nil, err
+				return failHUD(err)
 			}
-			return done("已发送按键 " + in.Key)
+			return done("已发送按键 "+in.Key, observeRequested, true)
+		case "hold":
+			hud.show("桌面自动化 · 按住 "+in.Key, false, false)
+			if err := svc.Hold(ctx, in.Key); err != nil {
+				return failHUD(err)
+			}
+			return done("已按住按键 "+in.Key, observeRequested, false)
+		case "release":
+			hud.show("桌面自动化 · 释放按键", false, false)
+			if err := svc.Release(ctx, in.Key); err != nil {
+				return failHUD(err)
+			}
+			if strings.TrimSpace(in.Key) == "" {
+				return done("已释放所有按住的按键", observeRequested, false)
+			}
+			return done("已释放按键 "+in.Key, observeRequested, false)
+		case "wait":
+			sec := 0.5
+			if in.Seconds != nil {
+				sec = min(max(*in.Seconds, 0.05), 10)
+			}
+			t := time.NewTimer(time.Duration(sec * float64(time.Second)))
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, ctx.Err()
+			case <-t.C:
+			}
+			return done(fmt.Sprintf("已等待 %.2fs", sec), observeRequested, false)
 		default:
-			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/stop/resume/screenshot/active_window/activate/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key）", in.Action)
+			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/stop/resume/letgo/screenshot/batch/active_window/activate/windows/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait）", in.Action)
 		}
 	}
 }
@@ -180,36 +345,58 @@ func (cw *ChatWindow) computerUseTool(env *builtinToolEnv, conv ...*models.Conve
 }
 
 // computerUseScreenshotParts captures and prepares a screenshot as tool result
-// parts. When the active model cannot accept images, only the saved path is
-// returned as text.
-func (cw *ChatWindow) computerUseScreenshotParts(ctx context.Context, svc *computeruse.Service, conv *models.Conversation, prefix string) ([]schema.ToolOutputPart, error) {
+// parts. When settle is true it waits until screen updates stabilize (up to
+// 1.2s) before capturing, hides the HUD during capture, and records the
+// resulting coordinate Frame for accurate subsequent clicks.
+func (cw *ChatWindow) computerUseScreenshotParts(ctx context.Context, svc *computeruse.Service, conv *models.Conversation, prefix string, settle bool) ([]schema.ToolOutputPart, error) {
 	dir := ""
 	if conv != nil && conv.Workspace != "" {
 		dir = filepath.Join(conv.Workspace, ".chatgo-screenshots")
 	}
-	path, err := svc.Screenshot(ctx, dir)
+	hud := cw.computerUseHUD()
+	hud.setScreenshotHidden(true)
+	var path string
+	var err error
+	if settle {
+		path, err = svc.ScreenshotSettled(ctx, dir, 150*time.Millisecond, 1200*time.Millisecond)
+	} else {
+		path, err = svc.Screenshot(ctx, dir)
+	}
+	hud.setScreenshotHidden(false)
 	if err != nil {
 		return nil, err
 	}
-	provider, model := cw.provider, cw.model
-	if conv != nil {
-		if p := turnProvider(conv); p != "" {
-			provider = p
-		}
-		if m := turnModel(conv); m != "" {
-			model = m
-		}
-	}
+	provider, model := cw.computerUseModel(conv)
 	if !cw.modelCapability(provider, model).SupportsVision() {
 		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（当前模型不支持图片输入，仅返回路径）", prefix, path)}}, nil
 	}
-	data, mime, err := computeruse.PrepareScreenshot(path, 1600, 3<<20)
+	data, mime, w, h, err := computeruse.PrepareScreenshotWithSize(path, 1280, 3<<20)
 	if err != nil {
 		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（%v，未回传为图片）", prefix, path, err)}}, nil
 	}
+
+	// Build coordinate mapping Frame using main display logical bounds.
+	var frame computeruse.Frame
+	if w > 0 && h > 0 {
+		if d, ok := svc.MainDisplay(); ok && d.W > 0 && d.H > 0 {
+			frame = computeruse.Frame{Width: w, Height: h, Display: d.Rect}
+			svc.SetLastFrame(frame)
+		}
+	}
+
+	grid := computeruse.GridOf(model)
+	var note strings.Builder
+	fmt.Fprintf(&note, "%s（%s）", prefix, path)
+	if desc := frame.Describe(grid); desc != "" {
+		note.WriteString("；" + desc)
+	}
+	if held := svc.HeldKeys(); len(held) > 0 {
+		note.WriteString("；当前按住按键：" + strings.Join(held, ", "))
+	}
+
 	b64 := base64.StdEncoding.EncodeToString(data)
 	return []schema.ToolOutputPart{
-		{Type: schema.ToolPartTypeText, Text: prefix + "（" + path + "）："},
+		{Type: schema.ToolPartTypeText, Text: note.String()},
 		{Type: schema.ToolPartTypeImage, Image: &schema.ToolOutputImage{
 			MessagePartCommon: schema.MessagePartCommon{Base64Data: &b64, MIMEType: mime},
 		}},

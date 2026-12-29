@@ -338,16 +338,24 @@ func createReactClientWithTools(ctx context.Context, toolableModel model.ToolCal
 	}
 
 	// Apply optional configurations
+	var baseModifier func(ctx context.Context, input []*schema.Message) []*schema.Message
 	if agentConfig != nil {
 		if agentConfig.MaxStep > 0 {
 			cfg.MaxStep = agentConfig.MaxStep
 		}
 		if agentConfig.MessageModifier != nil {
-			cfg.MessageModifier = agentConfig.MessageModifier
+			baseModifier = agentConfig.MessageModifier
 		}
 		if agentConfig.ToolReturnDirectly != nil {
 			cfg.ToolReturnDirectly = agentConfig.ToolReturnDirectly
 		}
+	}
+	cfg.MessageModifier = func(ctx context.Context, input []*schema.Message) []*schema.Message {
+		msgs := input
+		if baseModifier != nil {
+			msgs = baseModifier(ctx, msgs)
+		}
+		return pruneOldToolImages(msgs, maxRetainedToolImages)
 	}
 
 	// Create the agent

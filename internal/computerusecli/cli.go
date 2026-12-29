@@ -45,6 +45,16 @@ func Run(args []string) error {
 		}
 		fmt.Println("已恢复 Computer Use")
 		return nil
+	case "letgo":
+		if err := svc.LetGo(); err != nil {
+			return err
+		}
+		fmt.Println("已释放所有按住的键盘与鼠标按键")
+		return nil
+	case "displays":
+		out, _ := json.MarshalIndent(svc.Displays(), "", "  ")
+		fmt.Println(string(out))
+		return nil
 	case "ax-snapshot":
 		text, err := svc.AXSnapshot(ctx)
 		if err != nil {
@@ -148,5 +158,5 @@ func Run(args []string) error {
 }
 
 func usage() error {
-	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | screenshot [目录] | windows | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
+	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | stop | resume | letgo | displays | screenshot [目录] | windows | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
 }

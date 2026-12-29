@@ -90,16 +90,20 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "computeruse":
 		return map[string]*schema.ParameterInfo{
-			"action":  {Type: schema.String, Desc: "操作：status / request_permissions / stop / resume / screenshot / windows / active_window / activate / ax_snapshot / click / rightclick / doubleclick / move / drag / scroll / type / key", Required: true},
-			"x":       {Type: schema.Integer, Desc: "屏幕坐标 X（click / move / drag 起点）"},
-			"y":       {Type: schema.Integer, Desc: "屏幕坐标 Y（click / move / drag 起点）"},
-			"x2":      {Type: schema.Integer, Desc: "drag 终点 X"},
-			"y2":      {Type: schema.Integer, Desc: "drag 终点 Y"},
-			"delta":   {Type: schema.Integer, Desc: "scroll 滚动量，正数向下"},
-			"text":    {Type: schema.String, Desc: "action=type 时要输入的文字"},
-			"key":     {Type: schema.String, Desc: "action=key 时的按键或组合，如 enter、cmd+c、cmd+shift+p"},
+			"action":  {Type: schema.String, Desc: "操作：status / request_permissions / stop / resume / letgo / screenshot / batch / windows / active_window / activate / ax_snapshot / click / rightclick / doubleclick / move / drag / scroll / type / key / hold / release / wait。推荐使用 batch 一次提交多步连续动作（自动按截图坐标系换算并在画面静止后回传新截图）", Required: true},
+			"actions": {Type: schema.Array, Desc: "action=batch 时的顺序动作数组，每项含 do（click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait/activate）及对应参数（x, y, to_x, to_y, button, count, modifiers, direction, pages, delta, text, key, seconds, app）"},
+			"x":       {Type: schema.Number, Desc: "目标坐标 X（截图后自动按像素或 0~1000 网格换算为屏幕点位）"},
+			"y":       {Type: schema.Number, Desc: "目标坐标 Y（截图后自动按像素或 0~1000 网格换算为屏幕点位）"},
+			"x2":      {Type: schema.Number, Desc: "drag 终点 X"},
+			"y2":      {Type: schema.Number, Desc: "drag 终点 Y"},
+			"dx":      {Type: schema.Integer, Desc: "scroll 水平滚动量，正数向右"},
+			"dy":      {Type: schema.Integer, Desc: "scroll 垂直滚动量，正数向下"},
+			"delta":   {Type: schema.Integer, Desc: "scroll 垂直滚动量（兼容参数），正数向下"},
+			"text":    {Type: schema.String, Desc: "action=type 时要输入的文字（支持 Unicode，自动避开输入法干扰）"},
+			"key":     {Type: schema.String, Desc: "action=key/hold/release 时的按键或组合，如 enter、cmd+c、cmd+shift+p"},
 			"app":     {Type: schema.String, Desc: "action=activate 时要激活的应用名称"},
-			"observe": {Type: schema.Boolean, Desc: "操作完成后自动截图并回传（true/false），用于观察动作结果"},
+			"seconds": {Type: schema.Number, Desc: "action=wait 时的等待秒数（最长 10 秒）"},
+			"observe": {Type: schema.Boolean, Desc: "操作完成后自动等待画面静止并回传截图（batch 默认 true，单步默认 false）"},
 		}
 	case "subagent":
 		return map[string]*schema.ParameterInfo{

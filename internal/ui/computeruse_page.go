@@ -35,11 +35,12 @@ func (cw *ChatWindow) computerUseTab(c *mgo.Context) {
 	}
 	settingsScroll(c, func() {
 		settingsHeader(c, "桌面自动化（Computer Use）",
-			"所有点击/输入/滚动等操作都会经过工具审批；无人值守任务会被拒绝执行。", nil)
+			"macOS 原生 CGEvent 驱动（免 cliclick），支持批量动作、画面静止等待与用户优先接管（动键鼠立即让权，双击 Esc 或快捷键急停）。", nil)
 		cardShell(c, "cu:status", func() {
 			mgo.Text(c, "状态与权限").FontWeight(600).FontSize(caption)
 			mgo.Row(c).FillWidth().Gap(u * 2).Wrap().Children(func() {
 				cuTag(c, "平台", str("platform"))
+				cuTag(c, "原生输入", str("native_input"))
 				cuTag(c, "辅助功能", str("accessibility"))
 				cuTag(c, "屏幕录制", str("screen_recording"))
 				cuTag(c, "安全输入", str("secure_input"))
@@ -53,6 +54,14 @@ func (cw *ChatWindow) computerUseTab(c *mgo.Context) {
 				}
 				if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
 					cw.cuPageStatus = "状态已刷新"
+					cw.invalidate()
+				}
+				if kit.Button(c, "释放卡住按键", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+					if err := svc.LetGo(); err != nil {
+						cw.cuPageStatus = "释放按键失败：" + err.Error()
+					} else {
+						cw.cuPageStatus = "已释放所有按住的键盘与鼠标按键"
+					}
 					cw.invalidate()
 				}
 				if stopped, _ := info["stopped"].(bool); stopped {

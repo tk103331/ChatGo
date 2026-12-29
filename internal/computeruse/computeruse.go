@@ -10,10 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,15 +27,24 @@ import (
 
 // Service executes desktop actions.
 type Service struct {
-	// Run runs an external command (injectable in tests).
+	// Run runs an external command (injectable in tests). When non-nil,
+	// actions dispatch through Run instead of native OS event injection.
 	Run func(ctx context.Context, name string, args ...string) (string, error)
 	// MaxPerMinute caps automation actions per rolling minute (default 60).
 	MaxPerMinute int
 	// AuditPath is the JSONL audit log path (default
 	// ~/.chatgo/computeruse-audit.log).
 	AuditPath string
+	// Takeover tracks real user input so automated actions yield immediately
+	// when the user touches the mouse or keyboard.
+	Takeover *TakeoverTracker
+
 	mu        sync.Mutex
 	actions   []time.Time
+	lastFrame Frame
+	heldMods  Mod
+	heldKeys  []KeySpec
+	heldNames map[KeySpec]string
 }
 
 // WindowInfo describes the foreground window.
@@ -61,8 +73,12 @@ func (s *Service) IsStopped() bool {
 }
 
 // Stop engages the emergency stop: every Computer Use action is refused
-// (across processes) until Resume is called.
+// (across processes) until Resume is called. Any held keys are released.
 func (s *Service) Stop() error {
+	_ = s.ReleaseAll()
+	if s.useNativeDarwin() {
+		_ = nativeLetGo()
+	}
 	p := StopSentinelPath()
 	if p == "" {
 		return errors.New("无法定位停止标记文件")
@@ -71,6 +87,157 @@ func (s *Service) Stop() error {
 		return err
 	}
 	return os.WriteFile(p, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// useNativeDarwin reports whether live macOS CGEvent injection should be used.
+func (s *Service) useNativeDarwin() bool {
+	return s.Run == nil && runtime.GOOS == "darwin" && nativeInputAvailable()
+}
+
+// StartTakeoverMonitor starts listening for real user mouse/keyboard activity
+// so automated actions yield immediately and double-Esc engages emergency stop.
+func (s *Service) StartTakeoverMonitor() bool {
+	s.mu.Lock()
+	if s.Takeover == nil {
+		s.Takeover = &TakeoverTracker{}
+	}
+	tr := s.Takeover
+	if tr.OnEmergencyStop == nil {
+		tr.OnEmergencyStop = func() {
+			_ = s.Stop()
+		}
+	}
+	s.mu.Unlock()
+	if s.Run != nil {
+		return false
+	}
+	return startNativeTakeoverMonitor(tr)
+}
+
+// StopTakeoverMonitor removes the OS user-input monitor.
+func (s *Service) StopTakeoverMonitor() {
+	stopNativeTakeoverMonitor()
+}
+
+// SetLastFrame records the coordinate frame of the most recent screenshot.
+func (s *Service) SetLastFrame(f Frame) {
+	s.mu.Lock()
+	s.lastFrame = f
+	s.mu.Unlock()
+}
+
+// LastFrame returns the coordinate frame of the most recent screenshot.
+func (s *Service) LastFrame() Frame {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastFrame
+}
+
+// Displays returns the active displays on the machine (best effort).
+func (s *Service) Displays() []Display {
+	if s.Run != nil {
+		return nil
+	}
+	return nativeDisplays()
+}
+
+// MainDisplay returns the primary display bounds when available.
+func (s *Service) MainDisplay() (Display, bool) {
+	ds := s.Displays()
+	for _, d := range ds {
+		if d.Main {
+			return d, true
+		}
+	}
+	if len(ds) > 0 {
+		return ds[0], true
+	}
+	return Display{}, false
+}
+
+// LetGo releases any mouse buttons and keyboard keys currently held in OS HID
+// state (useful to recover if an automation process crashed mid-hold).
+func (s *Service) LetGo() error {
+	_ = s.ReleaseAll()
+	if s.useNativeDarwin() {
+		return nativeLetGo()
+	}
+	return nil
+}
+
+// HeldKeys returns the names of keys currently held down by the automation.
+func (s *Service) HeldKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.heldKeys))
+	for _, k := range s.heldKeys {
+		if name := s.heldNames[k]; name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (s *Service) currentMods() Mod {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.heldMods
+}
+
+// checkTakeover ensures the user has not claimed the required input hand(s).
+func (s *Service) checkTakeover(need Hands) error {
+	s.mu.Lock()
+	tr := s.Takeover
+	s.mu.Unlock()
+	if tr == nil {
+		return nil
+	}
+	return tr.CheckAllowed(need)
+}
+
+// glideTo smoothly moves the macOS cursor to (x, y) using logarithmic timing
+// and smoothstep interpolation, cancelling immediately if ctx ends or the user
+// grabs the mouse.
+func (s *Service) glideTo(ctx context.Context, x, y float64, heldButton string) error {
+	x0, y0, err := nativeCursor()
+	if err != nil {
+		return nativeMouseMove(x, y, heldButton, s.currentMods())
+	}
+	dist := math.Hypot(x-x0, y-y0)
+	if dist < 2 {
+		return nativeMouseMove(x, y, heldButton, s.currentMods())
+	}
+	const baseRate = 5200.0
+	const refDist = 600.0
+	dur := time.Duration((refDist / baseRate) * math.Log1p(dist/60) / math.Log1p(refDist/60) * float64(time.Second))
+	if heldButton != "" && dur < 120*time.Millisecond {
+		dur = 120 * time.Millisecond
+	}
+	if dur > 2*time.Second {
+		dur = 2 * time.Second
+	}
+	const step = 8 * time.Millisecond
+	steps := int(dur / step)
+	for i := 1; i < steps; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.checkTakeover(OnMouse); err != nil {
+			return err
+		}
+		t := float64(i) / float64(steps)
+		t = t * t * (3 - 2*t)
+		if err := nativeMouseMove(x0+(x-x0)*t, y0+(y-y0)*t, heldButton, s.currentMods()); err != nil {
+			return err
+		}
+		if err := sleepContext(ctx, step); err != nil {
+			return err
+		}
+	}
+	if err := s.checkTakeover(OnMouse); err != nil {
+		return err
+	}
+	return nativeMouseMove(x, y, heldButton, s.currentMods())
 }
 
 // Resume clears the emergency stop flag.
@@ -178,8 +345,16 @@ func (s *Service) Info() map[string]any {
 	case capture.PermissionDenied:
 		perm = "denied"
 	}
+	s.mu.Lock()
+	tr := s.Takeover
+	s.mu.Unlock()
+	userActive := false
+	if tr != nil {
+		userActive = tr.ActiveHands() != 0
+	}
 	return map[string]any{
 		"platform":         runtime.GOOS,
+		"native_input":     s.useNativeDarwin(),
 		"cliclick":         s.hasBinary("cliclick"),
 		"osascript":        s.hasBinary("osascript"),
 		"xdotool":          s.hasBinary("xdotool"),
@@ -188,6 +363,9 @@ func (s *Service) Info() map[string]any {
 		"screen_recording": ScreenRecordingPermission(),
 		"secure_input":     capture.SecureInputEnabled(),
 		"stopped":          s.IsStopped(),
+		"user_active":      userActive,
+		"held_keys":        s.HeldKeys(),
+		"displays":         s.Displays(),
 	}
 }
 
@@ -253,10 +431,56 @@ func (s *Service) Screenshot(ctx context.Context, dir string) (string, error) {
 	return path, nil
 }
 
+// ScreenshotSettled waits until the screen stops changing for quiet (up to
+// maxWait) before returning the final screenshot path. When quiet <= 0 or the
+// test Run hook is set, it captures once immediately.
+func (s *Service) ScreenshotSettled(ctx context.Context, dir string, quiet, maxWait time.Duration) (string, error) {
+	if quiet <= 0 || maxWait <= 0 || s.Run != nil {
+		return s.Screenshot(ctx, dir)
+	}
+	var lastPath string
+	var cleanup []string
+	defer func() {
+		for _, p := range cleanup {
+			if p != lastPath {
+				_ = os.Remove(p)
+			}
+		}
+	}()
+	_, err := WaitSettled(ctx, quiet, maxWait, 120*time.Millisecond, func(c context.Context) (image.Image, error) {
+		p, err := s.Screenshot(c, dir)
+		if err != nil {
+			return nil, err
+		}
+		cleanup = append(cleanup, p)
+		lastPath = p
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		img, _, err := image.Decode(f)
+		if err != nil {
+			return nil, err
+		}
+		return img, nil
+	})
+	if err != nil && lastPath == "" {
+		return "", err
+	}
+	return lastPath, nil
+}
+
 // Move moves the pointer to (x, y).
 func (s *Service) Move(ctx context.Context, x, y int) error {
 	if err := s.begin(ctx, "move", true, map[string]any{"x": x, "y": y}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnMouse); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		return s.glideTo(ctx, float64(x), float64(y), "")
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -264,7 +488,7 @@ func (s *Service) Move(ctx context.Context, x, y int) error {
 			_, err := s.run(ctx, "cliclick", fmt.Sprintf("m:%d,%d", x, y))
 			return err
 		}
-		return errors.New("macOS 鼠标移动需要 cliclick（brew install cliclick）")
+		return errors.New("macOS 鼠标移动需要原生 CGEvent 或 cliclick")
 	case "linux":
 		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y))
 		return err
@@ -281,6 +505,29 @@ func (s *Service) Move(ctx context.Context, x, y int) error {
 func (s *Service) Click(ctx context.Context, x, y int) error {
 	if err := s.begin(ctx, "click", true, map[string]any{"x": x, "y": y}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnBoth); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		if err := s.glideTo(ctx, float64(x), float64(y), ""); err != nil {
+			return err
+		}
+		if err := sleepContext(ctx, 15*time.Millisecond); err != nil {
+			return err
+		}
+		if err := s.checkTakeover(OnBoth); err != nil {
+			return err
+		}
+		mods := s.currentMods()
+		if err := nativeMouseButton("left", true, float64(x), float64(y), 1, mods); err != nil {
+			return err
+		}
+		werr := sleepContext(ctx, 25*time.Millisecond)
+		if upErr := nativeMouseButton("left", false, float64(x), float64(y), 1, mods); upErr != nil && werr == nil {
+			return upErr
+		}
+		return werr
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -310,6 +557,12 @@ func (s *Service) Type(ctx context.Context, text string) error {
 	}
 	if err := s.begin(ctx, "type", true, map[string]any{"length": len([]rune(text))}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnKeys); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		return nativeTypeText(ctx, text)
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -346,6 +599,102 @@ var macKeyCodes = map[string]int{
 	"home": 115, "end": 119, "pageup": 116, "pagedown": 121,
 }
 
+// Hold presses a key and leaves it held down until Release or ReleaseAll.
+func (s *Service) Hold(ctx context.Context, keyName string) error {
+	keyName = strings.ToLower(strings.TrimSpace(keyName))
+	if keyName == "" {
+		return errors.New("按键不能为空")
+	}
+	if err := s.begin(ctx, "hold", true, map[string]any{"key": keyName}); err != nil {
+		return err
+	}
+	if err := s.checkTakeover(OnKeys); err != nil {
+		return err
+	}
+	spec, ok := ResolveDarwinKey(keyName, nil)
+	if !ok {
+		return fmt.Errorf("不支持的按键: %s", keyName)
+	}
+	spec = spec.Bare()
+	if IsDeniedShortcut(s.currentMods(), spec, nativeCmdQ) {
+		return errors.New("已拒绝会锁屏或注销系统的快捷键")
+	}
+	s.mu.Lock()
+	if slices.Contains(s.heldKeys, spec) {
+		s.mu.Unlock()
+		return nil
+	}
+	nextMods := s.heldMods | spec.Mod
+	s.mu.Unlock()
+
+	if s.useNativeDarwin() {
+		if err := nativeKey(spec, true, nextMods); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	if s.heldNames == nil {
+		s.heldNames = map[KeySpec]string{}
+	}
+	s.heldKeys = append(s.heldKeys, spec)
+	s.heldNames[spec] = keyName
+	s.heldMods = nextMods
+	s.mu.Unlock()
+	return nil
+}
+
+// Release releases one held key, or every held key when keyName is empty.
+func (s *Service) Release(ctx context.Context, keyName string) error {
+	keyName = strings.ToLower(strings.TrimSpace(keyName))
+	if keyName == "" {
+		return s.ReleaseAll()
+	}
+	if err := s.begin(ctx, "release", true, map[string]any{"key": keyName}); err != nil {
+		return err
+	}
+	spec, ok := ResolveDarwinKey(keyName, nil)
+	if !ok {
+		return fmt.Errorf("不支持的按键: %s", keyName)
+	}
+	return s.releaseSpec(spec.Bare())
+}
+
+func (s *Service) releaseSpec(spec KeySpec) error {
+	s.mu.Lock()
+	idx := slices.Index(s.heldKeys, spec)
+	if idx < 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	s.heldKeys = slices.Delete(s.heldKeys, idx, idx+1)
+	delete(s.heldNames, spec)
+	s.heldMods &^= spec.Mod
+	mods := s.heldMods
+	s.mu.Unlock()
+	if s.useNativeDarwin() {
+		return nativeKey(spec, false, mods)
+	}
+	return nil
+}
+
+// ReleaseAll releases every key held down via Hold, in reverse order.
+func (s *Service) ReleaseAll() error {
+	var first error
+	for {
+		s.mu.Lock()
+		if len(s.heldKeys) == 0 {
+			s.heldMods = 0
+			s.mu.Unlock()
+			return first
+		}
+		k := s.heldKeys[len(s.heldKeys)-1]
+		s.mu.Unlock()
+		if err := s.releaseSpec(k); err != nil && first == nil {
+			first = err
+		}
+	}
+}
+
 // Key presses a key or key combination such as "enter", "cmd+c" or
 // "cmd+shift+p".
 func (s *Service) Key(ctx context.Context, combo string) error {
@@ -355,6 +704,24 @@ func (s *Service) Key(ctx context.Context, combo string) error {
 	}
 	if err := s.begin(ctx, "key", true, map[string]any{"key": combo}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnKeys); err != nil {
+		return err
+	}
+	chord, chordErr := ParseChord(combo)
+	if chordErr == nil {
+		if spec, ok := ResolveDarwinKey(chord.Key, nil); ok {
+			mods := s.currentMods() | chord.Mods
+			if spec.Shift {
+				mods |= ModShift
+			}
+			if IsDeniedShortcut(mods, spec.Bare(), nativeCmdQ) {
+				return errors.New("已拒绝会锁屏或注销系统的快捷键")
+			}
+			if s.useNativeDarwin() {
+				return s.nativePressChord(ctx, chord.Mods, spec)
+			}
+		}
 	}
 	parts := strings.Split(combo, "+")
 	key := strings.TrimSpace(parts[len(parts)-1])
@@ -523,10 +890,68 @@ $h=[W]::GetForegroundWindow(); $sb=New-Object System.Text.StringBuilder 512; [W]
 	}
 }
 
+// nativePressChord presses a key with temporary modifiers on macOS CGEvent.
+func (s *Service) nativePressChord(ctx context.Context, extra Mod, spec KeySpec) error {
+	if spec.Shift {
+		extra |= ModShift
+		spec = spec.Bare()
+	}
+	baseMods := s.currentMods()
+	var down []KeySpec
+	cur := baseMods
+	releaseTemp := func() {
+		for i := len(down) - 1; i >= 0; i-- {
+			cur &^= down[i].Mod
+			_ = nativeKey(down[i], false, cur)
+		}
+	}
+	for _, m := range modKeyCodes {
+		if extra&m.mod != 0 && baseMods&m.mod == 0 {
+			mk := KeySpec{Code: m.code, Mod: m.mod}
+			cur |= m.mod
+			if err := nativeKey(mk, true, cur); err != nil {
+				releaseTemp()
+				return err
+			}
+			down = append(down, mk)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	defer releaseTemp()
+	if err := nativeKey(spec, true, cur); err != nil {
+		return err
+	}
+	werr := sleepContext(ctx, 20*time.Millisecond)
+	if upErr := nativeKey(spec, false, cur); upErr != nil && werr == nil {
+		return upErr
+	}
+	return werr
+}
+
 // RightClick right-clicks at (x, y).
 func (s *Service) RightClick(ctx context.Context, x, y int) error {
 	if err := s.begin(ctx, "rightclick", true, map[string]any{"x": x, "y": y}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnBoth); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		if err := s.glideTo(ctx, float64(x), float64(y), ""); err != nil {
+			return err
+		}
+		if err := sleepContext(ctx, 15*time.Millisecond); err != nil {
+			return err
+		}
+		mods := s.currentMods()
+		if err := nativeMouseButton("right", true, float64(x), float64(y), 1, mods); err != nil {
+			return err
+		}
+		werr := sleepContext(ctx, 25*time.Millisecond)
+		if upErr := nativeMouseButton("right", false, float64(x), float64(y), 1, mods); upErr != nil && werr == nil {
+			return upErr
+		}
+		return werr
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -534,7 +959,7 @@ func (s *Service) RightClick(ctx context.Context, x, y int) error {
 			_, err := s.run(ctx, "cliclick", fmt.Sprintf("rc:%d,%d", x, y))
 			return err
 		}
-		return errors.New("macOS 右键点击需要 cliclick（brew install cliclick）")
+		return errors.New("macOS 右键点击需要原生 CGEvent 或 cliclick")
 	case "linux":
 		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "3")
 		return err
@@ -552,13 +977,40 @@ func (s *Service) DoubleClick(ctx context.Context, x, y int) error {
 	if err := s.begin(ctx, "doubleclick", true, map[string]any{"x": x, "y": y}); err != nil {
 		return err
 	}
+	if err := s.checkTakeover(OnBoth); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		if err := s.glideTo(ctx, float64(x), float64(y), ""); err != nil {
+			return err
+		}
+		if err := sleepContext(ctx, 15*time.Millisecond); err != nil {
+			return err
+		}
+		mods := s.currentMods()
+		for click := 1; click <= 2; click++ {
+			if err := nativeMouseButton("left", true, float64(x), float64(y), click, mods); err != nil {
+				return err
+			}
+			_ = sleepContext(ctx, 20*time.Millisecond)
+			if err := nativeMouseButton("left", false, float64(x), float64(y), click, mods); err != nil {
+				return err
+			}
+			if click == 1 {
+				if err := sleepContext(ctx, 50*time.Millisecond); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
 			_, err := s.run(ctx, "cliclick", fmt.Sprintf("dc:%d,%d", x, y))
 			return err
 		}
-		return errors.New("macOS 双击需要 cliclick（brew install cliclick）")
+		return errors.New("macOS 双击需要原生 CGEvent 或 cliclick")
 	case "linux":
 		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "--repeat", "2", "--delay", "80", "1")
 		return err
@@ -576,6 +1028,31 @@ func (s *Service) Drag(ctx context.Context, x1, y1, x2, y2 int) error {
 	if err := s.begin(ctx, "drag", true, map[string]any{"x1": x1, "y1": y1, "x2": x2, "y2": y2}); err != nil {
 		return err
 	}
+	if err := s.checkTakeover(OnBoth); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		if err := s.glideTo(ctx, float64(x1), float64(y1), ""); err != nil {
+			return err
+		}
+		mods := s.currentMods()
+		if err := nativeMouseButton("left", true, float64(x1), float64(y1), 1, mods); err != nil {
+			return err
+		}
+		if err := sleepContext(ctx, 40*time.Millisecond); err != nil {
+			_ = nativeMouseButton("left", false, float64(x1), float64(y1), 1, mods)
+			return err
+		}
+		err := s.glideTo(ctx, float64(x2), float64(y2), "left")
+		cx, cy, cErr := nativeCursor()
+		if cErr != nil {
+			cx, cy = float64(x2), float64(y2)
+		}
+		if upErr := nativeMouseButton("left", false, cx, cy, 1, mods); upErr != nil && err == nil {
+			err = upErr
+		}
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
@@ -583,7 +1060,7 @@ func (s *Service) Drag(ctx context.Context, x1, y1, x2, y2 int) error {
 				fmt.Sprintf("dd:%d,%d", x1, y1), "w:80", fmt.Sprintf("dm:%d,%d", x2, y2), "w:80", fmt.Sprintf("du:%d,%d", x2, y2))
 			return err
 		}
-		return errors.New("macOS 拖拽需要 cliclick（brew install cliclick）")
+		return errors.New("macOS 拖拽需要原生 CGEvent 或 cliclick")
 	case "linux":
 		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x1), strconv.Itoa(y1),
 			"mousedown", "1", "mousemove", "--sync", strconv.Itoa(x2), strconv.Itoa(y2), "mouseup", "1")
@@ -597,13 +1074,35 @@ func (s *Service) Drag(ctx context.Context, x1, y1, x2, y2 int) error {
 	}
 }
 
-// Scroll scrolls the wheel by delta wheel clicks (positive scrolls down).
+// Scroll scrolls the wheel vertically by delta (positive scrolls down). On
+// macOS with native CGEvent, small deltas (|delta| <= 30) are treated as wheel
+// notches (~32px each) while larger values are pixel offsets.
 func (s *Service) Scroll(ctx context.Context, delta int) error {
-	if delta == 0 {
+	return s.ScrollXY(ctx, 0, delta)
+}
+
+// ScrollXY scrolls horizontally by dx and vertically by dy (positive dy down,
+// positive dx right).
+func (s *Service) ScrollXY(ctx context.Context, dx, dy int) error {
+	if dx == 0 && dy == 0 {
 		return nil
 	}
-	if err := s.begin(ctx, "scroll", true, map[string]any{"delta": delta}); err != nil {
+	if err := s.begin(ctx, "scroll", true, map[string]any{"dx": dx, "dy": dy}); err != nil {
 		return err
+	}
+	if err := s.checkTakeover(OnMouse); err != nil {
+		return err
+	}
+	if s.useNativeDarwin() {
+		pxX, pxY := float64(dx), float64(dy)
+		if dx == 0 && math.Abs(pxY) <= 30 {
+			pxY *= 32
+		}
+		return nativeScroll(pxX, pxY, s.currentMods())
+	}
+	delta := dy
+	if delta == 0 {
+		return fmt.Errorf("当前平台暂不支持水平滚动: %s", runtime.GOOS)
 	}
 	dir := "5"
 	if delta < 0 {

@@ -105,6 +105,7 @@ type ChatWindow struct {
 	browserHub *browserrelay.Hub
 	// computerUse backs the desktop automation tool.
 	computerUse *computeruse.Service
+	cuHUD       *computerUseHUD
 	// subagents tracks running async child conversations.
 	subagentsMu sync.Mutex
 	subagents   map[string]*subagentRun
@@ -602,6 +603,14 @@ func (cw *ChatWindow) Show() {
 		}
 		if cw.quick != nil {
 			cw.quick.destroy()
+		}
+		if cw.cuHUD != nil {
+			cw.cuHUD.destroy()
+			cw.cuHUD = nil
+		}
+		if cw.computerUse != nil {
+			cw.computerUse.StopTakeoverMonitor()
+			_ = cw.computerUse.ReleaseAll()
 		}
 		if cw.mcpApps != nil {
 			cw.mcpApps.CloseAll()
