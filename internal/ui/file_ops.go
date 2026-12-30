@@ -35,6 +35,7 @@ func (cw *ChatWindow) inputDialog(c *mgo.Context) {
 	submit, cancel := false, false
 	kit.Dialog(c, &cw.input.open, kit.DialogOptions{
 		Title: cw.input.title,
+		Icon:  "pencil",
 		Width: 440,
 		Actions: func() {
 			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {

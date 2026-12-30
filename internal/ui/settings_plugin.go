@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/plugin"
@@ -79,7 +81,7 @@ func (cw *ChatWindow) myPluginsTab(c *mgo.Context) {
 				Title: "还没有插件",
 				Hint:  "从插件市场安装，或支持目录、ZIP、Git 与 npm 四种来源",
 				Actions: func() {
-					if kit.Button(c, "浏览插件市场", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+					if kit.Button(c, "浏览插件市场", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("layout-grid")}).Clicked() {
 						cw.pluginUI.marketTab = 1
 					}
 					if kit.Button(c, "安装插件", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
@@ -259,18 +261,19 @@ func (cw *ChatWindow) pluginDetail(c *mgo.Context, infos []plugin.Info) {
 		mgo.Column(c).FillWidth().Padding(0, 0, u*4, 0).Children(func() {
 			cardShell(c, "plugin-card:"+info.ID, func() {
 				mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
-					mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
+					mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u * 1.5).Children(func() {
+						icons.DrawKubaiBadge(c, "plugins", 30, 17, k.Accent, info.Status == plugin.StatusLoaded, false)
 						mgo.Text(c, info.Name).FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600)
 						switch info.Status {
 						case plugin.StatusLoaded:
-							uiToneTag(c, "已启用", k.Success)
+							cdisp.StatusBadge(c, "已启用", true)
 						case plugin.StatusError:
 							uiToneTag(c, "异常", k.Danger)
 						default:
-							uiTag(c, "已禁用")
+							cdisp.StatusBadge(c, "已禁用", false)
 						}
 						if info.Version != "" {
-							mgo.Text(c, "v"+info.Version).FontSize(small).TextColor(k.TextMuted)
+							cdisp.Version(c, "v"+info.Version)
 						}
 					})
 					if strings.TrimSpace(info.Description) != "" {
@@ -288,7 +291,7 @@ func (cw *ChatWindow) pluginDetail(c *mgo.Context, infos []plugin.Info) {
 							if kit.Button(c, label, kit.ButtonOptions{Variant: variant}).Clicked() {
 								cw.togglePlugin(info.ID)
 							}
-							if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Secondary, Disabled: info.Status != plugin.StatusLoaded}).Clicked() {
+							if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw"), Disabled: info.Status != plugin.StatusLoaded}).Clicked() {
 								if err := cw.plugins.Reload(info.ID); err != nil {
 									cw.toastErrorDetail("重新加载失败", err.Error())
 								} else {
@@ -296,7 +299,7 @@ func (cw *ChatWindow) pluginDetail(c *mgo.Context, infos []plugin.Info) {
 									cw.toast("插件已重新加载", mcore.SeveritySuccess)
 								}
 							}
-							if kit.Button(c, "卸载", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+							if kit.Button(c, "卸载", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 								cw.uninstallPlugin(info)
 							}
 						})
@@ -368,7 +371,7 @@ func (cw *ChatWindow) pluginSettingsForm(c *mgo.Context, info plugin.Info) {
 		}
 		inlineBanner(c, mcore.SeverityWarning, "有未保存的更改，仅保留在当前窗口")
 		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存设置", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存设置", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.savePluginSettings(info)
 			}
 			if kit.Button(c, "撤销更改", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
@@ -411,6 +414,7 @@ func (cw *ChatWindow) pluginInstallDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &st.installOpen, kit.DialogOptions{
 		Title:       "安装插件",
+		Icon:        "plugins",
 		Description: "支持目录、ZIP、Git 与 npm 四种来源。安装后默认禁用，确认权限后再启用。",
 		Width:       560,
 		Actions: func() {
@@ -418,12 +422,15 @@ func (cw *ChatWindow) pluginInstallDialog(c *mgo.Context) {
 				st.installOpen = false
 			}
 			if kit.Button(c, "开始安装", kit.ButtonOptions{
-				Variant: kit.Primary, Disabled: st.installBusy, Loading: st.installBusy,
+				Variant: kit.Primary, Icon: icons.Must("arrow-down"), Disabled: st.installBusy, Loading: st.installBusy,
 			}).Clicked() {
 				cw.installPluginFromUI()
 			}
 		},
 	}, func() {
+		if st.installBusy {
+			cfdbk.IndeterminateBar(c, "正在安装插件").Height(2.5)
+		}
 		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
 			kit.SegmentedControl(c, &idx, []kit.Segment{
 				{Label: "目录"}, {Label: "ZIP"}, {Label: "Git"}, {Label: "npm"},

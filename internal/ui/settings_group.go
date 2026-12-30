@@ -23,7 +23,7 @@ func (cw *ChatWindow) groupCard(c *mgo.Context, i int) {
 	expandableCard(c, fmt.Sprintf("group:%d", i), expanded, func() {
 		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
-				mgo.Icon(c, icons.Must("sliders-horizontal")).Size(18, 18).TextColor(k.TextMuted).Shrink(0)
+				icons.DrawKubai(c, "layers", 19, k.Accent, g.Enabled, expanded).Shrink(0)
 				mgo.Text(c, g.Name).FontWeight(600).Shrink(0)
 				mgo.Text(c, config.GetStrategyDisplayName(g.EffectiveStrategy())).
 					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
@@ -96,10 +96,10 @@ func (cw *ChatWindow) groupFormFields(c *mgo.Context) {
 			if kit.Button(c, "添加 Provider", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 				cw.addGroupMember()
 			}
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveGroup()
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 				cw.deleteGroup()
 			}
 		})

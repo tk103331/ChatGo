@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
 
@@ -66,32 +67,45 @@ func (cw *ChatWindow) sidebarFolderBar(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	chip := func(label string, active bool, fn func()) {
-		b := mgo.ButtonBase(c).Padding(u*0.5, u*1.5).Radius(mtheme.ControlRadius).
-			Border(mtheme.BorderWidth, k.Border).Label(label).Shrink(0)
+	chip := func(iconName, label string, active bool, fn func()) {
+		b := mgo.ButtonBase(c).Padding(u*0.6, u*1.8).Gap(u).Radius(999).
+			AlignItems(mgo.Center).Border(mtheme.BorderWidth, k.Border).
+			Label(label).Selected(active).Shrink(0).Cursor(mgo.CursorPointer).
+			Transition(mcore.ColorFade)
 		if active {
-			b.Background(k.Selection).TextColor(k.Accent)
+			b.Background(k.Selection).BorderColor(k.Accent).TextColor(k.Accent)
 		} else if b.Hovered() {
-			b.Background(k.SurfaceHover)
+			b.Background(k.SurfaceHover).BorderColor(k.Border.Mix(k.Accent, 0.35))
 		}
-		b.Children(func() { mgo.Text(c, label).FontSize(caption) })
+		b.Children(func() {
+			icCol := k.TextMuted
+			if active {
+				icCol = k.Accent
+			}
+			icons.DrawKubai(c, iconName, 12, icCol, active, b.Hovered()).Shrink(0)
+			t := mgo.Text(c, label).FontSize(caption).SingleLine()
+			if active {
+				t.FontWeight(600).TextColor(k.Accent)
+			}
+		})
 		if b.Clicked() {
+			sound.Play(sound.Select)
 			fn()
 			cw.invalidate()
 		}
 	}
 	mgo.Row(c).FillWidth().Padding(u*0.5, u*2).Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
-		chip("全部", cw.folderFilter == "", func() { cw.folderFilter = "" })
+		chip("inbox", "全部", cw.folderFilter == "", func() { cw.folderFilter = "" })
 		for _, folder := range cw.cfg.Folders {
 			folder := folder
-			chip(folder, cw.folderFilter == folder, func() { cw.folderFilter = folder })
+			chip("folder", folder, cw.folderFilter == folder, func() { cw.folderFilter = folder })
 		}
 		if archived > 0 || cw.showArchived {
 			label := "显示归档"
 			if cw.showArchived {
 				label = "隐藏归档"
 			}
-			chip(label, cw.showArchived, func() { cw.showArchived = !cw.showArchived })
+			chip("archive", label, cw.showArchived, func() { cw.showArchived = !cw.showArchived })
 		}
 	})
 }
@@ -239,6 +253,26 @@ func (cw *ChatWindow) conversationList(c *mgo.Context) {
 		cw.ensureConvGit(ws)
 	}
 	groups := splitConvRows(cw.buildConvRows(nil))
+	if len(groups) == 0 {
+		u := mcore.Density(c).Unit()
+		k := mcore.Tokens(c)
+		caption := mcore.FontSize(c, mtheme.CaptionSize)
+		mgo.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(u*4, u*2).Gap(u * 1.5).
+			AlignItems(mgo.Center).Justify(mgo.Center).Children(func() {
+			icons.DrawKubaiBadge(c, "message-square", 44, 24, k.Accent, true, false)
+			if cw.folderFilter != "" {
+				mgo.Text(c, "该文件夹下暂无会话").FontSize(caption).TextColor(k.TextMuted)
+				if kit.Button(c, "查看全部会话", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
+					cw.folderFilter = ""
+					cw.invalidate()
+				}
+			} else {
+				mgo.Text(c, "还没有会话").FontSize(caption).TextColor(k.TextMuted)
+				mgo.Text(c, "点击上方「新会话」开始对话").FontSize(caption - 1).TextColor(k.TextMuted)
+			}
+		})
+		return
+	}
 	mgo.Scroll(c).Grow(1).MinHeight(0).Padding(0, 10, 0, 0).Children(func() {
 		u := mcore.Density(c).Unit()
 		k := mcore.Tokens(c)
@@ -311,7 +345,7 @@ func (cw *ChatWindow) convDisclosure(c *mgo.Context, opts convDisclosureOptions)
 			tr.Background(k.SurfaceHover)
 		}
 		tr.Children(func() {
-			mgo.Icon(c, icons.Must(opts.icon)).Size(14, 14).TextColor(opts.iconColor).Shrink(0)
+			icons.DrawKubai(c, opts.icon, 15, opts.iconColor, *opts.open, tr.Hovered()).Shrink(0)
 			mgo.Text(c, opts.title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
 				FontWeight(opts.weight).TextColor(opts.textColor).Tooltip(opts.title)
 			if opts.trailing != nil {
@@ -791,7 +825,7 @@ func menuItem(c *mgo.Context, leading func(), label string, action func()) {
 
 func iconLeading(c *mgo.Context, name string) func() {
 	return func() {
-		mgo.Icon(c, icons.Must(name)).Size(16, 16).TextColor(mcore.Tokens(c).Accent)
+		icons.DrawKubai(c, name, 16, mcore.Tokens(c).Accent, true, false).Shrink(0)
 	}
 }
 
@@ -808,15 +842,14 @@ func (cw *ChatWindow) convLeading(c *mgo.Context, conv models.Conversation, size
 	case strings.HasPrefix(conv.Agent, "acp:"):
 		name := strings.TrimPrefix(conv.Agent, "acp:")
 		mgo.Row(c).Margin(0, 0, 0, u).Children(func() { cw.acpLeading(c, name, size) })
-	case strings.HasPrefix(conv.Agent, "a2a:"):
+	case strings.HasPrefix(conv.Agent, "a2a:"), strings.HasPrefix(conv.Agent, "agui:"):
 		mgo.Row(c).Margin(0, 0, 0, u).Children(func() {
-			mgo.Icon(c, icons.Must("globe")).Size(size, size).
-				TextColor(mcore.Tokens(c).Accent)
+			cw.remoteLeadingByRef(c, conv.Agent, size)
 		})
 	case strings.HasPrefix(conv.Agent, "agent:"):
 		name := strings.TrimPrefix(conv.Agent, "agent:")
 		mgo.Row(c).Margin(0, 0, 0, u).Children(func() { cw.agentMarkByName(c, name, size) })
 	default:
-		mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).TextColor(mcore.Tokens(c).Accent).Margin(0, 0, 0, u)
+		icons.DrawKubai(c, chatAgentIcon, size, mcore.Tokens(c).Accent, true, false).Margin(0, 0, 0, u)
 	}
 }

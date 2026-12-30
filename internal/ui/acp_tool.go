@@ -97,10 +97,9 @@ func (cw *ChatWindow) toolRow(c *mgo.Context, tc models.ToolCall, kind, label, s
 			if *open {
 				name = "chevron-down"
 			}
-			mgo.Icon(c, icons.Must(name)).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
+			icons.DrawKubai(c, name, 14, k.TextMuted, false, b.Hovered()).Shrink(0)
 		} else {
-			mgo.Icon(c, icons.Must(acpToolKindIcon(kind))).Size(14, 14).
-				Shrink(0).TextColor(k.TextMuted)
+			icons.DrawKubai(c, acpToolKindIcon(kind), 15, k.Accent, false, false).Shrink(0)
 		}
 		if label != "" {
 			mgo.Text(c, label).Shrink(0).SingleLine().FontWeight(600).

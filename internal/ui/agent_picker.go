@@ -105,13 +105,11 @@ func agentPickLabel(ref string) string {
 func (cw *ChatWindow) agentPickMark(c *mgo.Context, ref string, size float32) {
 	switch {
 	case ref == "":
-		mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).Shrink(0).
-			TextColor(mcore.Tokens(c).Accent)
+		icons.DrawKubai(c, chatAgentIcon, size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 	case strings.HasPrefix(ref, "acp:"):
 		cw.acpLeading(c, strings.TrimPrefix(ref, "acp:"), size)
 	case strings.HasPrefix(ref, "a2a:"), strings.HasPrefix(ref, "agui:"):
-		mgo.Icon(c, icons.Must("globe")).Size(size, size).Shrink(0).
-			TextColor(mcore.Tokens(c).Accent)
+		cw.remoteLeadingByRef(c, ref, size)
 	default:
 		cw.agentMarkByName(c, strings.TrimPrefix(ref, "agent:"), size)
 	}

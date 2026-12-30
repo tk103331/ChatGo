@@ -65,11 +65,20 @@ func agentTone(k *mgo.Theme, s AgentState) (mgo.Color, *mgo.SVG) {
 	return k.TextMuted, icons.Must("circle")
 }
 
-// agentMark draws s; running spins unless still.
+// agentMark draws s; running spins unless still, and completed states use
+// layered Kubai icons.
 func agentMark(c *mgo.Context, s AgentState, size float32, still bool) mgo.Element {
 	tone, icon := agentTone(uikit.Tokens(c), s)
 	if s == AgentRunning && !still {
 		return uikit.Spinner(c, uikit.SpinnerOptions{Size: size, Color: tone, Label: agentWord(s)})
+	}
+	switch s {
+	case AgentDone:
+		return icons.DrawKubai(c, "circle-check", size, tone, true, false).Shrink(0)
+	case AgentFailed:
+		return icons.DrawKubai(c, "circle-x", size, tone, true, false).Shrink(0)
+	case AgentPending:
+		return icons.DrawKubai(c, "clock", size, tone, false, false).Shrink(0)
 	}
 	return mgo.Icon(c, icon).Size(size, size).TextColor(tone).Shrink(0)
 }

@@ -15,6 +15,8 @@ import (
 	"chatgo/internal/config"
 	"chatgo/pkg/models"
 
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -169,7 +171,7 @@ func (cw *ChatWindow) skillsEmptyState(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
-		mgo.Icon(c, icons.Must("brain")).Size(48, 48).TextColor(k.TextMuted)
+		icons.DrawKubaiBadge(c, "brain", 72, 38, k.Accent, true, false)
 		mgo.Text(c, "未发现 Skill").
 			FontSize(mcore.FontSize(c, mtheme.H3Size)).TextColor(k.TextMuted)
 		mgo.Text(c, "将 SKILL.md 放入以下任意目录后重新扫描").TextColor(k.TextMuted).
@@ -184,7 +186,7 @@ func (cw *ChatWindow) skillsEmptyState(c *mgo.Context) {
 			if kit.Button(c, "从其他 Agent 导入", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("arrow-down")}).Clicked() {
 				cw.openImportDialog(importSkills)
 			}
-			if kit.Button(c, "重新扫描", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+			if kit.Button(c, "重新扫描", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.loadSkills()
 			}
 		})
@@ -284,11 +286,11 @@ func (cw *ChatWindow) skillsList(c *mgo.Context) {
 				}
 			})
 			b.Children(func() {
-				icon, iconColor := "circle", k.TextMuted
+				icon, iconColor := "brain", k.TextMuted
 				if enabled {
 					icon, iconColor = "circle-check", k.Success
 				}
-				mgo.Icon(c, icons.Must(icon)).Size(15, 15).TextColor(iconColor).Shrink(0)
+				icons.DrawKubai(c, icon, 16, iconColor, enabled, b.Hovered()).Shrink(0)
 				mgo.Column(c).Gap(u / 2).MinWidth(0).Grow(1).Children(func() {
 					name := mgo.Text(c, s.Name).FontWeight(600).TextColor(k.Text).SingleLine().MinWidth(0).Ellipsis("…")
 					if !enabled {
@@ -301,6 +303,9 @@ func (cw *ChatWindow) skillsList(c *mgo.Context) {
 				})
 			})
 			if b.Clicked() {
+				if cw.skills.sel != s.ID {
+					sound.Play(sound.Select)
+				}
 				cw.skills.sel = s.ID
 			}
 		}).Grow(1).MinHeight(0)
@@ -338,7 +343,7 @@ func (cw *ChatWindow) skillViewer(c *mgo.Context) {
 			}
 			if s == nil {
 				mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
-					mgo.Icon(c, icons.Must("brain")).Size(36, 36).TextColor(k.TextMuted)
+					icons.DrawKubaiBadge(c, "brain", 60, 32, k.Accent, true, false)
 					mgo.Text(c, "从左侧选择一个 Skill 查看详情").TextColor(k.TextMuted)
 				})
 				return
@@ -397,7 +402,11 @@ func (cw *ChatWindow) skillViewer(c *mgo.Context) {
 				}
 				cw.skills.fileBodyOf = cw.skills.fileSel
 			}
-			mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+			scrollSt := mgo.Local(c.Root(), "skill-doc-scroll:"+s.ID+":"+cw.skills.fileSel, func() mgo.ScrollState { return mgo.ScrollState{} })
+			if scrollSt.MaxY > 0 {
+				cmotion.ScrollProgress(c, "阅读进度", scrollSt).Height(2.5)
+			}
+			mgo.Scroll(c).Grow(1).MinHeight(0).TrackScroll(scrollSt).Children(func() {
 				if strings.HasSuffix(strings.ToLower(cw.skills.fileSel), ".md") {
 					kit.MarkdownView(c, cw.skills.fileBody)
 				} else {

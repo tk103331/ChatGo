@@ -8,6 +8,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -127,14 +128,14 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 		settingsGroup(c, "memory:maintenance", "维护", "保存设置、重建缺失的向量或清空全部记忆。",
 			func() {
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
-					if kit.Button(c, "保存记忆设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "保存记忆设置", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 						cw.cfg.Memory.EmbeddingProvider = strings.TrimSpace(cw.cfg.Memory.EmbeddingProvider)
 						cw.cfg.Memory.EmbeddingModel = strings.TrimSpace(cw.cfg.Memory.EmbeddingModel)
 						if save() {
 							cw.toast("记忆设置已保存", mcore.SeveritySuccess)
 						}
 					}
-					if kit.Button(c, "重建向量", kit.ButtonOptions{Variant: kit.Secondary, Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
+					if kit.Button(c, "重建向量", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw"), Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
 						if cw.embeddingClient() == nil {
 							cw.toast("请先配置 Embedding Provider", mcore.SeverityWarning)
 							return
@@ -154,7 +155,7 @@ func (cw *ChatWindow) memorySettingsSection(c *mgo.Context) {
 							})
 						}()
 					}
-					if kit.Button(c, "清除全部记忆", kit.ButtonOptions{Variant: kit.Danger, Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
+					if kit.Button(c, "清除全部记忆", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash"), Disabled: cw.memPage.busy || cw.memStore == nil || cw.memPage.edit != nil}).Clicked() {
 						cw.askConfirm("清除全部记忆", "确定清除所有工作区与 Agent 的记忆？此操作不可撤销。", func() {
 							if cw.memStore != nil {
 								if err := cw.memStore.ClearAll(); err != nil {

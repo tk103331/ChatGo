@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/llm"
@@ -80,31 +81,26 @@ func (cw *ChatWindow) ensureAppState() {
 
 // appsPage is the Apps menu: a grid of application cards.
 func (cw *ChatWindow) appsPage(c *mgo.Context) {
-	k := mcore.Tokens(c)
-	u := mcore.Density(c).Unit()
-	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Text(c, "Apps").
-			FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Shrink(0)
-		mgo.Text(c, "基于 Agent 的应用：左侧操作、右侧对话，操作能力向 Agent 开放").
-			FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).Shrink(0)
+	pageShell(c, "Apps", "基于 Agent 的应用：左侧操作、右侧对话，操作能力向 Agent 开放", nil, func() {
 		list := apps()
 		cardRows(c, 3, len(list), func(i int) { cw.appCard(c, list[i]) })
 	})
 }
 
-// appCard is one application tile.
+// appCard is one application tile with a Kubai icon badge and hover glow.
 func (cw *ChatWindow) appCard(c *mgo.Context, a appDef) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	b := mgo.ButtonBase(c).Key("app:"+a.ID).FillWidth().Padding(u*3).Gap(u*2).
+	b := mgo.ButtonBase(c).Key("app:"+a.ID).FillWidth().Padding(u*4).Gap(u*2.5).
 		Radius(mtheme.CardRadius).AlignItems(mgo.Start).Background(k.Surface).
-		Border(mtheme.BorderWidth, k.Border)
+		Cursor(mgo.CursorPointer)
+	applyCardHoverGlow(b, k)
 	if b.Hovered() {
 		b.Background(k.SurfaceHover)
 	}
 	b.Children(func() {
-		mgo.Icon(c, icons.Must(a.Icon)).Size(24, 24).TextColor(k.Accent)
+		icons.DrawKubaiBadge(c, a.Icon, 42, 24, k.Accent, true, b.Hovered())
 		mgo.Text(c, a.Title).
 			FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600)
 		if a.Desc != "" {
@@ -112,6 +108,7 @@ func (cw *ChatWindow) appCard(c *mgo.Context, a appDef) {
 		}
 	})
 	if b.Clicked() {
+		sound.Play(sound.Open)
 		cw.openApp(a.ID)
 	}
 }
@@ -161,9 +158,10 @@ func (cw *ChatWindow) appHeader(c *mgo.Context, a appDef) {
 		Gap(u).AlignItems(mgo.Center).BorderWidth(0, 0, mtheme.BorderWidth, 0).
 		BorderColor(k.Border).Children(func() {
 		if mcore.IconAction(c, icons.Must("chevron-left"), "返回应用列表").Clicked() {
+			sound.Play(sound.Select)
 			cw.appActive = ""
 		}
-		mgo.Icon(c, icons.Must(a.Icon)).Size(18, 18).TextColor(k.Accent)
+		icons.DrawKubai(c, a.Icon, 19, k.Accent, true, false).Shrink(0)
 		mgo.Text(c, a.Title).
 			FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600)
 	})

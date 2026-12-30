@@ -148,6 +148,11 @@ type SearchSelectOption[T comparable] struct {
 	Label string
 	// Note is a second, muted line under the label; empty shows one line.
 	Note string
+	// SearchText supplies extra text matched by the filter without adding a
+	// second visual line.
+	SearchText string
+	// Tooltip shows on hover over the option row when non-empty.
+	Tooltip string
 	// Leading draws a mark before the label, as an agent's avatar or a
 	// provider's logo; nil shows none. It is drawn in the row and, for the
 	// chosen option, in the trigger.
@@ -236,9 +241,9 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 			break
 		}
 	}
+	var triggerIcon *mgo.SVG
 	if leading == nil && o.Icon != nil {
-		icon := o.Icon
-		leading = func() { mgo.Icon(c, icon).Size(buttonIconSize, buttonIconSize) }
+		triggerIcon = o.Icon
 	}
 	variant := Secondary
 	if o.Ghost {
@@ -249,7 +254,7 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 		trigger = uikit.IconAction(c, o.Icon, o.Label).Disabled(o.Disabled).Tooltip(o.Label)
 	} else {
 		trigger = Button(c, label, ButtonOptions{
-			Variant: variant, Disabled: o.Disabled, Leading: leading,
+			Variant: variant, Disabled: o.Disabled, Icon: triggerIcon, Leading: leading,
 			Foreground: o.Foreground, Chevron: o.Chevron,
 		})
 	}
@@ -320,7 +325,8 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 		matches := make([]SearchSelectOption[T], 0, len(opts))
 		for _, opt := range opts {
 			if q != "" && !strings.Contains(strings.ToLower(opt.Label), q) &&
-				!strings.Contains(strings.ToLower(opt.Note), q) {
+				!strings.Contains(strings.ToLower(opt.Note), q) &&
+				!strings.Contains(strings.ToLower(opt.SearchText), q) {
 				continue
 			}
 			matches = append(matches, opt)
@@ -349,6 +355,9 @@ func SearchSelect[T comparable](c *mgo.Context, value *T, opts []SearchSelectOpt
 					Justify(mgo.Start).Radius(theme.ControlRadius).
 					Cursor(mgo.CursorPointer).Selected(selected).
 					Background(mgo.Transparent).TextColor(k.Text)
+				if opt.Tooltip != "" {
+					row.Tooltip(opt.Tooltip)
+				}
 				switch {
 				case active && selected:
 					row.Background(k.Selection).Border(theme.BorderWidth, k.Accent.Alpha(0.55))

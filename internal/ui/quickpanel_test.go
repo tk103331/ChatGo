@@ -130,6 +130,10 @@ func TestQuickPanelClearProjectAndSubmit(t *testing.T) {
 	if !tr.HasText("工作目录不存在") || qp.draft != "hello" {
 		t.Fatalf("invalid directory: %v, draft=%q", tr.Texts(), qp.draft)
 	}
+	if err := tr.Click("gone"); err != nil {
+		t.Fatal(err)
+	}
+	tr.Frame()
 	if err := tr.Click("清除项目"); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +191,7 @@ func TestQuickPanelLongSelectionFits(t *testing.T) {
 		tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
 		tr.Frame()
 		tr.Frame()
-		for _, name := range []string{"发送", "清除项目", "选择项目", "移除引用"} {
+		for _, name := range []string{"发送", workspaceTitle(qp.workspace), "移除引用"} {
 			b, ok := tr.Find(name)
 			if !ok || b.Y < 0 || b.Y+b.H > quickPanelHeight || b.X+b.W > quickPanelWidth {
 				t.Errorf("%s %s out of bounds: %+v", density, name, b)
@@ -237,7 +241,7 @@ func TestQuickPanelKeyboardAndAgentSearch(t *testing.T) {
 	checkChip := func(name string) {
 		t.Helper()
 		b, ok := tr.Find(name)
-		search, _ := tr.Find("搜索 Agent")
+		search, _ := tr.Find("选择 Agent")
 		if !ok || b.X < 0 || b.X+b.W > search.X {
 			t.Fatalf("selected chip %s out of view: %+v, search %+v", name, b, search)
 		}
@@ -252,7 +256,7 @@ func TestQuickPanelKeyboardAndAgentSearch(t *testing.T) {
 	}
 	tr.Type("first")
 	tr.Key(mgo.Shift, mgo.KeyEnter)
-	click("搜索 Agent")
+	click("选择 Agent")
 	tr.Type("Agent 5")
 	tr.Key(0, mgo.KeyEnter)
 	tr.Frame()
@@ -261,7 +265,7 @@ func TestQuickPanelKeyboardAndAgentSearch(t *testing.T) {
 	}
 	checkChip("Agent 5")
 	tr.Type("second")
-	for _, picker := range []string{"无项目", "OpenAI · gpt-4", "编辑引用", "搜索 Agent"} {
+	for _, picker := range []string{"无项目", "OpenAI · gpt-4", "编辑引用", "选择 Agent"} {
 		click(picker)
 		tr.Key(0, mgo.KeyEscape)
 		tr.Frame()
@@ -289,7 +293,7 @@ func TestQuickPanelSearchArrowNavigation(t *testing.T) {
 	qp.showCompose()
 	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
 	tr.Frame()
-	if err := tr.Click("搜索 Agent"); err != nil {
+	if err := tr.Click("选择 Agent"); err != nil {
 		t.Fatal(err)
 	}
 	tr.Frame()
@@ -695,10 +699,17 @@ func TestQuickPanelShowsAgentAndProject(t *testing.T) {
 	qp.mode = quickPanelCompose
 	tr := mgo.NewTester(qp.view, quickPanelWidth, quickPanelHeight)
 	tr.Frame()
-	for _, want := range []string{"Review", "选择项目", "OpenAI · gpt-4", "进入主程序"} {
+	for _, want := range []string{"Review", "无项目", "OpenAI · gpt-4", "进入主程序"} {
 		if !tr.HasText(want) {
 			t.Errorf("the compose panel lacks %q; texts: %v", want, tr.Texts())
 		}
+	}
+	if err := tr.Click("无项目"); err != nil {
+		t.Fatalf("open project dropdown: %v", err)
+	}
+	tr.Frame()
+	if !tr.HasText("新增项目") {
+		t.Errorf("project dropdown lacks 新增项目; texts: %v", tr.Texts())
 	}
 	for _, unwanted := range []string{"解释", "翻译", "总结", "新建 worktree"} {
 		if tr.HasText(unwanted) {
@@ -761,10 +772,20 @@ func TestQuickBarOpensComposer(t *testing.T) {
 	if !tr.HasText("提问") {
 		t.Fatalf("the bar lacks its ask button; texts: %v", tr.Texts())
 	}
+	if _, ok := tr.Find("关闭"); ok {
+		t.Fatalf("the selection bar should not show a close button")
+	}
 	for _, name := range []string{"A", "B", "C", "D", "E"} {
 		if tr.HasText(name) {
 			t.Errorf("the bar still shows agent %q; texts: %v", name, tr.Texts())
 		}
+	}
+	if err := tr.Click("引用预览"); err != nil {
+		t.Fatalf("clicking selection preview failed: %v", err)
+	}
+	tr.Frame()
+	if qp.mode != quickPanelCompose {
+		t.Fatalf("clicking selection preview did not open composer: mode=%v", qp.mode)
 	}
 }
 

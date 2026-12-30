@@ -8,6 +8,7 @@ import (
 	"chatgo/internal/capture"
 	"chatgo/internal/config"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -75,7 +76,7 @@ func (cw *ChatWindow) quickPanelSection(c *mgo.Context) {
 			mgo.Text(c, "命令行").FontSize(small).TextColor(k.TextMuted)
 			mgo.Text(c, "安装后可在终端用 chatgo . 从当前目录打开浮窗（需把 ~/.local/bin 加入 PATH）。").
 				FontSize(small).TextColor(k.TextMuted)
-			if kit.Button(c, "安装 chatgo 命令", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "安装 chatgo 命令", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("terminal")}).Clicked() {
 				if path, err := installCLI(); err != nil {
 					cw.toast("安装失败："+err.Error(), mcore.SeverityError)
 				} else {
@@ -277,14 +278,14 @@ func (cw *ChatWindow) quickPermissionRow(c *mgo.Context) {
 		case capture.PermissionDenied:
 			mgo.Text(c, "辅助功能：未授权").FontSize(small).TextColor(k.Danger)
 			if cw.grabber != nil &&
-				kit.Button(c, "请求权限", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+				kit.Button(c, "请求权限", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("lock-open")}).Clicked() {
 				cw.grabber.RequestPermission()
 			}
 			if perm.SettingsURL != "" &&
-				kit.Button(c, "打开系统设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				kit.Button(c, "打开系统设置", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("settings")}).Clicked() {
 				c.OpenURL(perm.SettingsURL)
 			}
-			if kit.Button(c, "重新检测", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "重新检测", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
 				// Rebuild the watcher too: granting Accessibility while the
 				// app runs is common, and the monitor installs only when it
 				// is granted.

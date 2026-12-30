@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	"github.com/ELY-Open-Source/CrychicUI/fx"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/board"
@@ -22,9 +25,10 @@ type boardState struct {
 	title    string
 	body     string
 	loadErr  string
-	filter   taskFilter
-	editOpen bool
-	edit     board.Card
+	filter       taskFilter
+	editOpen     bool
+	edit         board.Card
+	celebrateRun uint64
 }
 
 func (cw *ChatWindow) boardStore() *board.Store {
@@ -122,7 +126,8 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	pageShellWide(c, "看板", "开始卡片会新建会话，回复结束后自动进入待验收", func() {
+	mgo.Box(c).Fill().Children(func() {
+		pageShellWide(c, "看板", "开始卡片会新建会话，回复结束后自动进入待验收", func() {
 		label := "自动并行：关闭"
 		if cw.board.parallel > 0 {
 			label = fmt.Sprintf("自动并行：%d", cw.board.parallel)
@@ -137,7 +142,7 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 			if kit.Button(c, "增加", kit.ButtonOptions{Variant: kit.Ghost, Disabled: cw.board.parallel >= 20}).Clicked() {
 				cw.setBoardParallel(cw.board.parallel + 1)
 			}
-			if cw.board.parallel > 0 && kit.Button(c, "暂停自动启动", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if cw.board.parallel > 0 && kit.Button(c, "暂停自动启动", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("square")}).Clicked() {
 				cw.setBoardParallel(0)
 			}
 		})
@@ -192,6 +197,8 @@ func (cw *ChatWindow) boardPage(c *mgo.Context) {
 			}
 		})
 	})
+		fx.Confetti(c, cw.board.celebrateRun, func() {}).Absolute().Top(0).Left(0).Right(0).Bottom(0).MinHeight(0).Radius(0).PassThrough()
+	})
 	cw.boardEditDialog(c)
 }
 
@@ -227,11 +234,11 @@ func (cw *ChatWindow) setBoardParallel(n int) {
 
 func (cw *ChatWindow) boardEditDialog(c *mgo.Context) {
 	b := &cw.board
-	kit.Dialog(c, &b.editOpen, kit.DialogOptions{Title: "编辑卡片", Width: 540, KeepOnBackdrop: true, Actions: func() {
+	kit.Dialog(c, &b.editOpen, kit.DialogOptions{Title: "编辑卡片", Icon: "kanban", Width: 540, KeepOnBackdrop: true, Actions: func() {
 		if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 			b.editOpen = false
 		}
-		if kit.Button(c, "保存卡片", kit.ButtonOptions{Variant: kit.Primary, Disabled: strings.TrimSpace(b.edit.Title) == ""}).Clicked() {
+		if kit.Button(c, "保存卡片", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save"), Disabled: strings.TrimSpace(b.edit.Title) == ""}).Clicked() {
 			_, err := cw.boardStore().Update(b.edit.ID, func(card *board.Card) {
 				card.Title, card.Body = strings.TrimSpace(b.edit.Title), strings.TrimSpace(b.edit.Body)
 			})
@@ -259,8 +266,10 @@ func (cw *ChatWindow) moveBoardCard(card board.Card, to string) {
 		cw.toastErrorDetail("移动卡片失败", err.Error())
 		return
 	}
+	sound.Play(sound.Select)
 	cw.refreshBoard()
 	if to == board.ColumnDone {
+		cw.board.celebrateRun++
 		cw.boardAutoRun()
 	}
 	cw.invalidate()
@@ -308,21 +317,29 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string, cards []board.Card
 		board.ColumnDone:   "完成",
 	}[col]
 	dotColor := k.TextMuted
+	colIcon := "clock"
 	switch col {
 	case board.ColumnDoing:
 		dotColor = k.Accent
+		colIcon = "play"
 	case board.ColumnReview:
 		dotColor = k.Warning
+		colIcon = "eye"
 	case board.ColumnDone:
 		dotColor = k.Success
+		colIcon = "circle-check"
 	}
 	mgo.Column(c).Key("boardcol:"+col).Grow(1).Basis(0).MinWidth(0).MinHeight(380).
 		Gap(u*2.5).Padding(u*3).Background(k.Surface).
 		Border(mtheme.BorderWidth, k.Border).Radius(mtheme.CardRadius).Children(func() {
 		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
-			mgo.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
+			icons.DrawKubai(c, colIcon, 16, dotColor, col != board.ColumnTodo, false).Shrink(0)
 			mgo.Text(c, label).FontWeight(600).FontSize(mcore.FontSize(c, mtheme.BodySize)).Grow(1)
-			uiTag(c, fmt.Sprintf("%d", len(cards)))
+			if col == board.ColumnDoing && len(cards) > 0 {
+				cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: fmt.Sprintf("%d", len(cards))}).AlignSelf(mgo.Center).Shrink(0)
+			} else {
+				uiTag(c, fmt.Sprintf("%d", len(cards)))
+			}
 		})
 		if len(cards) == 0 {
 			mgo.Column(c).Grow(1).FillWidth().AlignItems(mgo.Center).Justify(mgo.Center).
@@ -333,8 +350,10 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string, cards []board.Card
 		}
 		for _, card := range cards {
 			card := card
-			mgo.Column(c).Key("boardcard:"+card.ID).FillWidth().MinWidth(0).Gap(u*2).Padding(u*3).
-				Background(k.Background).Border(mtheme.BorderWidth, k.Border).Radius(mtheme.CardRadius).Children(func() {
+			item := mgo.Column(c).Key("boardcard:"+card.ID).FillWidth().MinWidth(0).Gap(u*2).Padding(u*3).
+				Background(k.Background).Radius(mtheme.CardRadius)
+			applyCardHoverGlow(item, k)
+			item.Children(func() {
 				mgo.Text(c, card.Title).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).MaxLines(2).Tooltip(card.Title)
 				if card.Workspace != "" || card.Agent != "" {
 					mgo.Text(c, workspaceTitle(card.Workspace)+" · "+agentLabel(card.Agent)).SingleLine().Ellipsis("…").FontSize(caption).TextColor(k.TextMuted).Tooltip(card.Workspace)
@@ -349,7 +368,7 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string, cards []board.Card
 					inlineBanner(c, mcore.SeverityError, "错误："+card.Error)
 				}
 				cardActionRow(c, func() {
-					if card.ConvID != "" && kit.Button(c, "查看", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if card.ConvID != "" && kit.Button(c, "查看", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("eye")}).Clicked() {
 						cw.openBoardCard(card)
 					}
 					switch col {
@@ -361,15 +380,15 @@ func (cw *ChatWindow) boardColumn(c *mgo.Context, col string, cards []board.Card
 						if kit.Button(c, "完成", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("check")}).Clicked() {
 							cw.moveBoardCard(card, board.ColumnDone)
 						}
-						if card.Error != "" && kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Secondary}).Tooltip("新建会话重新执行").Clicked() {
+						if card.Error != "" && kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Tooltip("新建会话重新执行").Clicked() {
 							cw.startBoardCard(card)
 						}
 					case board.ColumnDone:
-						if kit.Button(c, "重新打开", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+						if kit.Button(c, "重新打开", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
 							cw.moveBoardCard(card, board.ColumnTodo)
 						}
 					}
-					if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("pencil")}).Clicked() {
 						cw.board.edit, cw.board.editOpen = card, true
 					}
 					if cardDeleteButton(c, false).Clicked() {

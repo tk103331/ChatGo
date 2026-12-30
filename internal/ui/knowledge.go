@@ -6,6 +6,8 @@ import (
 
 	"chatgo/internal/kb"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -21,7 +23,7 @@ func (cw *ChatWindow) knowledgePage(c *mgo.Context) {
 	if cw.knowledge.loadErr != "" {
 		pageShell(c, "知识库", "", nil, func() {
 			inlineBanner(c, mcore.SeverityError, cw.knowledge.loadErr)
-			if kit.Button(c, "重新加载知识库", kit.ButtonOptions{Loading: cw.knowledge.basesBusy}).Clicked() {
+			if kit.Button(c, "重新加载知识库", kit.ButtonOptions{Icon: icons.Must("refresh-cw"), Loading: cw.knowledge.basesBusy}).Clicked() {
 				cw.reloadKnowledgeBases()
 			}
 		})
@@ -93,7 +95,7 @@ func (cw *ChatWindow) knowledgeCard(c *mgo.Context, b kb.KnowledgeBase) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	cardShell(c, "kb:"+b.ID, func() {
 		cardTitleRow(c, func() {
-			mgo.Icon(c, icons.Must("file-text")).Size(18, 18).TextColor(k.Text).Shrink(0)
+			icons.DrawKubai(c, "book-open", 19, k.Accent, true, false).Shrink(0)
 			cardTitle(c, b.Name)
 		})
 		desc := b.Description
@@ -106,14 +108,14 @@ func (cw *ChatWindow) knowledgeCard(c *mgo.Context, b kb.KnowledgeBase) {
 			uiTag(c, fmt.Sprintf("%d 分块", b.Chunks))
 		})
 		cardActionRow(c, func() {
-			if kit.Button(c, "管理", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "管理", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 				cw.selectKnowledgeBase(b.ID)
 			}
 			if kit.Button(c, "检索", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("search")}).Clicked() {
 				cw.setKnowledgeBase(b.ID)
 				cw.openKnowledgeSearch("")
 			}
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("pencil")}).Clicked() {
 				cw.setKnowledgeBase(b.ID)
 				cw.openKnowledgeEditor(b, true)
 			}
@@ -146,21 +148,25 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	cw.ensureKnowledgeDocs()
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).
+			Padding(0, 0, u*2, 0).BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
 			if kit.Button(c, "返回", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left")}).Clicked() {
 				cw.closeKnowledgeDetail()
 			}
+			icons.DrawKubaiBadge(c, "book-open", 32, 18, k.Accent, true, false)
 			mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 3).Children(func() {
-				mgo.Text(c, b.Name).
-					FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).
-					SingleLine().Ellipsis("…")
-				desc := b.Description
-				if desc == "" {
-					desc = fmt.Sprintf("%d 个文档 · %d 个分块", b.Docs, b.Chunks)
+				mgo.Row(c).AlignItems(mgo.Center).Gap(u).Children(func() {
+					mgo.Text(c, b.Name).
+						FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).
+						SingleLine().Ellipsis("…")
+					uiTag(c, fmt.Sprintf("%d 文档", b.Docs))
+					uiTag(c, fmt.Sprintf("%d 分块", b.Chunks))
+				})
+				if b.Description != "" {
+					mgo.Text(c, b.Description).TextColor(k.TextMuted).FontSize(caption).SingleLine().Ellipsis("…")
 				}
-				mgo.Text(c, desc).TextColor(k.TextMuted).FontSize(caption).SingleLine().Ellipsis("…")
 			})
-			if cw.knowledge.searched && kit.Button(c, "返回检索结果", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if cw.knowledge.searched && kit.Button(c, "返回检索结果", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left")}).Clicked() {
 				cw.knowledge.searchOpen = true
 			}
 			if kit.Button(c, "检索测试", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("search")}).Clicked() {
@@ -184,6 +190,9 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 				cw.reindexKnowledge()
 			}
 		})
+		if cw.knowledge.busy {
+			cfdbk.IndeterminateBar(c, "正在处理知识库索引").Height(2.5)
+		}
 		if cw.knowledge.status != "" {
 			color := k.TextMuted
 			if strings.Contains(cw.knowledge.status, "失败") {
@@ -193,7 +202,7 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 		}
 		if cw.knowledge.docsErr != "" {
 			mgo.Text(c, cw.knowledge.docsErr).TextColor(k.Danger).FontSize(caption)
-			if kit.Button(c, "重试加载文档", kit.ButtonOptions{}).Clicked() {
+			if kit.Button(c, "重试加载文档", kit.ButtonOptions{Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.reloadKnowledgeDocs()
 			}
 			return
@@ -218,8 +227,8 @@ func (cw *ChatWindow) knowledgeDetailPage(c *mgo.Context, b kb.KnowledgeBase) {
 func (cw *ChatWindow) knowledgeNoDocsState(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u).Children(func() {
-		mgo.Icon(c, icons.Must("folder")).Size(36, 36).TextColor(k.TextMuted)
+	mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 1.5).Children(func() {
+		icons.DrawKubaiBadge(c, "folder", 60, 32, k.Accent, true, false)
 		mgo.Text(c, "还没有导入文档").TextColor(k.TextMuted)
 		mgo.Text(c, "用上面的按钮添加文件、目录或粘贴文本").
 			TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
@@ -307,8 +316,8 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	doc, ok := cw.currentKnowledgeDoc()
 	if !ok {
-		mgo.Column(c).Grow(1).MinWidth(0).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u).Children(func() {
-			mgo.Icon(c, icons.Must("file-text")).Size(36, 36).TextColor(k.TextMuted)
+		mgo.Column(c).Grow(1).MinWidth(0).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 1.5).Children(func() {
+			icons.DrawKubaiBadge(c, "file-text", 60, 32, k.Accent, true, false)
 			mgo.Text(c, "从左侧选择一个文件查看分块").TextColor(k.TextMuted)
 		})
 		return
@@ -336,7 +345,7 @@ func (cw *ChatWindow) knowledgeChunkList(c *mgo.Context) {
 		})
 		if cw.knowledge.chunksErr != "" {
 			mgo.Text(c, cw.knowledge.chunksErr).TextColor(k.Danger).FontSize(caption)
-			if kit.Button(c, "重试加载分块", kit.ButtonOptions{}).Clicked() {
+			if kit.Button(c, "重试加载分块", kit.ButtonOptions{Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.reloadKnowledgeChunks()
 			}
 			return
@@ -416,12 +425,13 @@ func (cw *ChatWindow) knowledgeEditorDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.knowledge.editorOpen, kit.DialogOptions{
 		Title: title,
+		Icon:  "book-open",
 		Width: 460,
 		Actions: func() {
 			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cw.knowledge.editorOpen = false
 			}
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveKnowledgeBase()
 			}
 		},
@@ -443,6 +453,7 @@ func (cw *ChatWindow) knowledgePasteDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.knowledge.pasteOpen, kit.DialogOptions{
 		Title:          "粘贴文本",
+		Icon:           "file-text",
 		KeepOnBackdrop: true, KeepOnEscape: cw.knowledge.busy, HideClose: cw.knowledge.busy,
 		Description: "文本会按标题与段落切分后建立索引。",
 		Width:       620,
@@ -450,7 +461,7 @@ func (cw *ChatWindow) knowledgePasteDialog(c *mgo.Context) {
 			if kit.Button(c, "取消", kit.ButtonOptions{Disabled: cw.knowledge.busy, Variant: kit.Ghost}).Clicked() {
 				cw.knowledge.pasteOpen = false
 			}
-			if kit.Button(c, "导入", kit.ButtonOptions{Loading: cw.knowledge.busy, Disabled: strings.TrimSpace(cw.knowledge.pasteText) == "", Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "导入", kit.ButtonOptions{Icon: icons.Must("arrow-down"), Loading: cw.knowledge.busy, Disabled: strings.TrimSpace(cw.knowledge.pasteText) == "", Variant: kit.Primary}).Clicked() {
 				cw.importKnowledgeText()
 			}
 		},
@@ -483,16 +494,17 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.knowledge.searchOpen, kit.DialogOptions{
 		Title:       "检索测试 · " + scope,
+		Icon:        "search",
 		Description: "查看一个问题会命中哪些片段，以及它们的 BM25 得分。",
 		Width:       680,
 		Actions: func() {
 			s := &cw.knowledge
 			if s.searchPage > 0 || s.searchMore {
-				if kit.Button(c, "上一页", kit.ButtonOptions{Variant: kit.Ghost, Disabled: s.searchBusy || s.searchPage == 0}).Clicked() {
+				if kit.Button(c, "上一页", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left"), Disabled: s.searchBusy || s.searchPage == 0}).Clicked() {
 					cw.searchKnowledgePage(b, s.searchPage-1)
 				}
 				mgo.Text(c, fmt.Sprintf("第 %d 页", s.searchPage+1)).FontSize(caption)
-				if kit.Button(c, "下一页", kit.ButtonOptions{Variant: kit.Ghost, Disabled: s.searchBusy || !s.searchMore}).Clicked() {
+				if kit.Button(c, "下一页", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-right"), Disabled: s.searchBusy || !s.searchMore}).Clicked() {
 					cw.searchKnowledgePage(b, s.searchPage+1)
 				}
 				mgo.Spacer(c)
@@ -506,7 +518,7 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 			if cw.knowledge.searchDoc != "" {
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 					agentTag(c, "仅此文件")
-					if kit.Button(c, "改为检索整个知识库", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					if kit.Button(c, "改为检索整个知识库", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("search")}).Clicked() {
 						cw.openKnowledgeSearch("")
 						cw.runKnowledgeSearch(b)
 					}
@@ -530,16 +542,23 @@ func (cw *ChatWindow) knowledgeSearchDialog(c *mgo.Context) {
 			})
 			switch {
 			case cw.knowledge.searchBusy:
+				cfdbk.IndeterminateBar(c, "正在检索").Height(2.5)
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
-					mgo.Text(c, "正在检索…").TextColor(k.TextMuted).FontSize(caption)
+					cfdbk.DotsLoader(c, "正在检索")
+					cmotion.TextShimmer(c, "正在检索…").FontSize(caption)
 				})
 			case cw.knowledge.searchErr != "":
-				mgo.Text(c, cw.knowledge.searchErr).TextColor(k.Danger).FontSize(caption)
+				inlineBanner(c, mcore.SeverityError, cw.knowledge.searchErr)
 			case !cw.knowledge.searched:
-				mgo.Text(c, "尚未检索").TextColor(k.TextMuted).FontSize(caption)
+				mgo.Column(c).FillWidth().Padding(u*3, 0).Gap(u).AlignItems(mgo.Center).Children(func() {
+					icons.DrawKubaiBadge(c, "search", 40, 22, k.Accent, true, false)
+					mgo.Text(c, "尚未检索").TextColor(k.TextMuted).FontSize(caption)
+				})
 			case len(cw.knowledge.results) == 0:
-				mgo.Text(c, "没有匹配的内容").TextColor(k.TextMuted).FontSize(caption)
+				mgo.Column(c).FillWidth().Padding(u*3, 0).Gap(u).AlignItems(mgo.Center).Children(func() {
+					icons.DrawKubaiBadge(c, "search", 40, 22, k.TextMuted, false, false)
+					mgo.Text(c, "没有匹配的内容").TextColor(k.TextMuted).FontSize(caption)
+				})
 			default:
 				first := cw.knowledge.searchPage * knowledgePageSize
 				mgo.Text(c, fmt.Sprintf("匹配片段 %d–%d", first+1, first+len(cw.knowledge.results))).
@@ -572,7 +591,7 @@ func (cw *ChatWindow) knowledgeResultCard(c *mgo.Context, i int, r kb.Result) {
 			mgo.Text(c, head).FontSize(caption).TextColor(k.TextMuted).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(r.Path)
 			mgo.Text(c, fmt.Sprintf("%.2f", r.Score)).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-			if kit.Button(c, "定位原文", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "定位原文", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("eye")}).Clicked() {
 				cw.locateKnowledgeResult(r)
 			}
 			if mcore.IconAction(c, icons.Must("copy"), "复制片段").Tooltip("复制完整片段").Clicked() {
@@ -586,10 +605,12 @@ func (cw *ChatWindow) knowledgeResultCard(c *mgo.Context, i int, r kb.Result) {
 
 // knowledgeLoadingState fills the page body while a store read is running.
 func (cw *ChatWindow) knowledgeLoadingState(c *mgo.Context, label string) {
-	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Column(c).Grow(1).MinHeight(0).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 2).Children(func() {
-		mcore.Spinner(c, mcore.SpinnerOptions{Size: 24})
-		mgo.Text(c, label).TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+	mgo.Column(c).Grow(1).FillWidth().MinHeight(0).Gap(u * 2).Padding(u * 2).Children(func() {
+		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+			cfdbk.DotsLoader(c, label)
+			cmotion.TextShimmer(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		})
+		cfdbk.SkeletonList(c, 4)
 	})
 }

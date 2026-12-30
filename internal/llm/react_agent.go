@@ -18,10 +18,11 @@ import (
 
 // ReactClient wraps a React Agent for tool-enabled conversations
 type ReactClient struct {
-	agent  *react.Agent
-	model  model.ToolCallingChatModel
-	tools  *compose.ToolsNodeConfig
-	config *ReactAgentConfig
+	agent   *react.Agent
+	model   model.ToolCallingChatModel
+	tools   *compose.ToolsNodeConfig
+	config  *ReactAgentConfig
+	maxStep int
 	// mws rewrites request messages, streamed deltas and the final response.
 	mws MiddlewareChain
 	// provider and model identify this client to middleware matching.
@@ -350,6 +351,9 @@ func createReactClientWithTools(ctx context.Context, toolableModel model.ToolCal
 			cfg.ToolReturnDirectly = agentConfig.ToolReturnDirectly
 		}
 	}
+	if cfg.MaxStep <= 0 {
+		cfg.MaxStep = config.DefaultReactAgentMaxStep
+	}
 	cfg.MessageModifier = func(ctx context.Context, input []*schema.Message) []*schema.Message {
 		msgs := input
 		if baseModifier != nil {
@@ -370,11 +374,12 @@ func createReactClientWithTools(ctx context.Context, toolableModel model.ToolCal
 	}
 
 	return &ReactClient{
-		agent:  agent,
-		model:  toolableModel,
-		tools:  toolsConfig,
-		config: agentConfig,
-		mws:    mws,
+		agent:   agent,
+		model:   toolableModel,
+		tools:   toolsConfig,
+		config:  agentConfig,
+		maxStep: cfg.MaxStep,
+		mws:     mws,
 	}, nil
 }
 
@@ -446,7 +451,7 @@ func (c *ReactClient) chatWithStream(ctx context.Context, messages []*schema.Mes
 	// Create stream reader
 	streamReader, err := c.agent.Stream(ctx, messages)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create stream: %w", err)
+		return nil, c.wrapRunError("failed to create stream", err)
 	}
 
 	defer streamReader.Close()
@@ -490,7 +495,7 @@ func (c *ReactClient) chatWithoutStream(ctx context.Context, messages []*schema.
 	// Generate response
 	response, err := c.agent.Generate(ctx, messages)
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate response: %w", err)
+		return nil, c.wrapRunError("failed to generate response", err)
 	}
 
 	content := ""
@@ -505,4 +510,21 @@ func (c *ReactClient) chatWithoutStream(ctx context.Context, messages []*schema.
 	}
 
 	return newChatResponse(content, reasoning, usage), nil
+}
+
+// wrapRunError turns Eino's opaque "[GraphRunError] exceeds max steps" into an
+// actionable message showing the configured step budget and how to raise it.
+func (c *ReactClient) wrapRunError(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(err.Error(), "exceeds max steps") {
+		steps := c.maxStep
+		if steps <= 0 {
+			steps = config.DefaultReactAgentMaxStep
+		}
+		rounds := max(1, (steps-2)/2)
+		return fmt.Errorf("已达到单轮最大工具调用步数上限（%d 步，约 %d 轮工具调用），任务提前中止。可在「设置 → 工具 → 执行步数上限」中调高步数，或发送「继续」让 Agent 接着完成", steps, rounds)
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
 }

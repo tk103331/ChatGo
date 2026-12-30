@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/kit"
@@ -58,13 +60,38 @@ func composer(c *mgo.Context, value *string, opts composerOptions) kit.InputResu
 		}
 		frame.Padding(u*3, u*4).Shadow(0, 3, 12, 0, mgo.RGBA(0, 0, 0, 0.07))
 	}
+	focused := r.Input.Focused()
 	switch {
-	case r.Input.Focused():
+	case focused:
 		border = k.Focus
 	case frame.Hovered():
-		border = k.Border.Mix(k.Text, 0.35)
+		border = k.Border.Mix(k.Accent, 0.45)
 	}
 	frame.Radius(radius).Background(bg).Border(mtheme.BorderWidth, border).Transition(mcore.ColorFade)
+	if focused {
+		frame.Shadow(0, 4, 18, 0, k.Accent.Alpha(0.14))
+	}
+	if (opts.Start || focused) && !c.Preferences().ReduceMotion {
+		phase := frame.Loop("chatgo.composer.shine", 3600*time.Millisecond, mgo.Linear)
+		mid := -0.2 + 1.4*phase
+		const halfW float32 = 0.16
+		clamp := func(v float32) float32 { return min(max(v, 0), 1) }
+		base := border
+		glint := k.Accent
+		if focused {
+			glint = k.Accent.Mix(k.Success, 0.35)
+		}
+		frame.BorderLinearGradient(mgo.LinearGradient{
+			Angle: 120,
+			Stops: []mgo.GradientStop{
+				{Color: base, At: 0},
+				{Color: base, At: clamp(mid - halfW)},
+				{Color: glint, At: clamp(mid)},
+				{Color: base, At: clamp(mid + halfW)},
+				{Color: base, At: 1},
+			},
+		})
+	}
 	frame.DrawOver(func(p *mgo.Painter, rect mgo.Rect) {
 		if r.Input.FocusVisible() {
 			p.FocusRing(rect, [4]float32{radius, radius, radius, radius})

@@ -232,7 +232,7 @@ func (cw *ChatWindow) centerEditorBody(c *mgo.Context, tab *centerTab) {
 			if tab.dirty() {
 				mgo.Text(c, "未保存").FontSize(caption).TextColor(k.Accent).Shrink(0)
 			}
-			if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "重新加载", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.reloadEditorTab(tab)
 			}
 			save := kit.Button(c, "保存", kit.ButtonOptions{

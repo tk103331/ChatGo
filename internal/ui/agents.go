@@ -124,17 +124,17 @@ func (cw *ChatWindow) agentCard(c *mgo.Context, i int) {
 			}
 		})
 		cardActionRow(c, func() {
-			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary}).Tooltip("在新会话中使用，不自动发送").Clicked() {
+			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("play")}).Tooltip("在新会话中使用，不自动发送").Clicked() {
 				cw.startNewChat()
 				cw.pickCreateAgent("agent:" + a.Name)
 			}
 			if a.Source == "" {
-				if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("pencil")}).Clicked() {
 					cw.loadAgentForm(i)
 					cw.agentEditorOpen = true
 				}
 			}
-			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("copy")}).Clicked() {
 				cw.loadAgentForm(i)
 				cw.agentForm.editing = -1
 				name := a.Name + " 副本"
@@ -179,18 +179,20 @@ func (cw *ChatWindow) agentEditor(c *mgo.Context) {
 		title = "编辑 Agent"
 	}
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).
+			Padding(0, 0, u*2, 0).BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
 			if kit.Button(c, "返回", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left")}).Clicked() {
 				cw.agentEditorOpen = false
 			}
+			icons.DrawKubaiBadge(c, "bot", 30, 17, k.Accent, true, false)
 			mgo.Text(c, title).
 				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				if cw.saveAgent() {
 					cw.agentEditorOpen = false
 				}
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Disabled: f.editing < 0}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash"), Disabled: f.editing < 0}).Clicked() {
 				cw.deleteAgent()
 			}
 		})
@@ -200,6 +202,10 @@ func (cw *ChatWindow) agentEditor(c *mgo.Context) {
 					mgo.Column(c).Shrink(0).Gap(u).AlignItems(mgo.Center).Children(func() {
 						cw.agentFormPreviewMark(c, f, 56)
 						mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+							cw.kubaiIconPickerButton(c, "agent", f.icon, func(ref string) {
+								f.icon = ref
+								f.avatarSeed = ""
+							})
 							if mcore.IconAction(c, icons.Must("image"), "选择图片").Tooltip("选择图片").Clicked() {
 								cw.pickIconFile(func(path string) {
 									f.icon = path
@@ -222,6 +228,11 @@ func (cw *ChatWindow) agentEditor(c *mgo.Context) {
 								}
 							}
 						})
+						if _, ok := icons.ParseKubaiRef(f.icon); ok {
+							mgo.Text(c, agentIconDisplayLabel(f.icon)).
+								FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+								TextColor(k.TextMuted).SingleLine()
+						}
 					})
 					mgo.Column(c).Grow(1).MinWidth(0).Gap(u * 2).Children(func() {
 						kit.TextInput(c, &f.name, kit.TextInputOptions{Label: "名称", Placeholder: "Agent 名称"})
@@ -234,7 +245,7 @@ func (cw *ChatWindow) agentEditor(c *mgo.Context) {
 				mgo.Row(c).Gap(u).AlignItems(mgo.End).Children(func() {
 					in := kit.TextInput(c, &f.workspace, kit.TextInputOptions{Label: "工作目录", Placeholder: "留空使用当前项目"})
 					in.Element.Grow(1)
-					if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 						cw.pickDirectory("选择工作目录", func(path string) { f.workspace = path })
 					}
 				})
@@ -317,11 +328,16 @@ func agentSeed(a config.AgentDef) string {
 	return a.Name
 }
 
-// agentMark draws an agent's mark: a configured icon file, else its generated
-// avatar.
+// agentMark draws an agent's mark: a configured Kubai icon or icon file, else
+// its generated avatar.
 func (cw *ChatWindow) agentMark(c *mgo.Context, a config.AgentDef, size float32) {
-	if a.Icon != "" && drawIconImage(c, cw.loadIconImage(a.Icon), size) {
-		return
+	if a.Icon != "" {
+		if icons.DrawKubaiAgentIcon(c, a.Icon, size, mcore.Tokens(c).Accent, false) {
+			return
+		}
+		if drawIconImage(c, cw.loadIconImage(a.Icon), size) {
+			return
+		}
 	}
 	if bmp := cw.agentBitmap(agentSeed(a)); bmp != nil {
 		mgo.Image(c, bmp).Size(size, size).Shrink(0)
@@ -341,8 +357,13 @@ func (cw *ChatWindow) agentMarkByName(c *mgo.Context, name string, size float32)
 
 // agentFormPreviewMark draws the mark an agent form currently describes.
 func (cw *ChatWindow) agentFormPreviewMark(c *mgo.Context, f *agentForm, size float32) {
-	if f.icon != "" && drawIconImage(c, cw.loadIconImage(f.icon), size) {
-		return
+	if f.icon != "" {
+		if icons.DrawKubaiAgentIcon(c, f.icon, size, mcore.Tokens(c).Accent, false) {
+			return
+		}
+		if drawIconImage(c, cw.loadIconImage(f.icon), size) {
+			return
+		}
 	}
 	seed := strings.TrimSpace(f.avatarSeed)
 	if seed == "" {

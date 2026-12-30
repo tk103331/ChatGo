@@ -14,6 +14,8 @@ import (
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	ctypo "github.com/ELY-Open-Source/CrychicUI/typography"
 	mgo "github.com/egoist/mygo/ui"
 )
 
@@ -40,12 +42,24 @@ func (qp *quickPanel) view(c *mgo.Context) {
 }
 
 // panelFrame paints the floating surface the window draws over transparency.
+// Radius matches the native panel window's CornerRadius so borders align cleanly.
 func (qp *quickPanel) panelFrame(c *mgo.Context) mgo.Element {
 	k := mcore.Tokens(c)
 	return mgo.Column(c).Key(fmt.Sprintf("quick:%d:%d", qp.seq, qp.mode)).Fill().
 		Background(k.Background).
-		Radius(mtheme.PopupRadius).
-		Border(mtheme.BorderWidth, k.Border)
+		Radius(quickPanelRadius).
+		Border(mtheme.BorderWidth, k.Border.Mix(k.Accent, 0.24))
+}
+
+func quickBrandBadge(c *mgo.Context) {
+	k := mcore.Tokens(c)
+	mgo.Box(c).Size(24, 24).Radius(8).Shrink(0).
+		Background(k.Accent.Alpha(0.12)).
+		Border(mtheme.BorderWidth, k.Accent.Alpha(0.18)).
+		Justify(mgo.Center).AlignItems(mgo.Center).
+		Children(func() {
+			mgo.Icon(c, assets.BrandMark()).Size(13, 13).TextColor(k.Accent)
+		})
 }
 
 // bar is the compact strip that appears next to a selection.
@@ -53,16 +67,39 @@ func (qp *quickPanel) bar(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	root := qp.panelFrame(c).Padding(u*1.5, u*2.5).Children(func() {
-		mgo.Row(c).Fill().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-			mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent).Shrink(0)
-			mgo.Text(c, qp.quoteCount()).FontSize(caption).TextColor(k.TextMuted).Shrink(0)
-			mgo.Text(c, quotePreview(qp.selection.Text)).FontSize(caption).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if kit.Button(c, "提问", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+	root := qp.panelFrame(c).Padding(0, u*1.8, 0, u*2).Children(func() {
+		mgo.Row(c).Fill().Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
+			// Clicking anywhere on the excerpt opens the composer as well.
+			preview := mgo.ButtonBase(c).Label("引用预览").Tooltip("点击向 ChatGo 提问").
+				Grow(1).MinWidth(0).Height(32).Radius(10).
+				Padding(0, u*1.5, 0, u*0.8).Gap(u * 1.8).
+				AlignItems(mgo.Center).Cursor(mgo.CursorPointer).FocusRing(false).
+				Transition(mcore.ColorFade)
+			if preview.Hovered() {
+				preview.Background(k.Surface)
+			}
+			preview.Children(func() {
+				quickBrandBadge(c)
+				mgo.Box(c).Padding(1.5, 6).Radius(999).Shrink(0).
+					Background(k.Surface).Border(mtheme.BorderWidth, k.Border.Alpha(0.7)).
+					Children(func() {
+						mgo.Text(c, qp.quoteCount()).FontSize(max(10, caption-1)).
+							FontWeight(500).TextColor(k.TextMuted).SingleLine()
+					})
+				mgo.Text(c, quotePreview(qp.selection.Text)).FontSize(caption).
+					TextColor(k.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			})
+			if preview.Clicked() {
 				qp.showCompose()
 			}
-			if mcore.IconAction(c, icons.Must("x"), "关闭").Clicked() {
-				qp.hide()
+
+			ask := kit.Button(c, "提问", kit.ButtonOptions{
+				Variant: kit.Primary,
+				Icon:    icons.Must("send"),
+			})
+			ask.Height(28).Radius(999).Padding(0, u*2.5).Shrink(0)
+			if ask.Clicked() {
+				qp.showCompose()
 			}
 		})
 	})
@@ -77,7 +114,7 @@ func (qp *quickPanel) compose(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	qp.panelFrame(c).Padding(u*2, u*3).Gap(u * 2).Justify(mgo.SpaceBetween).Children(func() {
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-			mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent).Shrink(0)
+			quickBrandBadge(c)
 			qp.agentPicker(c)
 			if mcore.IconAction(c, icons.Must("maximize"), "进入主程序").Tooltip("进入主程序").Clicked() {
 				qp.enterMain()
@@ -124,17 +161,16 @@ func (qp *quickPanel) compose(c *mgo.Context) {
 
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			qp.workspacePicker(c)
-			if qp.workspace != "" && mcore.IconAction(c, icons.Must("x"), "清除项目").Tooltip("清除项目").Clicked() {
-				qp.setWorkspace("")
-			}
-			if mcore.IconAction(c, icons.Must("plus"), "选择项目").Tooltip("浏览其他目录").Clicked() {
-				qp.pickWorkspace()
-			}
 			mgo.Spacer(c)
 			if qp.problem != "" {
 				mgo.Text(c, qp.problem).FontSize(caption).TextColor(k.Danger).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(qp.problem)
 			} else {
-				mgo.Text(c, "Enter 发送 · Shift+Enter 换行").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
+					ctypo.Kbd(c, "Enter", false)
+					mgo.Text(c, "发送").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+					ctypo.Kbd(c, "Shift+Enter", false)
+					mgo.Text(c, "换行").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+				})
 			}
 		})
 	})
@@ -176,7 +212,7 @@ func (qp *quickPanel) agentPicker(c *mgo.Context) {
 	}
 	current := qp.agent
 	pick := kit.SearchSelect(c, &current, opts, kit.SearchSelectOptions[string]{
-		Label: "搜索 Agent", SearchPlaceholder: "搜索 Agent", IconOnly: true, Icon: icons.Must("search"), EnterSelectsChoice: true,
+		Label: "选择 Agent", SearchPlaceholder: "搜索 Agent", IconOnly: true, Icon: icons.Must("chevron-down"), EnterSelectsChoice: true,
 	})
 	if pick.Changed() {
 		qp.setAgent(current)
@@ -244,15 +280,34 @@ func (qp *quickPanel) quoteRow(c *mgo.Context) {
 }
 
 // Keep linked worktrees distinct and include a captured directory even when
-// it hasn't been used in the main window yet.
+// it hasn't been used in the main window yet. Add and clear project actions
+// sit inside the dropdown with distinct icons so the footer stays uncluttered.
 func (qp *quickPanel) workspacePicker(c *mgo.Context) {
-	choices := []kit.SearchSelectOption[string]{{Label: "无项目"}}
+	choices := []kit.SearchSelectOption[string]{
+		{Value: projectAddSentinel, Label: "新增项目", Tooltip: "浏览并添加本地目录", Leading: projectActionLeading(c, "add")},
+	}
+	if qp.workspace != "" {
+		choices = append(choices, kit.SearchSelectOption[string]{
+			Value: "", Label: "清除项目", Tooltip: "不使用项目目录", Leading: projectActionLeading(c, "clear"),
+		})
+	} else {
+		choices = append(choices, kit.SearchSelectOption[string]{
+			Value: "", Label: "无项目", Leading: projectActionLeading(c, "none"),
+		})
+	}
 	workspaces := qp.cw.workspaces()
 	if qp.workspace != "" && !containsStr(workspaces, qp.workspace) {
 		workspaces = append([]string{qp.workspace}, workspaces...)
 	}
 	for _, dir := range workspaces {
-		choices = append(choices, kit.SearchSelectOption[string]{Value: dir, Label: workspaceTitle(dir), Note: dir})
+		iconKind := "dir"
+		if qp.cw.convGitProject(dir) != nil {
+			iconKind = "git"
+		}
+		choices = append(choices, kit.SearchSelectOption[string]{
+			Value: dir, Label: workspaceTitle(dir), SearchText: dir, Tooltip: dir,
+			Leading: projectActionLeading(c, iconKind),
+		})
 	}
 	current := qp.workspace
 	sel := kit.SearchSelect(c, &current, choices, kit.SearchSelectOptions[string]{
@@ -267,7 +322,11 @@ func (qp *quickPanel) workspacePicker(c *mgo.Context) {
 		sel.Element.Tooltip(qp.workspace)
 	}
 	if sel.Changed() {
-		qp.setWorkspace(current)
+		if current == projectAddSentinel {
+			qp.pickWorkspace()
+		} else {
+			qp.setWorkspace(current)
+		}
 	} else if sel.Closed {
 		qp.focusInput = true
 		c.Invalidate()
@@ -326,7 +385,7 @@ func (qp *quickPanel) running(c *mgo.Context) {
 			mgo.Text(c, quickTaskSummary(task.Prompt)).FontSize(caption).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if busy {
-				mcore.Spinner(c, mcore.SpinnerOptions{Size: 12})
+				cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: "生成中"}).AlignSelf(mgo.Center).Shrink(0)
 			}
 			if hasReply {
 				until := mgo.Local(frame, "copied", func() time.Time { return time.Time{} })
@@ -358,6 +417,10 @@ func (qp *quickPanel) running(c *mgo.Context) {
 			}
 		})
 
+		if busy {
+			cfdbk.IndeterminateBar(c, "正在生成回复").Height(2.5)
+		}
+
 		// Follow a streaming answer until the reader scrolls up. Reasoning
 		// and the answer have independent positions when one replaces the other.
 		scroll := mgo.Local(frame, hasReply, func() mgo.ScrollState { return mgo.ScrollState{} })
@@ -387,18 +450,18 @@ func (qp *quickPanel) running(c *mgo.Context) {
 				c.Invalidate()
 			}
 			if busy {
-				if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+				if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("square")}).Clicked() {
 					task.stop(qp.cw)
 				}
 			} else if quickTaskRetryable(qp.cw, task) {
-				if task.Conv != nil && kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if task.Conv != nil && kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("external-link")}).Clicked() {
 					qp.openInMain()
 				}
-				if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+				if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("refresh-cw")}).Clicked() {
 					qp.retryTask()
 				}
 			} else if task.Conv != nil {
-				if kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+				if kit.Button(c, "在主窗口打开", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("external-link")}).Clicked() {
 					qp.openInMain()
 				}
 			} else if kit.Button(c, "关闭", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {

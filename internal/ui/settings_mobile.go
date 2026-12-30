@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/relayclient"
@@ -71,20 +72,23 @@ func (cw *ChatWindow) mobileTab(c *mgo.Context) {
 					mgo.Text(c, "有未保存的修改").FontSize(small).TextColor(k.TextMuted)
 				}
 
-				color := k.TextMuted
-				label := "未连接"
+				connState := cfdbk.Offline
 				switch info.State {
 				case relayclient.StateConnected:
-					color, label = k.Success, "已连接"
+					connState = cfdbk.Online
 				case relayclient.StateConnecting:
-					color, label = k.Warning, "连接中"
+					connState = cfdbk.Reconnecting
 				}
-				if info.Err != "" {
-					color, label = k.Danger, "连接失败"
-				}
-				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					mgo.Box(c).Size(u*2, u*2).Shrink(0).Radius(u).Background(color)
-					mgo.Text(c, label).FontWeight(600)
+				mgo.Row(c).Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
+					if info.Err != "" {
+						uiToneTag(c, "连接失败", k.Danger)
+					} else {
+						cfdbk.ConnectionStatus(c, connState, cfdbk.ConnectionStatusOptions{
+							Online:       "已连接",
+							Reconnecting: "连接中",
+							Offline:      "未连接",
+						})
+					}
 					if info.URL != "" {
 						mgo.Text(c, info.URL).Font(mtheme.MonoFont).FontSize(small).TextColor(k.TextMuted).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

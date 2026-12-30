@@ -11,6 +11,7 @@ import (
 
 	"chatgo/internal/config"
 	"chatgo/internal/plugin"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -101,7 +102,7 @@ func (cw *ChatWindow) providerPluginSuggestions(c *mgo.Context) {
 				mgo.Text(c, line).FontSize(caption).TextColor(k.TextMuted).
 					SingleLine().Ellipsis("…")
 			})
-			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 				if cw.addProviderPreset(entry) {
 					cw.toast("已添加模型："+entry.Name, mcore.SeveritySuccess)
 					cw.invalidate()

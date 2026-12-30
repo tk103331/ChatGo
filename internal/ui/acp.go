@@ -3,7 +3,6 @@ package ui
 import (
 	_ "embed"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -129,10 +128,10 @@ func (cw *ChatWindow) acpFormFields(c *mgo.Context) {
 		// before saving.
 		cw.acpVersionRow(c, f)
 		mgo.Row(c).Grow(0).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveACP()
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 				cw.deleteACP()
 			}
 		})
@@ -149,6 +148,10 @@ func (cw *ChatWindow) acpFormIconRow(c *mgo.Context) {
 		cw.acpFormPreviewIcon(c, f, 48)
 		mgo.Column(c).Grow(1).MinWidth(0).Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+				cw.kubaiIconPickerButton(c, "acp", f.icon, func(ref string) {
+					f.icon = ref
+					f.avatarSeed = ""
+				})
 				if mcore.IconAction(c, icons.Must("image"), "选择图标").Tooltip("选择图标").Clicked() {
 					cw.pickIconFile(func(path string) {
 						f.icon = path
@@ -171,7 +174,7 @@ func (cw *ChatWindow) acpFormIconRow(c *mgo.Context) {
 					}
 				}
 				if f.icon != "" {
-					mgo.Text(c, filepath.Base(f.icon)).FontSize(caption).TextColor(k.TextMuted).
+					mgo.Text(c, agentIconDisplayLabel(f.icon)).FontSize(caption).TextColor(k.TextMuted).
 						SingleLine().Ellipsis("…").Tooltip(f.icon)
 				}
 			})
@@ -181,8 +184,13 @@ func (cw *ChatWindow) acpFormIconRow(c *mgo.Context) {
 
 // acpFormPreviewIcon draws the icon a form currently describes, before saving.
 func (cw *ChatWindow) acpFormPreviewIcon(c *mgo.Context, f *acpForm, size float32) {
-	if f.icon != "" && drawIconImage(c, cw.loadIconImage(f.icon), size) {
-		return
+	if f.icon != "" {
+		if icons.DrawKubaiAgentIcon(c, f.icon, size, mcore.Tokens(c).Accent, false) {
+			return
+		}
+		if drawIconImage(c, cw.loadIconImage(f.icon), size) {
+			return
+		}
 	}
 	if f.avatarSeed != "" {
 		if bmp := cw.agentBitmap(f.avatarSeed); bmp != nil {
@@ -193,7 +201,7 @@ func (cw *ChatWindow) acpFormPreviewIcon(c *mgo.Context, f *acpForm, size float3
 	if acpIcon(c, f.name, size, size) {
 		return
 	}
-	mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).Shrink(0).TextColor(mcore.Tokens(c).Accent)
+	icons.DrawKubai(c, chatAgentIcon, size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 }
 
 // pickIconFile opens a native image chooser and hands the path to cb.
@@ -324,7 +332,7 @@ func (cw *ChatWindow) acpPluginSuggestions(c *mgo.Context) {
 				mgo.Text(c, entry.Plugin+" · "+entry.Command).FontSize(caption).TextColor(k.TextMuted).
 					SingleLine().Ellipsis("…")
 			})
-			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 				if cw.addACPPreset(entry) {
 					cw.toast("已添加 ACP："+entry.Name, mcore.SeveritySuccess)
 					cw.invalidate()

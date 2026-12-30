@@ -21,6 +21,8 @@ import (
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 )
 
@@ -410,6 +412,7 @@ func (cw *ChatWindow) acpRegistryDialog(c *mgo.Context) {
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	kit.Dialog(c, &cw.acpReg.open, kit.DialogOptions{
 		Title: "从 ACP Registry 添加",
+		Icon:  "bot",
 		Width: 680,
 		// The description, the search field and the refresh action pin above
 		// the scrolling list, so a long list never buries them.
@@ -446,17 +449,24 @@ func (cw *ChatWindow) acpRegistryDialog(c *mgo.Context) {
 	}, func() {
 		if cw.acpReg.loading && len(cw.acpReg.agents) == 0 {
 			mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u).Padding(u * 4).Children(func() {
-				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
-					mgo.Text(c, "正在获取 ACP Registry…").FontSize(small).TextColor(k.TextMuted)
+				mgo.Column(c).FillWidth().Gap(u * 2).Padding(u * 2).Children(func() {
+					if c.Preferences().ReduceMotion {
+						mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+							mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
+							mgo.Text(c, "正在获取 ACP Registry…").FontSize(small).TextColor(k.TextMuted)
+						})
+					} else {
+						cmotion.TextShimmer(c, "正在获取 ACP Registry…").FontSize(small)
+						cfdbk.SkeletonList(c, 4)
+					}
 				})
 			})
 			return
 		}
 		entries := cw.acpRegistryMatches()
 		if len(entries) == 0 {
-			mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u).Padding(u * 3).Children(func() {
-				mgo.Icon(c, icons.Must("search")).Size(28, 28).TextColor(k.TextMuted)
+			mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Padding(u * 3).Children(func() {
+				icons.DrawKubaiBadge(c, "search", 56, 30, k.Accent, true, false)
 				if cw.acpReg.query != "" {
 					mgo.Text(c, "没有匹配的 Agent").FontSize(small).TextColor(k.Text)
 				} else {
@@ -547,11 +557,11 @@ func (cw *ChatWindow) acpRegistryRow(c *mgo.Context, a acpregistry.Agent) {
 				case cw.acpRegistryAdded(a):
 					mgo.Text(c, "已添加").FontSize(small).TextColor(k.TextMuted)
 				case a.SupportsRuntime():
-					if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 						cw.addACPRegistryAgent(a)
 					}
 				case a.SupportsBinary(runtime.GOOS, runtime.GOARCH):
-					if kit.Button(c, "安装", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "安装", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("arrow-down")}).Clicked() {
 						cw.installACPRegistryBinary(a)
 					}
 				default:
@@ -607,7 +617,7 @@ func (cw *ChatWindow) acpRegistryDetail(c *mgo.Context, a acpregistry.Agent) {
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if !cw.acpRegistryAdded(a) && cw.acpReg.installing == "" &&
 						a.SupportsBinary(runtime.GOOS, runtime.GOARCH) {
-						if kit.Button(c, "安装二进制", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+						if kit.Button(c, "安装二进制", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("arrow-down")}).Clicked() {
 							cw.installACPRegistryBinary(a)
 						}
 					}

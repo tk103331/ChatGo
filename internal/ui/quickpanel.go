@@ -19,11 +19,12 @@ import (
 
 // The selection strip, composer and result share one floating window.
 const (
-	quickBarWidth      = 380
-	quickBarHeight     = 52
+	quickBarWidth      = 384
+	quickBarHeight     = 44
 	quickPanelWidth    = 480
 	quickPanelHeight   = 280
 	quickRunningHeight = 300
+	quickPanelRadius   = 16
 	quickQuoteLimit    = 6000
 )
 
@@ -100,6 +101,7 @@ func (qp *quickPanel) create() {
 		Hidden:        true,
 		Frameless:     true,
 		Transparent:   true,
+		CornerRadius:  quickPanelRadius,
 		DisableResize: true,
 		SkipTaskbar:   true,
 		Width:         quickPanelWidth,
@@ -677,7 +679,7 @@ func (cw *ChatWindow) agentChipLeading(c *mgo.Context, a quickAgentOption) func(
 		return func() { cw.agentMarkByName(c, name, 16) }
 	default:
 		return func() {
-			mgo.Icon(c, icons.Must(chatAgentIcon)).Size(16, 16).TextColor(mcore.Tokens(c).Accent)
+			icons.DrawKubai(c, chatAgentIcon, 16, mcore.Tokens(c).Accent, true, false)
 		}
 	}
 }

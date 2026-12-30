@@ -24,6 +24,44 @@ func navTestConversation(turns int) *models.Conversation {
 	return conv
 }
 
+func revealChatNav(t *testing.T, tr *mgo.Tester) mgo.Rect {
+	t.Helper()
+	zone, ok := tr.Find("消息导航")
+	if !ok {
+		t.Fatalf("missing collapsed navigation handle: %v", tr.Texts())
+	}
+	tr.Move(zone.X+zone.W/2, zone.Y+zone.H/2)
+	for range 3 {
+		tr.Frame()
+	}
+	return zone
+}
+
+func TestChatNavCollapsedByDefaultAndRevealsOnHover(t *testing.T) {
+	cw := testWindow()
+	cw.mode, cw.quickMode = modeChat, true
+	cw.cur = navTestConversation(5)
+	cw.convs = []models.Conversation{*cw.cur}
+	tr := mgo.NewTester(cw.view, 720, 560)
+	for range 4 {
+		tr.Frame()
+	}
+	if _, ok := tr.Find("跳转到提问：问题 1"); ok {
+		t.Fatalf("navigation ticks should be collapsed by default")
+	}
+	revealChatNav(t, tr)
+	if _, ok := tr.Find("跳转到提问：问题 1"); !ok {
+		t.Fatalf("navigation ticks did not appear on hover")
+	}
+	tr.Move(400, 120)
+	for range 3 {
+		tr.Frame()
+	}
+	if _, ok := tr.Find("跳转到提问：问题 1"); ok {
+		t.Fatalf("navigation ticks did not collapse after mouse leave")
+	}
+}
+
 func TestChatNavUniformTicks(t *testing.T) {
 	cw := testWindow()
 	cw.mode, cw.quickMode = modeChat, true
@@ -36,6 +74,7 @@ func TestChatNavUniformTicks(t *testing.T) {
 	for range 4 {
 		tr.Frame()
 	}
+	revealChatNav(t, tr)
 	// Measure the painted lines, since the surrounding hit targets always
 	// span the gutter regardless of the actual tick width.
 	var ticks []mgo.Rect
@@ -85,6 +124,7 @@ func TestChatNavPreviewsAndJumps(t *testing.T) {
 	if tr.HasText(summary) {
 		t.Fatalf("first reply was unexpectedly visible before jumping: %v", tr.Texts())
 	}
+	revealChatNav(t, tr)
 	at, ok := tr.Find("跳转到提问：问题 1")
 	if !ok {
 		t.Fatalf("navigation tick for the first turn missing: %v", tr.Texts())
@@ -118,6 +158,7 @@ func TestChatNavPreviewFitsCompactWindow(t *testing.T) {
 	for range 4 {
 		tr.Frame()
 	}
+	revealChatNav(t, tr)
 	at, ok := tr.Find("跳转到提问：问题 1")
 	if !ok {
 		t.Fatalf("compact window lacks navigation ticks: %v", tr.Texts())
@@ -153,6 +194,7 @@ func TestChatNavKeepsListHeightOnJump(t *testing.T) {
 	for range 4 {
 		tr.Frame()
 	}
+	revealChatNav(t, tr)
 	if err := tr.Click("跳转到提问：问题 1"); err != nil {
 		t.Fatal(err)
 	}
@@ -196,5 +238,56 @@ func TestChatNavRowsCompressAndSample(t *testing.T) {
 	rows, rowH = chatNavRows(100, 60)
 	if len(rows) < 2 || rows[0] != 0 || rows[len(rows)-1] != 99 || rowH < chatNavMinRowH {
 		t.Fatalf("long list should sample ends and fit: %v %v", rows, rowH)
+	}
+}
+
+func TestChatNavFloatsWithoutSqueezingMessages(t *testing.T) {
+	cw1 := testWindow()
+	cw1.mode, cw1.quickMode = modeChat, true
+	cw1.cur = navTestConversation(1)
+	cw1.convs = []models.Conversation{*cw1.cur}
+	tr1 := mgo.NewTester(cw1.view, 720, 560)
+	for range 4 {
+		tr1.Frame()
+	}
+	msg1, ok := tr1.Find("问题 1")
+	if !ok {
+		t.Fatalf("missing message in 1-turn conversation")
+	}
+
+	cw5 := testWindow()
+	cw5.mode, cw5.quickMode = modeChat, true
+	cw5.cur = navTestConversation(5)
+	cw5.convs = []models.Conversation{*cw5.cur}
+	tr5 := mgo.NewTester(cw5.view, 720, 560)
+	for range 4 {
+		tr5.Frame()
+	}
+	revealChatNav(t, tr5)
+	if _, ok := tr5.Find("跳转到提问：问题 1"); !ok {
+		t.Fatalf("floating nav tick missing in 5-turn conversation")
+	}
+	msg5, ok := tr5.Find("问题 5")
+	if !ok {
+		t.Fatalf("missing message in 5-turn conversation")
+	}
+	// User bubble right edge must stay aligned when the floating nav appears.
+	if right1, right5 := msg1.X+msg1.W, msg5.X+msg5.W; right1-right5 > 2 || right5-right1 > 2 {
+		t.Fatalf("floating nav shifted message stream: 1-turn right=%.1f 5-turn right=%.1f", right1, right5)
+	}
+
+	// On a wide pane (> chatWidth), the floating nav stays in the outer left
+	// margin completely clear of the centered message column.
+	trWide := mgo.NewTester(cw5.view, 1100, 560)
+	for range 4 {
+		trWide.Frame()
+	}
+	revealChatNav(t, trWide)
+	tick, ok := trWide.Find("跳转到提问：问题 1")
+	if !ok {
+		t.Fatalf("floating nav tick missing in wide window")
+	}
+	if tick.X > 32 {
+		t.Fatalf("expected floating nav near outer left edge on wide pane, got x=%.1f", tick.X)
 	}
 }

@@ -240,7 +240,7 @@ func (cw *ChatWindow) pluginMarketTab(c *mgo.Context) {
 									mgo.Text(c, "下载中…").FontSize(small).TextColor(k.TextMuted)
 								})
 							} else if kit.Button(c, "安装", kit.ButtonOptions{
-								Variant: kit.Secondary, Disabled: st.installing != "",
+								Variant: kit.Secondary, Icon: icons.Must("arrow-down"), Disabled: st.installing != "",
 							}).Clicked() {
 								cw.installCatalogEntry(e)
 							}

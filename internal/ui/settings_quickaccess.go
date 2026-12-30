@@ -6,6 +6,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -41,12 +42,12 @@ func (cw *ChatWindow) quickChatBody(c *mgo.Context) {
 		mgo.Text(c, "示例：CmdOrCtrl+Shift+Space、Alt+Space、CmdOrCtrl+Shift+K").
 			FontSize(small).TextColor(k.TextMuted)
 		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.cfg.QuickChatShortcut = strings.TrimSpace(f.value)
 				cw.saveQuickShortcut()
 				cw.toast("快捷键已更新", mcore.SeveritySuccess)
 			}
-			if kit.Button(c, "恢复默认", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+			if kit.Button(c, "恢复默认", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("refresh-cw")}).Clicked() {
 				f.value = defaultQuickShortcut
 				cw.cfg.QuickChatShortcut = defaultQuickShortcut
 				cw.saveQuickShortcut()
@@ -90,11 +91,11 @@ func (cw *ChatWindow) quickPanelShortcutRow(c *mgo.Context) {
 	mgo.Text(c, "示例：CmdOrCtrl+Shift+K、Alt+Space；与紧凑窗口快捷键相互独立").
 		FontSize(small).TextColor(k.TextMuted)
 	mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-		if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+		if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 			cw.savePanelShortcut()
 			cw.toast("快捷任务快捷键已更新", mcore.SeveritySuccess)
 		}
-		if kit.Button(c, "恢复默认", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+		if kit.Button(c, "恢复默认", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("refresh-cw")}).Clicked() {
 			f.panelValue = defaultQuickPanelShortcut
 			cw.cfg.QuickPanel.Shortcut = defaultQuickPanelShortcut
 			cw.savePanelShortcut()

@@ -7,6 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
@@ -125,7 +127,7 @@ func (cw *ChatWindow) roomSettingsPanel(c *mgo.Context) {
 		mgo.Row(c).FillWidth().Shrink(0).AlignItems(mgo.Center).Padding(u*2, u*3).
 			BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
 			mgo.Text(c, "群聊设置").FontWeight(600).Grow(1)
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveRoom()
 				cw.room.settingsOpen = false
 			}
@@ -148,10 +150,11 @@ func (cw *ChatWindow) roomHeader(c *mgo.Context, r config.Room) {
 	u := mcore.Density(c).Unit()
 	mgo.Column(c).FillWidth().Shrink(0).Gap(u).Padding(u*2, u*4).
 		Background(k.Surface).BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
+		mgo.Row(c).FillWidth().Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
 			if kit.Button(c, "返回", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left")}).Clicked() {
 				cw.leaveRoom()
 			}
+			icons.DrawKubaiBadge(c, "users", 30, 17, k.Accent, true, false)
 			mgo.Column(c).Grow(1).Children(func() {
 				mgo.Text(c, r.Name).FontWeight(600).SingleLine()
 				mgo.Text(c, roomSummary(r)).
@@ -192,7 +195,7 @@ func (cw *ChatWindow) roomRosterChip(c *mgo.Context, m config.RoomMember) {
 	row := mgo.Row(c).Gap(u).AlignItems(mgo.Center).Padding(u/2, u, u/2, u).Radius(mtheme.ControlRadius)
 	switch {
 	case speaking:
-		row.Background(k.Selection)
+		row.Background(k.Selection).Border(mtheme.BorderWidth, k.Accent)
 	case m.Muted:
 		row.Background(k.Surface)
 	default:
@@ -207,7 +210,7 @@ func (cw *ChatWindow) roomRosterChip(c *mgo.Context, m config.RoomMember) {
 		}
 		switch {
 		case speaking:
-			mcore.Spinner(c, mcore.SpinnerOptions{Size: 10})
+			cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: "发言中"}).AlignSelf(mgo.Center).Shrink(0)
 		case queued > 0:
 			mgo.Text(c, fmt.Sprintf("%d", queued)).
 				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
@@ -331,7 +334,11 @@ func (cw *ChatWindow) roomMiniAction(c *mgo.Context, iconName, label string, fn 
 		b.Background(k.SurfaceHover).TextColor(k.Text)
 	}
 	b.Children(func() {
-		mgo.Icon(c, icons.Must(iconName)).Size(14, 14).TextColor(k.TextMuted)
+		col := k.TextMuted
+		if b.Hovered() {
+			col = k.Text
+		}
+		icons.DrawKubai(c, iconName, 14, col, false, b.Hovered())
 	})
 	if b.Clicked() {
 		fn()
@@ -344,7 +351,7 @@ func (cw *ChatWindow) roomUserMark(c *mgo.Context, size float32) {
 	k := mcore.Tokens(c)
 	mgo.Row(c).Size(size, size).Shrink(0).Radius(size / 2).
 		Background(k.Selection).AlignItems(mgo.Center).Justify(mgo.Center).Children(func() {
-		mgo.Icon(c, icons.Must("users")).Size(size*0.6, size*0.6).TextColor(k.Accent)
+		icons.DrawKubai(c, "users", size*0.65, k.Accent, true, false)
 	})
 }
 
@@ -353,11 +360,17 @@ func (cw *ChatWindow) roomUserMark(c *mgo.Context, size float32) {
 func (cw *ChatWindow) roomStreamingLine(c *mgo.Context, msg models.Message) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
+	status := roomStreamStatus(msg)
 	mgo.Row(c).FillWidth().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-		mcore.Spinner(c, mcore.SpinnerOptions{Size: 12})
-		mgo.Text(c, roomStreamStatus(msg)).
-			Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(k.TextMuted).
-			FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		if c.Preferences().ReduceMotion || status == "" {
+			mcore.Spinner(c, mcore.SpinnerOptions{Size: 12})
+			mgo.Text(c, status).
+				Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(k.TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		} else {
+			cfdbk.DotsLoader(c, status)
+			cmotion.TextShimmer(c, status).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).Grow(1).MinWidth(0)
+		}
 	})
 }
 
@@ -441,7 +454,7 @@ func (cw *ChatWindow) roomDetailPanel(c *mgo.Context, r config.Room, conv *model
 			}
 			mgo.Text(c, title).FontWeight(600).Grow(1)
 			if end < len(conv.Messages) {
-				if kit.Button(c, "回到最新", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				if kit.Button(c, "回到最新", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("arrow-down")}).Clicked() {
 					cw.room.detailTurnID = ""
 					cw.room.detailAgent = ""
 				}
@@ -859,10 +872,9 @@ func (cw *ChatWindow) roomErrorBlock(c *mgo.Context, msg models.Message) {
 			if *open {
 				name = "chevron-down"
 			}
-			mgo.Icon(c, icons.Must(name)).Size(14, 14).Shrink(0).TextColor(k.Danger)
+			icons.DrawKubai(c, name, 14, k.Danger, false, b.Hovered()).Shrink(0)
 		} else {
-			mgo.Icon(c, icons.Must("circle-alert")).Size(14, 14).
-				Shrink(0).TextColor(k.Danger)
+			icons.DrawKubai(c, "circle-alert", 15, k.Danger, true, false).Shrink(0)
 		}
 		mgo.Text(c, "生成失败："+roomErrorSummary(msg.Content)).Grow(1).MinWidth(0).
 			SingleLine().Ellipsis("…").FontSize(caption).TextColor(k.Danger)

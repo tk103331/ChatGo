@@ -13,10 +13,14 @@ import (
 )
 
 const (
-	chatNavGutter    float32 = 36
-	chatNavRowH      float32 = 10
-	chatNavMinRowH   float32 = 4
-	chatNavTickWidth float32 = 20
+	chatNavGutter      float32 = 24
+	chatNavRowH        float32 = 10
+	chatNavMinRowH     float32 = 4
+	chatNavTickWidth   float32 = 14
+	chatNavHandleH     float32 = 36
+	chatNavHandleHitW  float32 = 14
+	chatNavHandleBarW  float32 = 3
+	chatNavHandleBarH  float32 = 28
 )
 
 // chatNav keeps the compact preview of each question/reply pair. Rows are
@@ -128,17 +132,19 @@ func chatNavExcerpt(text string) string {
 	return truncate(text, 280)
 }
 
-// chatNavRail renders the question ticks and their hover previews beside the
-// message list. It shows one tick per turn, compressing or sampling only when
-// a very long conversation cannot fit them vertically.
+// chatNavRail floats the question ticks on the left edge of the message area
+// without squeezing the message stream's width. It stays collapsed to a slim
+// edge indicator by default and expands into the floating tick pill on hover.
 func (cw *ChatWindow) chatNavRail(c *mgo.Context, list *chatListState, turns []chatNavTurn) {
-	rail := mgo.Column(c).Key("chat-nav").Width(chatNavGutter).Shrink(0).FillHeight().
-		AlignItems(mgo.Start).Justify(mgo.Center)
+	k := mcore.Tokens(c)
+	// Full-height pass-through anchor so only the hover zone intercepts input.
+	rail := mgo.Column(c).Key("chat-nav").Absolute().Left(0).Top(0).Bottom(0).
+		AlignItems(mgo.Start).Justify(mgo.Center).PassThrough()
 	height := mgo.Local(rail, "chat-nav-height", func() float32 { return 0 })
 	avail := *height
 	if avail <= 0 {
 		_, winH := c.Size()
-		avail = max(float32(80), float32(winH)-200)
+		avail = max(float32(80), float32(winH)-220)
 	}
 	shown, rowH := chatNavRows(len(turns), avail)
 	active := chatNavActive(c, list, turns, shown)
@@ -146,12 +152,35 @@ func (cw *ChatWindow) chatNavRail(c *mgo.Context, list *chatListState, turns []c
 	tipW := min(float32(380), max(float32(220), float32(winW)-100))
 
 	rail.Children(func() {
-		for _, i := range shown {
-			cw.chatNavTick(c, list, turns[i], rowH, i == active, tipW)
-		}
+		zone := mgo.Box(c).Key("chat-nav-zone").Label("消息导航").
+			Padding(6, 8, 6, 4).AlignItems(mgo.Start)
+		expanded := zone.Hovered()
+		zone.Children(func() {
+			if !expanded {
+				// Slim left-edge indicator; its hit area stays strictly within
+				// the expanded pill's bounds to avoid hover flicker.
+				mgo.Box(c).Width(chatNavHandleHitW).Height(chatNavHandleH).
+					Justify(mgo.Center).AlignItems(mgo.Start).Cursor(mgo.CursorPointer).
+					Children(func() {
+						mgo.Box(c).Width(chatNavHandleBarW).Height(chatNavHandleBarH).
+							Radius(chatNavHandleBarW / 2).Background(k.TextMuted.Alpha(0.32))
+					})
+				return
+			}
+			pill := mgo.Column(c).MinHeight(chatNavHandleH).Justify(mgo.Center).
+				Padding(6, 2).Radius(12).
+				Background(k.Surface).Border(mtheme.BorderWidth, k.Border.Mix(k.Accent, 0.45)).
+				Shadow(0, 4, 14, 0, mgo.RGBA(0, 0, 0, 0.08)).
+				AlignItems(mgo.Center).Transition(mcore.ColorFade)
+			pill.Children(func() {
+				for _, i := range shown {
+					cw.chatNavTick(c, list, turns[i], rowH, i == active, tipW)
+				}
+			})
+		})
 	})
 	if b := rail.Bounds(); b.H > 0 {
-		*height = b.H
+		*height = max(float32(80), b.H-32)
 	}
 }
 
@@ -224,7 +253,7 @@ func (cw *ChatWindow) chatNavTick(c *mgo.Context, list *chatListState, turn chat
 		Label(label).Cursor(mgo.CursorPointer).FocusRing(false).Background(mgo.Transparent)
 	color := k.TextMuted.Alpha(0.42)
 	if active || b.Hovered() || b.Focused() {
-		color = k.Text
+		color = k.Accent
 	}
 	b.Children(func() {
 		mgo.Box(c).Width(chatNavTickWidth).Height(2).Radius(1).Background(color)

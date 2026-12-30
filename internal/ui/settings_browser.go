@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/browserrelay"
@@ -48,7 +49,7 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 					restart()
 				}
 				kit.TextInput(c, &br.Listen, kit.TextInputOptions{Label: "监听地址", Placeholder: "监听地址，例如 127.0.0.1:8423"})
-				if kit.Button(c, "保存监听地址", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if kit.Button(c, "保存监听地址", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 					br.Listen = strings.TrimSpace(br.Listen)
 					if br.Listen == "" {
 						br.Listen = "127.0.0.1:8423"
@@ -68,7 +69,7 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 						restart()
 						cw.toast("已生成新的浏览器中继 Token", mcore.SeveritySuccess)
 					}
-					if kit.Button(c, "保存 Token", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "保存 Token", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 						br.Token = strings.TrimSpace(br.Token)
 						save()
 						restart()
@@ -92,7 +93,8 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 						status = "已启用，但中继未运行（请检查监听地址是否被占用）"
 					}
 				}
-				mgo.Text(c, "状态："+status).FontSize(small).TextColor(k.TextMuted)
+				connected := br.Enabled && cw.browserHub != nil && cw.browserHub.Connected()
+				cdisp.StatusBadge(c, "状态："+status, connected)
 				if cw.settings.browserMsg != "" {
 					mgo.Text(c, cw.settings.browserMsg).FontSize(small).TextColor(k.TextMuted)
 				}
@@ -104,7 +106,7 @@ func (cw *ChatWindow) browserSettingsTab(c *mgo.Context) {
 						c.WriteClipboard(wsURL)
 						cw.toast("已复制连接地址", mcore.SeveritySuccess)
 					}
-					if kit.Button(c, "复制连接信息", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					if kit.Button(c, "复制连接信息", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("copy")}).Clicked() {
 						c.WriteClipboard(wsURL + "\nToken: " + br.Token)
 						cw.toast("已复制连接地址与 Token", mcore.SeveritySuccess)
 					}

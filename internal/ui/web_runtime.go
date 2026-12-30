@@ -17,6 +17,7 @@ import (
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
 	"chatgo/internal/ui/assets"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/webui"
 	"chatgo/pkg/models"
 )
@@ -108,8 +109,8 @@ func (r webRuntime) Agents() []webui.AgentInfo {
 func (r webRuntime) AgentIcon(ref string) ([]byte, string) {
 	cw := r.cw
 	ic := onMain(cw, func() agentIcon {
-		path := cw.agentIconPath(ref)
-		if strings.TrimSpace(path) != "" {
+		path := strings.TrimSpace(cw.agentIconPath(ref))
+		if path != "" && !strings.HasPrefix(path, icons.KubaiIconPrefix) {
 			data, err := os.ReadFile(path)
 			if err == nil && len(data) > 0 && len(data) <= 1<<20 {
 				return agentIcon{data: data, typ: iconMediaType(path, data)}

@@ -16,7 +16,26 @@ import (
 //go:embed svg/*.svg
 var files embed.FS
 
-var set = load()
+var (
+	set      = load()
+	svgNames = buildNames(set)
+)
+
+func buildNames(m map[string]*ui.SVG) map[*ui.SVG]string {
+	out := make(map[*ui.SVG]string, len(m))
+	for name, svg := range m {
+		out[svg] = name
+	}
+	return out
+}
+
+// NameOf returns the registered name of svg (as returned by Must/Get), or "".
+func NameOf(svg *ui.SVG) string {
+	if svg == nil {
+		return ""
+	}
+	return svgNames[svg]
+}
 
 func load() map[string]*ui.SVG {
 	entries, err := files.ReadDir("svg")

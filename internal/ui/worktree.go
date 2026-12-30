@@ -48,8 +48,8 @@ func (cw *ChatWindow) worktreeBody(c *mgo.Context) {
 		return
 	}
 	if !cw.wt.repo {
-		mgo.Column(c).Fill().Center().Gap(u).Children(func() {
-			mgo.Icon(c, icons.Must("git-fork")).Size(32, 32).TextColor(k.TextMuted)
+		mgo.Column(c).Fill().Center().Gap(u * 2).Children(func() {
+			icons.DrawKubaiBadge(c, "git-fork", 60, 32, k.Accent, true, false)
 			mgo.Text(c, "当前工作区不是 Git 仓库").TextColor(k.TextMuted).FontSize(caption)
 		})
 		return
@@ -71,7 +71,7 @@ func (cw *ChatWindow) worktreeBar(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Row(c).FillWidth().Shrink(0).AlignItems(mgo.Center).Gap(u).Children(func() {
-		mgo.Icon(c, icons.Must("git-fork")).Size(16, 16).TextColor(k.Accent).Shrink(0)
+		icons.DrawKubai(c, "git-fork", 17, k.Accent, true, false).Shrink(0)
 		mgo.Text(c, itoa(len(cw.wt.trees))+" 个工作树").FontWeight(600).Shrink(0)
 		mgo.Text(c, worktreeRoot()).Font(mtheme.MonoFont).FontSize(caption).
 			TextColor(k.TextMuted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).
@@ -132,7 +132,7 @@ func (cw *ChatWindow) worktreeForm(c *mgo.Context) {
 				cw.wt.formOpen = false
 			}
 			create := kit.Button(c, "创建", kit.ButtonOptions{
-				Variant: kit.Primary, Loading: cw.wt.busy,
+				Variant: kit.Primary, Icon: icons.Must("plus"), Loading: cw.wt.busy,
 				Disabled: cw.wt.busy || strings.TrimSpace(cw.wt.branch) == "",
 			})
 			if create.Clicked() {
@@ -194,8 +194,8 @@ func (cw *ChatWindow) worktreeList(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	trees := cw.worktreeVisible()
 	if len(trees) == 0 {
-		mgo.Column(c).Fill().Center().Gap(u).Children(func() {
-			mgo.Icon(c, icons.Must("git-fork")).Size(28, 28).TextColor(k.TextMuted)
+		mgo.Column(c).Fill().Center().Gap(u * 1.5).Children(func() {
+			icons.DrawKubaiBadge(c, "git-fork", 56, 30, k.Accent, true, false)
 			hint := "没有工作树"
 			if strings.TrimSpace(cw.wt.query) != "" {
 				hint = "没有匹配的工作树"
@@ -222,18 +222,18 @@ func (cw *ChatWindow) worktreeCard(c *mgo.Context, w worktreeInfo) {
 	current := cw.workspace == w.Path
 	card := mgo.Column(c).FillWidth().Shrink(0).Gap(u).Padding(u * 2).
 		Background(k.Surface).Radius(mtheme.CardRadius)
-	border := k.Border
 	if current {
-		border = k.Accent
+		card.Border(mtheme.BorderWidth, k.Accent)
+	} else {
+		applyCardHoverGlow(card, k)
 	}
-	card.Border(mtheme.BorderWidth, border)
 	card.Children(func() {
 		mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 			icon := "git-branch"
 			if w.Detached || w.Bare {
 				icon = "git-fork"
 			}
-			mgo.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(k.Accent).Shrink(0)
+			icons.DrawKubai(c, icon, 15, k.Accent, current, card.Hovered()).Shrink(0)
 			mgo.Text(c, w.Title()).FontWeight(600).SingleLine().Ellipsis("…").
 				Shrink(1).MinWidth(0)
 			cw.worktreeTags(c, w, current)

@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -37,17 +38,11 @@ func (cw *ChatWindow) webTab(c *mgo.Context) {
 					}
 				}
 
-				color := k.TextMuted
-				switch {
-				case info.Running:
-					color = k.Success
-				case info.Err != "":
-					color = k.Danger
+				if info.Err != "" {
+					inlineBanner(c, mcore.SeverityError, info.Label+"："+info.Err)
+				} else {
+					cdisp.StatusBadge(c, info.Label, info.Running)
 				}
-				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					mgo.Box(c).Size(u*2, u*2).Shrink(0).Radius(u).Background(color)
-					mgo.Text(c, info.Label).FontWeight(600)
-				})
 
 				if info.Disabled {
 					mgo.Text(c, "启用后可在此查看访问地址，并打开或复制给浏览器使用。").

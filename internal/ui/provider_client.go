@@ -113,7 +113,7 @@ func (cw *ChatWindow) setupGroup(g config.ProviderGroup) {
 	if cw.agentMode || len(cw.selectedToolIDs()) > 0 {
 		einoTools, systemPrompt := cw.agentToolsAndPrompt()
 		rc, err := llm.NewGroupReactClient(g, cw.cfg.Providers, einoTools, &llm.ReactAgentConfig{
-			MaxStep:      cw.cfg.ReactAgentMaxStep,
+			MaxStep:      cw.cfg.EffectiveReactAgentMaxStep(),
 			SystemPrompt: systemPrompt,
 		}, cw.middlewares()...)
 		if err == nil {
@@ -150,7 +150,7 @@ func (cw *ChatWindow) firstGroup() (config.ProviderGroup, bool) {
 func (cw *ChatWindow) setupReactAgent(provider config.Provider) error {
 	einoTools, systemPrompt := cw.agentToolsAndPrompt()
 	agentConfig := &llm.ReactAgentConfig{
-		MaxStep:      cw.cfg.ReactAgentMaxStep,
+		MaxStep:      cw.cfg.EffectiveReactAgentMaxStep(),
 		SystemPrompt: systemPrompt,
 	}
 	reactClient, err := llm.NewReactClientWithEinoTools(provider, einoTools, agentConfig, cw.middlewares()...)

@@ -18,6 +18,19 @@ const (
 	QuickChatNew      = "new"
 )
 
+// DefaultReactAgentMaxStep is the default maximum number of Eino ReAct graph
+// steps per turn (~59 tool-call rounds, since each round uses 2 steps).
+const DefaultReactAgentMaxStep = 120
+
+// EffectiveReactAgentMaxStep returns the configured ReAct step limit, falling
+// back to DefaultReactAgentMaxStep when unset or non-positive.
+func (c *Config) EffectiveReactAgentMaxStep() int {
+	if c == nil || c.ReactAgentMaxStep <= 0 {
+		return DefaultReactAgentMaxStep
+	}
+	return c.ReactAgentMaxStep
+}
+
 // Config represents the application configuration
 type Config struct {
 	Providers         []Provider      `yaml:"providers"`
@@ -31,6 +44,16 @@ type Config struct {
 	ColorTheme        string          `yaml:"color_theme,omitempty"`
 	Density           string          `yaml:"density,omitempty"`
 	Locale            string          `yaml:"locale,omitempty"`
+	// UISound enables lightweight synthesized UI feedback cues (CrychicUI/sound).
+	// Default true.
+	UISound *bool `yaml:"ui_sound,omitempty"`
+	// KubaiIcons enables layered hover-animated Kubai icons across the UI.
+	// Default true; false falls back to classic monochrome Lucide icons.
+	KubaiIcons *bool `yaml:"kubai_icons,omitempty"`
+	// SessionBackdrop selects the animated CrychicUI background effect for
+	// the Home and New Session screens (see ui.sessionBackdrops; "none" disables).
+	// Empty defaults to "aurora".
+	SessionBackdrop string `yaml:"session_backdrop,omitempty"`
 	QuickChatShortcut string          `yaml:"quick_chat_shortcut,omitempty"`
 	// QuickChatAction is what the compact chat shortcut does when it opens:
 	// "continue" (default) resumes the last conversation, "new" starts one.
@@ -224,6 +247,31 @@ type ModelCapability struct {
 
 // MemoryOn reports whether long-term memory is enabled.
 func (c *Config) MemoryOn() bool { return boolValue(c.MemoryEnabled, true) }
+
+// UISoundEnabled reports whether UI interaction sound cues are enabled.
+func (c *Config) UISoundEnabled() bool {
+	if c == nil {
+		return true
+	}
+	return boolValue(c.UISound, true)
+}
+
+// KubaiIconsEnabled reports whether layered Kubai icons are enabled.
+func (c *Config) KubaiIconsEnabled() bool {
+	if c == nil {
+		return true
+	}
+	return boolValue(c.KubaiIcons, true)
+}
+
+// SessionBackdropID returns the configured backdrop preset ID for the Home
+// and New Session views, defaulting to "aurora".
+func (c *Config) SessionBackdropID() string {
+	if c == nil || strings.TrimSpace(c.SessionBackdrop) == "" {
+		return "aurora"
+	}
+	return strings.TrimSpace(c.SessionBackdrop)
+}
 
 // ToolApprovalMode returns the normalized approval policy.
 func (c *Config) ToolApprovalMode() string {
@@ -1356,7 +1404,7 @@ func LoadConfig() (*Config, error) {
 			Channels:          defaultChannels(),
 			CurrentProvider:   "",
 			UseReactAgent:     false,
-			ReactAgentMaxStep: 40,
+			ReactAgentMaxStep: DefaultReactAgentMaxStep,
 			AgentCheckpoint:   "off",
 			ThemeMode:         "system",
 			Density:           "compact",
@@ -1400,6 +1448,9 @@ func loadFile(path string) (*Config, error) {
 		return nil, err
 	}
 	config.Context.Ensure()
+	if config.ReactAgentMaxStep <= 0 {
+		config.ReactAgentMaxStep = DefaultReactAgentMaxStep
+	}
 
 	// Ensure all built-in tools exist (for backwards compatibility)
 	if config.BuiltinTools == nil {

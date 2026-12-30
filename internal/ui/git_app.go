@@ -7,6 +7,7 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -113,7 +114,7 @@ func (cw *ChatWindow) appGitBody(c *mgo.Context, tab string) {
 	mgo.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(u * 2).Gap(u * 2).Children(func() {
 		mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 			mgo.Text(c, "分支："+branch).FontWeight(600).Grow(1).SingleLine()
-			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.invalidate()
 			}
 		})
@@ -156,12 +157,12 @@ func (cw *ChatWindow) appGitBody(c *mgo.Context, tab string) {
 			in := kit.TextInput(c, &commitMsg, kit.TextInputOptions{Label: "提交信息", Placeholder: "提交信息"})
 			in.Element.Grow(1)
 			cw.gitCommitMsg = commitMsg
-			if kit.Button(c, "暂存", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "暂存", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 				if _, err := cw.appGitAdd(tab); err != nil {
 					cw.toast(err.Error(), mcore.SeverityError)
 				}
 			}
-			if kit.Button(c, "提交", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "提交", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("check")}).Clicked() {
 				if _, err := cw.appGitCommit(commitMsg); err != nil {
 					cw.toast(err.Error(), mcore.SeverityError)
 				} else {

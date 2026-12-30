@@ -8,6 +8,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/relay"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -210,22 +211,27 @@ func (cw *ChatWindow) errorDetailDialog(c *mgo.Context) {
 	}
 	open := &cw.errDetailOpen
 	kit.Dialog(c, open, kit.DialogOptions{
-		Title: "错误详情", Width: 640,
+		Title: "错误详情", Icon: "circle-alert", Width: 640,
 		Actions: func() {
 			if kit.Button(c, "关闭", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
 				cw.errDetailOpen = false
 			}
-			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("copy")}).Clicked() {
 				c.WriteClipboard(cw.errDetail)
 				cw.toast("已复制", mcore.SeveritySuccess)
 			}
 		},
 	}, func() {
+		k := mcore.Tokens(c)
 		u := mcore.Density(c).Unit()
-		mgo.Scroll(c).FillWidth().MaxHeight(u * 40).Children(func() {
-			mgo.Text(c, cw.errDetail).Selectable().Font(mtheme.MonoFont).
-				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
-				TextColor(mcore.Tokens(c).Text)
+		mgo.Box(c).FillWidth().Radius(mtheme.ControlRadius).
+			Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
+			Padding(u * 2.5).Children(func() {
+			mgo.Scroll(c).FillWidth().MaxHeight(u * 40).Children(func() {
+				mgo.Text(c, cw.errDetail).Selectable().Font(mtheme.MonoFont).
+					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+					TextColor(k.Text)
+			})
 		})
 	})
 }

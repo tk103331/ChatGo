@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
@@ -148,24 +149,34 @@ func (cw *ChatWindow) roomCard(c *mgo.Context, i int) {
 	k := mcore.Tokens(c)
 	r := cw.cfg.Rooms[i]
 	b := mgo.ButtonBase(c).Key(fmt.Sprintf("room:%d", i)).FillWidth().MinWidth(0).
-		AlignItems(mgo.Stretch).Padding(u*3).Radius(mtheme.CardRadius).
-		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
+		AlignItems(mgo.Stretch).Padding(u*3.5).Radius(mtheme.CardRadius).
+		Background(k.Surface).
 		Label("进入 " + r.Name).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+	applyCardHoverGlow(b, k)
 	mcore.Ring(b, k.Focus, mtheme.CardRadius)
 	if b.Hovered() {
 		b.Background(k.SurfaceHover)
 	}
 	b.Children(func() {
 		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("users")).Size(20, 20).TextColor(k.Accent).Shrink(0)
+			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+				icons.DrawKubaiBadge(c, "users", 30, 17, k.Accent, true, b.Hovered())
 				mgo.Text(c, r.Name).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 				if mcore.IconAction(c, icons.Must("pencil"), "编辑群聊").Clicked() {
 					cw.loadRoomForm(i)
 				}
 			})
-			mgo.Text(c, roomSummary(r)).
-				FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).MaxLines(2)
+			mgo.Row(c).Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
+				uiToneTag(c, fmt.Sprintf("%d 个成员", len(r.ActiveMembers())), k.Accent)
+				uiTag(c, config.ActivationName(r.EffectiveActivation()))
+				if ws := strings.TrimSpace(r.Workspace); ws != "" {
+					mgo.Row(c).Gap(u / 2).AlignItems(mgo.Center).Tooltip(ws).Children(func() {
+						icons.DrawKubai(c, "folder", 13, k.TextMuted, false, b.Hovered()).Shrink(0)
+						mgo.Text(c, workspaceTitle(ws)).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+							TextColor(k.TextMuted).SingleLine().Ellipsis("…")
+					})
+				}
+			})
 			if members := r.ActiveMembers(); len(members) > 0 {
 				mgo.Row(c).Gap(u).Wrap().AlignItems(mgo.Center).Children(func() {
 					for _, m := range members {
@@ -176,6 +187,7 @@ func (cw *ChatWindow) roomCard(c *mgo.Context, i int) {
 		})
 	})
 	if b.Clicked() {
+		sound.Play(sound.Open)
 		cw.openRoom(r.ID)
 	}
 }
@@ -198,15 +210,15 @@ func (cw *ChatWindow) roomMemberChip(c *mgo.Context, m config.RoomMember) {
 func (cw *ChatWindow) roomMemberAvatar(c *mgo.Context, agent string, size float32) {
 	switch {
 	case agent == masterAuthorID:
-		mgo.Icon(c, icons.Must("bot")).Size(size, size).TextColor(mcore.Tokens(c).TextMuted)
+		icons.DrawKubai(c, "bot", size, mcore.Tokens(c).TextMuted, false, false).Shrink(0)
 	case strings.HasPrefix(agent, "acp:"):
 		cw.acpLeading(c, strings.TrimPrefix(agent, "acp:"), size)
-	case strings.HasPrefix(agent, "a2a:"):
-		mgo.Icon(c, icons.Must("globe")).Size(size, size).TextColor(mcore.Tokens(c).Accent)
+	case strings.HasPrefix(agent, "a2a:"), strings.HasPrefix(agent, "agui:"):
+		cw.remoteLeadingByRef(c, agent, size)
 	case strings.HasPrefix(agent, "agent:"):
 		cw.agentMarkByName(c, strings.TrimPrefix(agent, "agent:"), size)
 	default:
-		mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).TextColor(mcore.Tokens(c).Accent)
+		icons.DrawKubai(c, chatAgentIcon, size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 	}
 }
 
@@ -241,17 +253,18 @@ func (cw *ChatWindow) roomEditor(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.room.editorOpen, kit.DialogOptions{
 		Title: title,
+		Icon:  "users",
 		Width: 640,
 		Actions: func() {
 			if f.editing >= 0 {
-				if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+				if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 					cw.deleteRoom()
 				}
 			}
 			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cw.room.editorOpen = false
 			}
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveRoom()
 			}
 		},

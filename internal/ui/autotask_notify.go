@@ -11,6 +11,7 @@ import (
 
 	"chatgo/internal/channel"
 	"chatgo/internal/config"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -130,7 +131,7 @@ func (cw *ChatWindow) taskTargetField(c *mgo.Context, f *autoForm, ch *config.Ch
 			f.notifyTarget = strings.TrimSpace(f.notifyTarget)
 		}
 		if kit.Button(c, "发送测试通知", kit.ButtonOptions{
-			Variant: kit.Secondary, Loading: f.notifyTestID != "", Disabled: cw.taskNotificationError(ch.ID, f.notifyTarget) != "",
+			Variant: kit.Secondary, Icon: icons.Must("arrow-up"), Loading: f.notifyTestID != "", Disabled: cw.taskNotificationError(ch.ID, f.notifyTarget) != "",
 		}).Clicked() {
 			cw.testTaskNotification(f)
 		}
@@ -151,7 +152,7 @@ func (cw *ChatWindow) taskNotificationForm(c *mgo.Context, f *autoForm) {
 	if len(opts) == 1 && f.notifyChannel == "" {
 		mgo.Text(c, "请先在「设置 → 渠道」启用支持主动发送消息的渠道。当前钉钉连接仅支持回复。").
 			FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
-		if kit.Button(c, "配置渠道", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+		if kit.Button(c, "配置渠道", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("settings")}).Clicked() {
 			cw.openSettingsTab("channels")
 		}
 		return

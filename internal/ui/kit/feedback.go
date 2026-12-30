@@ -3,6 +3,7 @@ package kit
 import (
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -53,7 +54,30 @@ func toasts(c *mgo.Context) *toastState {
 // ShowToast puts m over the window, replacing any toast already there.
 func ShowToast(c *mgo.Context, m ToastMessage) {
 	*toasts(c) = toastState{msg: m, shown: c.Now(), open: true}
+	switch m.Severity {
+	case uikit.SeveritySuccess:
+		sound.Play(sound.Success)
+	case uikit.SeverityWarning:
+		sound.Play(sound.Warning)
+	case uikit.SeverityError:
+		sound.Play(sound.Error)
+	default:
+		sound.Play(sound.Notify)
+	}
 	c.Invalidate()
+}
+
+func severityKubaiName(s uikit.Severity) string {
+	switch s {
+	case uikit.SeveritySuccess:
+		return "circle-check"
+	case uikit.SeverityWarning:
+		return "triangle-alert"
+	case uikit.SeverityError:
+		return "circle-x"
+	default:
+		return "info"
+	}
 }
 
 // Toaster draws the window's toast, never taking the focus; call it last in
@@ -91,7 +115,7 @@ func Toaster(c *mgo.Context) {
 
 // toastCard builds the toast and reports a close.
 func toastCard(c *mgo.Context, k *mgo.Theme, u, width float32, m ToastMessage) bool {
-	tone, icon := uikit.SeverityLook(k, m.Severity)
+	tone, _ := uikit.SeverityLook(k, m.Severity)
 	card := mgo.Row(c).Width(width).AlignItems(mgo.Center).Gap(u*3).
 		Padding(u*2, u*2, u*2, u*4).Radius(theme.PopupRadius).
 		Background(k.Surface).Border(theme.BorderWidth, k.Border).
@@ -107,7 +131,7 @@ func toastCard(c *mgo.Context, k *mgo.Theme, u, width float32, m ToastMessage) b
 	})
 	closed, acted := false, false
 	card.Children(func() {
-		mgo.Icon(c, icon).Size(20, 20).TextColor(tone)
+		icons.DrawKubai(c, severityKubaiName(m.Severity), 20, tone, true, false).Shrink(0)
 		mgo.Text(c, m.Message).TextColor(k.Text).Grow(1).Shrink(1).LineHeight(theme.LineHeight)
 		if m.Action != "" {
 			if Button(c, m.Action, ButtonOptions{Variant: Ghost}).Clicked() {
@@ -175,16 +199,16 @@ func StatusIndicator(c *mgo.Context, status Status, opts StatusIndicatorOptions)
 		label = statusWord(status)
 	}
 	var tone mgo.Color
-	var icon *mgo.SVG
+	var iconName string
 	switch status {
 	case StatusSuccess:
-		tone, icon = k.Success, icons.Must("circle-check")
+		tone, iconName = k.Success, "circle-check"
 	case StatusWarning:
-		tone, icon = k.Warning, icons.Must("triangle-alert")
+		tone, iconName = k.Warning, "triangle-alert"
 	case StatusError:
-		tone, icon = k.Danger, icons.Must("circle-x")
+		tone, iconName = k.Danger, "circle-x"
 	case StatusOffline:
-		tone, icon = k.TextMuted, icons.Must("wifi-off")
+		tone, iconName = k.TextMuted, "wifi-off"
 	case StatusBusy:
 		tone = k.Accent
 	}
@@ -193,7 +217,7 @@ func StatusIndicator(c *mgo.Context, status Status, opts StatusIndicatorOptions)
 		if status == StatusBusy {
 			uikit.Spinner(c, uikit.SpinnerOptions{Size: 14, Color: tone, Label: label})
 		} else {
-			mgo.Icon(c, icon).Size(15, 15).TextColor(tone).Shrink(0)
+			icons.DrawKubai(c, iconName, 16, tone, status != StatusOffline, false).Shrink(0)
 		}
 		mgo.Text(c, label).TextColor(k.TextMuted).
 			FontSize(uikit.FontSize(c, theme.CaptionSize)).MinWidth(0).SingleLine().Ellipsis("…")

@@ -25,8 +25,8 @@ func (cw *ChatWindow) gitGraphBody(c *mgo.Context) {
 		return
 	}
 	if !cw.gg.repo {
-		mgo.Column(c).Fill().Center().Gap(u).Children(func() {
-			mgo.Icon(c, icons.Must("git-branch")).Size(32, 32).TextColor(k.TextMuted)
+		mgo.Column(c).Fill().Center().Gap(u * 2).Children(func() {
+			icons.DrawKubaiBadge(c, "git-branch", 60, 32, k.Accent, true, false)
 			mgo.Text(c, "当前工作区不是 Git 仓库").TextColor(k.TextMuted).FontSize(caption)
 		})
 		return
@@ -299,7 +299,7 @@ func (cw *ChatWindow) gitGraphDetail(c *mgo.Context) {
 							SingleLine().Ellipsis("…")
 					}
 				}
-				if kit.Button(c, "打开完整对比", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if kit.Button(c, "打开完整对比", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("external-link")}).Clicked() {
 					cw.openCommitDiffInGraph(commit.Hash)
 				}
 			})

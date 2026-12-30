@@ -5,9 +5,11 @@ import (
 	"strings"
 	"time"
 
+	cagent "github.com/ELY-Open-Source/CrychicUI/agent"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -55,6 +57,23 @@ func (cw *ChatWindow) voiceTab(c *mgo.Context) {
 		sttOptions = append(sttOptions, kit.SelectOption[string]{Value: v.STTProvider, Label: v.STTProvider + "（当前）"})
 	}
 	settingsScroll(c, func() {
+		settingsGroup(c, "voice:preview", "语音引擎", "实时朗读与语音转写状态概览。", func() {
+			level := 0.22
+			statusText := "语音引擎就绪 · TTS: " + v.TTSProvider + " · STT: " + v.STTProvider
+			if cw.ttsCancel != nil {
+				level = 0.72
+				statusText = "正在朗读回复…"
+			}
+			mgo.Row(c).FillWidth().Gap(u * 3).AlignItems(mgo.Center).Children(func() {
+				cagent.VoiceOrb(c, level, cagent.VoiceOrbOptions{Label: "语音状态"})
+				mgo.Column(c).Grow(1).MinWidth(0).Gap(u).Children(func() {
+					mgo.Text(c, statusText).FontWeight(600)
+					mgo.Text(c, "在消息操作栏点击朗读图标即可播报回复，下方可自由切换系统内置或 OpenAI 兼容语音服务。").
+						FontSize(small).TextColor(k.TextMuted)
+				})
+			})
+		})
+
 		settingsGroup(c, "voice:tts", "朗读（TTS）",
 			"把回复读出声。可选系统朗读，或任意已配置的 OpenAI 兼容 Provider 的 /audio/speech。",
 			func() {
@@ -65,7 +84,7 @@ func (cw *ChatWindow) voiceTab(c *mgo.Context) {
 				}
 				kit.TextInput(c, &v.TTSModel, kit.TextInputOptions{Label: "TTS 模型（可选）", Placeholder: "TTS 模型（可选），例如 tts-1 / gpt-4o-mini-tts"})
 				kit.TextInput(c, &v.TTSVoice, kit.TextInputOptions{Label: "音色（可选）", Placeholder: "TTS 音色（可选），例如 alloy 或系统语音名"})
-				if kit.Button(c, "保存 TTS 设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if kit.Button(c, "保存 TTS 设置", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 					save()
 					cw.toast("语音设置已保存", mcore.SeveritySuccess)
 				}
@@ -82,11 +101,11 @@ func (cw *ChatWindow) voiceTab(c *mgo.Context) {
 				kit.TextInput(c, &v.STTModel, kit.TextInputOptions{Label: "STT 模型（可选）", Placeholder: "STT 模型（可选），例如 whisper-1"})
 				kit.TextInput(c, &v.WhisperCommand, kit.TextInputOptions{Label: "Whisper 命令", Placeholder: "Whisper 命令，默认 whisper"})
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
-					if kit.Button(c, "保存 STT 设置", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "保存 STT 设置", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 						save()
 						cw.toast("语音设置已保存", mcore.SeveritySuccess)
 					}
-					if kit.Button(c, "测试朗读", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+					if kit.Button(c, "测试朗读", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("play")}).Clicked() {
 						cw.askInput("测试朗读", "要朗读的文本", "你好，我是 ChatGo", func(text string) {
 							if strings.TrimSpace(text) == "" {
 								return

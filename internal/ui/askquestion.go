@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
@@ -205,17 +206,25 @@ func (cw *ChatWindow) askQuestionPanel(c *mgo.Context) {
 
 	cancelled, submitted := false, false
 	mgo.Column(c).FillWidth().Shrink(0).AlignItems(mgo.Start).Padding(u*2, u*4).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Radius(mtheme.ControlRadius).
-			Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
-			Padding(u * 2).Gap(u).Children(func() {
+		panel := mgo.Column(c).FillWidth().Shrink(0).Radius(mtheme.CardRadius).
+			Background(k.Surface).Border(mtheme.BorderWidth, k.Accent.Alpha(0.55)).
+			Shadow(0, 4, 14, 0, mgo.RGBA(0, 0, 0, 0.10)).
+			Padding(u * 2.5).Gap(u * 1.5)
+		accent := k.Accent
+		panel.Draw(func(p *mgo.Painter, r mgo.Rect) {
+			if r.H > mtheme.CardRadius*2 {
+				p.Fill(mgo.Rect{X: r.X, Y: r.Y + mtheme.CardRadius, W: 3, H: r.H - 2*mtheme.CardRadius}, accent, 1.5)
+			}
+		})
+		panel.Children(func() {
 			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("message-square")).Size(14, 14).
-					Shrink(0).TextColor(k.Accent)
+				icons.DrawKubai(c, "message-square", 16, k.Accent, true, false).Shrink(0)
 				title := q.title
 				if title == "" {
 					title = "Agent 提问"
 				}
 				mgo.Text(c, title).FontWeight(600).FontSize(caption).Grow(1)
+				cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: "等待回答"}).AlignSelf(mgo.Center).Shrink(0)
 				if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 					cancelled = true
 				}
@@ -242,8 +251,7 @@ func (cw *ChatWindow) askQuestionPanel(c *mgo.Context) {
 					}
 					b.Children(func() {
 						if chosen {
-							mgo.Icon(c, icons.Must("circle-check")).Size(14, 14).
-								Shrink(0).TextColor(k.Success)
+							icons.DrawKubai(c, "circle-check", 15, k.Success, true, false).Shrink(0)
 						}
 						mgo.Text(c, opt).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
 							FontSize(caption)
@@ -274,7 +282,7 @@ func (cw *ChatWindow) askQuestionPanel(c *mgo.Context) {
 			})
 			mgo.Row(c).FillWidth().Justify(mgo.End).Children(func() {
 				if kit.Button(c, "提交", kit.ButtonOptions{
-					Variant: kit.Primary, Disabled: !q.answered(),
+					Variant: kit.Primary, Icon: icons.Must("check"), Disabled: !q.answered(),
 				}).Clicked() && q.answered() {
 					submitted = true
 				}

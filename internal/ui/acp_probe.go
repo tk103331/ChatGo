@@ -219,11 +219,10 @@ func (cw *ChatWindow) acpWarmRow(c *mgo.Context, conn config.ACPConnection) {
 				TextColor(k.TextMuted).Shrink(0)
 			return
 		}
-		mgo.Icon(c, icons.Must("triangle-alert")).Size(u*4, u*4).Shrink(0).
-			TextColor(k.Danger)
+		icons.DrawKubai(c, "triangle-alert", u*4, k.Danger, true, false).Shrink(0)
 		mgo.Text(c, "预热失败："+errMsg).FontSize(caption).TextColor(k.Danger).
 			Grow(1).MinWidth(0).MaxLines(2)
-		if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+		if kit.Button(c, "重试", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("refresh-cw")}).Clicked() {
 			cw.acpWarmConnection(conn.Name)
 		}
 	})

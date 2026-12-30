@@ -16,6 +16,7 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -61,10 +62,10 @@ func (cw *ChatWindow) mcpEmptyState(c *mgo.Context) {
 		Title: "还没有配置 MCP 服务",
 		Hint:  "从市场安装，或手动添加一个服务器",
 		Actions: func() {
-			if kit.Button(c, "浏览市场", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "浏览市场", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("layout-grid")}).Clicked() {
 				cw.mcp.tabSel = 1
 			}
-			if kit.Button(c, "手动添加", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+			if kit.Button(c, "手动添加", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("plus")}).Clicked() {
 				cw.clearMCPForm()
 				cw.mcp.editorOpen = true
 			}
@@ -181,16 +182,16 @@ func (cw *ChatWindow) mcpServerCard(c *mgo.Context, i int) {
 		})
 		cardActionRow(c, func() {
 			if tools > 0 {
-				if kit.Button(c, "工具 ("+strconv.Itoa(tools)+")", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+				if kit.Button(c, "工具 ("+strconv.Itoa(tools)+")", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("wrench")}).Clicked() {
 					cw.openMCPTools(s.Name)
 				}
 			}
-			if s.Source == "" && kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Disabled: pending}).Clicked() {
+			if s.Source == "" && kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("pencil"), Disabled: pending}).Clicked() {
 				cw.loadMCPForm(i)
 				cw.mcp.editorOpen = true
 			}
 			if connected {
-				if kit.Button(c, "断开", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				if kit.Button(c, "断开", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("wifi-off")}).Clicked() {
 					if err := cw.mcpManager.DisconnectServer(s.Name); err != nil {
 						cw.toastErrorDetail("断开失败", err.Error())
 						return
@@ -203,7 +204,7 @@ func (cw *ChatWindow) mcpServerCard(c *mgo.Context, i int) {
 				if status == kit.StatusError {
 					label = "重试"
 				}
-				if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Secondary, Loading: pending}).Clicked() {
+				if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("play"), Loading: pending}).Clicked() {
 					cw.initMCPServer(s.Name)
 				}
 			}
@@ -243,15 +244,19 @@ func (cw *ChatWindow) mcpErrorDialog(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	kit.Dialog(c, &cw.mcp.errOpen, kit.DialogOptions{
 		Title: cw.mcp.errServer + " · 初始化失败",
+		Icon:  "circle-alert",
 		Width: 560,
 	}, func() {
-		mgo.Column(c).Gap(u * 2).Children(func() {
+		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
 			if cw.mcp.errMsg == "" {
 				mgo.Text(c, "没有更多错误信息").TextColor(k.TextMuted)
 				return
 			}
-			mgo.Text(c, cw.mcp.errMsg).TextColor(k.Danger).Font(mtheme.MonoFont).
-				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			mgo.Box(c).FillWidth().Padding(u * 2.5).Radius(mtheme.ControlRadius).
+				Background(k.Danger.Alpha(0.08)).Border(mtheme.BorderWidth, k.Danger.Alpha(0.32)).Children(func() {
+				mgo.Text(c, cw.mcp.errMsg).Selectable().TextColor(k.Danger).Font(mtheme.MonoFont).
+					FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			})
 		})
 	})
 }
@@ -265,6 +270,7 @@ func (cw *ChatWindow) mcpToolsDialog(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	kit.Dialog(c, &cw.mcp.toolsOpen, kit.DialogOptions{
 		Title: cw.mcp.toolsServer + " · 工具 (" + strconv.Itoa(len(cw.mcp.tools)) + ")",
+		Icon:  "wrench",
 		Width: 640,
 		Header: func() {
 			in := kit.SearchInput(c, &cw.mcp.toolQuery, kit.SearchInputOptions{Label: "搜索工具", Placeholder: "搜索工具名称或说明"})
@@ -400,14 +406,15 @@ func (cw *ChatWindow) mcpEditor(c *mgo.Context) {
 	f := &cw.settings.mcp
 	kit.Dialog(c, &cw.mcp.editorOpen, kit.DialogOptions{
 		Title: "MCP 服务配置",
+		Icon:  "layout-grid",
 		Width: 560,
 		Actions: func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				if cw.saveMCP() {
 					cw.mcp.editorOpen = false
 				}
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Disabled: f.editing < 0}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash"), Disabled: f.editing < 0}).Clicked() {
 				cw.deleteMCP()
 			}
 		},

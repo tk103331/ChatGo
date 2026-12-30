@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/theme"
@@ -52,6 +53,9 @@ func SwitchRow(c *mgo.Context, on *bool, label string, opts SwitchRowOptions) Sw
 			})
 		}
 		changed = mgo.Switch(c, on).Label(label).Changed()
+		if changed {
+			sound.Play(sound.Toggle)
+		}
 	})
 	return SwitchRowResult{Element: row, changed: changed}
 }

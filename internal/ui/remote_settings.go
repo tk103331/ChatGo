@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -165,7 +164,7 @@ func (cw *ChatWindow) remoteFormFields(c *mgo.Context, kind remoteAgentKind) {
 		})
 		cw.remoteFormIconRow(c, kind)
 		mgo.Row(c).FillWidth().Gap(u * 2).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "测试连接", kit.ButtonOptions{Variant: kit.Secondary, Disabled: f.testing}).Clicked() {
+			if kit.Button(c, "测试连接", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("globe"), Disabled: f.testing}).Clicked() {
 				kind.onTest(cw)
 			}
 			if f.testing {
@@ -183,10 +182,10 @@ func (cw *ChatWindow) remoteFormFields(c *mgo.Context, kind remoteAgentKind) {
 			}
 		})
 		mgo.Row(c).Grow(0).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.remoteSave(kind)
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 				cw.remoteDelete(kind)
 			}
 		})
@@ -202,6 +201,10 @@ func (cw *ChatWindow) remoteFormIconRow(c *mgo.Context, kind remoteAgentKind) {
 		cw.remoteFormPreviewIcon(c, f, 48)
 		mgo.Column(c).Grow(1).MinWidth(0).Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+				cw.kubaiIconPickerButton(c, "remote:"+kind.key, f.icon, func(ref string) {
+					f.icon = ref
+					f.avatarSeed = ""
+				})
 				if mcore.IconAction(c, icons.Must("image"), "选择图标").Tooltip("选择图标").Clicked() {
 					cw.pickIconFile(func(path string) {
 						f.icon = path
@@ -224,7 +227,7 @@ func (cw *ChatWindow) remoteFormIconRow(c *mgo.Context, kind remoteAgentKind) {
 					}
 				}
 				if f.icon != "" {
-					mgo.Text(c, filepath.Base(f.icon)).FontSize(caption).TextColor(k.TextMuted).
+					mgo.Text(c, agentIconDisplayLabel(f.icon)).FontSize(caption).TextColor(k.TextMuted).
 						SingleLine().Ellipsis("…").Tooltip(f.icon)
 				}
 			})
@@ -233,8 +236,13 @@ func (cw *ChatWindow) remoteFormIconRow(c *mgo.Context, kind remoteAgentKind) {
 }
 
 func (cw *ChatWindow) remoteFormPreviewIcon(c *mgo.Context, f *remoteForm, size float32) {
-	if f.icon != "" && drawIconImage(c, cw.loadIconImage(f.icon), size) {
-		return
+	if f.icon != "" {
+		if icons.DrawKubaiAgentIcon(c, f.icon, size, mcore.Tokens(c).Accent, false) {
+			return
+		}
+		if drawIconImage(c, cw.loadIconImage(f.icon), size) {
+			return
+		}
 	}
 	if f.avatarSeed != "" {
 		if bmp := cw.agentBitmap(f.avatarSeed); bmp != nil {
@@ -242,13 +250,18 @@ func (cw *ChatWindow) remoteFormPreviewIcon(c *mgo.Context, f *remoteForm, size 
 		}
 		return
 	}
-	mgo.Icon(c, icons.Must("globe")).Size(size, size).Shrink(0).TextColor(mcore.Tokens(c).Accent)
+	icons.DrawKubai(c, "globe", size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 }
 
 // remoteLeading draws a saved connection's mark on its card.
 func (cw *ChatWindow) remoteLeading(c *mgo.Context, a remoteAgentRow, size float32) {
-	if a.Icon != "" && drawIconImage(c, cw.loadIconImage(a.Icon), size) {
-		return
+	if a.Icon != "" {
+		if icons.DrawKubaiAgentIcon(c, a.Icon, size, mcore.Tokens(c).Accent, false) {
+			return
+		}
+		if drawIconImage(c, cw.loadIconImage(a.Icon), size) {
+			return
+		}
 	}
 	if a.AvatarSeed != "" {
 		if bmp := cw.agentBitmap(a.AvatarSeed); bmp != nil {
@@ -256,7 +269,30 @@ func (cw *ChatWindow) remoteLeading(c *mgo.Context, a remoteAgentRow, size float
 			return
 		}
 	}
-	mgo.Icon(c, icons.Must("globe")).Size(size, size).Shrink(0).TextColor(mcore.Tokens(c).Accent)
+	icons.DrawKubai(c, "globe", size, mcore.Tokens(c).Accent, true, false).Shrink(0)
+}
+
+// remoteLeadingByRef draws the configured mark for an "a2a:<name>" or "agui:<name>"
+// remote agent reference, falling back to the Kubai globe icon.
+func (cw *ChatWindow) remoteLeadingByRef(c *mgo.Context, ref string, size float32) {
+	if cw.cfg != nil {
+		if name, ok := strings.CutPrefix(ref, "a2a:"); ok {
+			for _, a := range cw.cfg.A2AAgents {
+				if a.Name == name {
+					cw.remoteLeading(c, a2aRowOf(a), size)
+					return
+				}
+			}
+		} else if name, ok := strings.CutPrefix(ref, "agui:"); ok {
+			for _, a := range cw.cfg.AGUIAgents {
+				if a.Name == name {
+					cw.remoteLeading(c, aguiRowOf(a), size)
+					return
+				}
+			}
+		}
+	}
+	icons.DrawKubai(c, "globe", size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 }
 
 func (cw *ChatWindow) remoteAddNew(kind remoteAgentKind) {

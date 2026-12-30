@@ -59,6 +59,7 @@ func (cw *ChatWindow) filePickDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.filePick.open, kit.DialogOptions{
 		Title: "选择文件",
+		Icon:  "folder",
 		Width: 560,
 		Actions: func() {
 			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
@@ -140,14 +141,16 @@ func (cw *ChatWindow) filePickBar(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-		mgo.Icon(c, icons.Must("folder")).Size(14, 14).TextColor(k.Accent).Shrink(0)
+	mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).
+		Padding(u, u*2).Radius(mtheme.ControlRadius).
+		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Children(func() {
+		icons.DrawKubai(c, "folder", 15, k.Accent, true, false).Shrink(0)
 		mgo.Text(c, cw.filePick.dir).Font(mtheme.MonoFont).FontSize(caption).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(cw.filePick.dir)
-		if kit.Button(c, "工作区", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+		if kit.Button(c, "工作区", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("folder")}).Clicked() {
 			cw.filePick.dir = cw.fileRoot()
 		}
-		if kit.Button(c, "选择目录…", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+		if kit.Button(c, "选择目录…", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("folder")}).Clicked() {
 			cw.pickDirectory("选择要浏览的目录", func(dir string) { cw.filePick.dir = dir })
 		}
 	})
@@ -168,7 +171,7 @@ func (cw *ChatWindow) filePickRow(c *mgo.Context, icon, label, tooltip string) m
 		color = k.Accent
 	}
 	b.Children(func() {
-		mgo.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(color).Shrink(0)
+		icons.DrawKubai(c, icon, 15, color, icon == "folder", b.Hovered()).Shrink(0)
 		mgo.Text(c, label).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 	})
 	return b

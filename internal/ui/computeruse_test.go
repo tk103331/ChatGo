@@ -2,8 +2,11 @@ package ui
 
 import (
 	"context"
+	"math"
 	"os"
 	"testing"
+
+	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/computeruse"
 	"chatgo/pkg/models"
@@ -63,5 +66,32 @@ func TestComputerUseBatchMapsGridAndObserves(t *testing.T) {
 	}
 	if len(calls) != 2 {
 		t.Fatalf("expected 2 commands, got %v", calls)
+	}
+}
+
+func TestComputerUseHUDVerticalAlignment(t *testing.T) {
+	cw := testWindow()
+	hud := newComputerUseHUD(cw)
+	hud.status = "桌面自动化 · 已激活应用 WeChat"
+	tr := mgo.NewTester(hud.view, cuHUDWidth, cuHUDHeight)
+	tr.Frame()
+
+	live, ok := tr.Find("LIVE")
+	if !ok {
+		t.Fatalf("HUD missing LIVE badge; texts=%v", tr.Texts())
+	}
+	status, ok := tr.Find("桌面自动化 · 已激活应用 WeChat")
+	if !ok {
+		t.Fatalf("HUD missing status text; texts=%v", tr.Texts())
+	}
+	stop, ok := tr.Find("停止")
+	if !ok {
+		t.Fatalf("HUD missing 停止 button; texts=%v", tr.Texts())
+	}
+	liveCy := live.Y + live.H/2
+	statusCy := status.Y + status.H/2
+	stopCy := stop.Y + stop.H/2
+	if math.Abs(float64(liveCy-statusCy)) > 2 || math.Abs(float64(stopCy-statusCy)) > 2 {
+		t.Fatalf("HUD elements misaligned vertically: LIVE cy=%.1f status cy=%.1f stop cy=%.1f", liveCy, statusCy, stopCy)
 	}
 }

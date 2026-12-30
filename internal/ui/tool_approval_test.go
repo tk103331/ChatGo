@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	mgo "github.com/egoist/mygo/ui"
+
 	"chatgo/internal/config"
 )
 
@@ -117,5 +119,58 @@ func TestComputerUseAndVoiceNeedApproval(t *testing.T) {
 	}
 	if d := cw.toolApprovalDecision("voice", `{"action":"speak","text":"hi"}`); d != "ask" {
 		t.Fatalf("voice decision = %q, want ask", d)
+	}
+}
+
+func TestToolApprovalRulesSettingsUI(t *testing.T) {
+	isolateHome(t)
+	cw := testWindow()
+	cw.cfg.ApprovedTools = []string{"commandline", "computeruse"}
+	cw.openSettingsTab("tools")
+
+	tr := mgo.NewTester(cw.view, 1200, 1000)
+	settleUI(tr)
+
+	// Remove a single always-allowed tool without clearing the rest.
+	if err := tr.Click("移除授权 commandline"); err != nil {
+		t.Fatalf("remove single approved tool: %v; texts=%v", err, tr.Texts())
+	}
+	settleUI(tr)
+	if len(cw.cfg.ApprovedTools) != 1 || cw.cfg.ApprovedTools[0] != "computeruse" {
+		t.Fatalf("ApprovedTools = %v, want [computeruse]", cw.cfg.ApprovedTools)
+	}
+
+	// Open Add Rule dialog, pick a preset, and save.
+	if err := tr.Click("新增规则"); err != nil {
+		t.Fatalf("click 新增规则: %v", err)
+	}
+	settleUI(tr)
+	if err := tr.Click("放行 git 只读命令"); err != nil {
+		t.Fatalf("click preset: %v", err)
+	}
+	settleUI(tr)
+	if err := tr.Click("保存规则"); err != nil {
+		t.Fatalf("click 保存规则: %v", err)
+	}
+	settleUI(tr)
+
+	if len(cw.cfg.ApprovalRules) != 1 {
+		t.Fatalf("ApprovalRules len = %d, want 1", len(cw.cfg.ApprovalRules))
+	}
+	r := cw.cfg.ApprovalRules[0]
+	if r.Tool != "commandline" || r.Decision != "allow" || r.ArgsPattern == "" {
+		t.Fatalf("saved rule = %+v", r)
+	}
+	if d := cw.toolApprovalDecision("commandline", `{"command":"git status"}`); d != "allow" {
+		t.Fatalf("saved rule did not allow git status: got %q", d)
+	}
+
+	// Delete the rule from the UI list.
+	if err := tr.Click("删除规则"); err != nil {
+		t.Fatalf("click 删除规则: %v", err)
+	}
+	settleUI(tr)
+	if len(cw.cfg.ApprovalRules) != 0 {
+		t.Fatalf("ApprovalRules after delete = %+v, want empty", cw.cfg.ApprovalRules)
 	}
 }

@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -85,6 +87,7 @@ func (cw *ChatWindow) importDialog(c *mgo.Context) {
 	kind := cw.imp.kind
 	kit.Dialog(c, &cw.imp.open, kit.DialogOptions{
 		Title:       importDialogTitle(kind),
+		Icon:        "download",
 		Description: importDialogHint(kind),
 		Width:       680,
 		// A long catalog of skills needs the entries to scroll inside the
@@ -117,10 +120,15 @@ func (cw *ChatWindow) importDialog(c *mgo.Context) {
 				mgo.Text(c, cw.imp.status).FontSize(caption).TextColor(k.TextMuted).MaxLines(2)
 			}
 			if cw.imp.scanning {
-				mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u).Padding(u * 4).Children(func() {
-					mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-						mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
-						mgo.Text(c, "正在扫描其他 Agent 的配置…").FontSize(caption).TextColor(k.TextMuted)
+				mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u * 2).Padding(u * 4).Children(func() {
+					mgo.Row(c).Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
+						if c.Preferences().ReduceMotion {
+							mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
+							mgo.Text(c, "正在扫描其他 Agent 的配置…").FontSize(caption).TextColor(k.TextMuted)
+						} else {
+							cfdbk.OrbitLoader(c, "正在扫描")
+							cmotion.TextShimmer(c, "正在扫描其他 Agent 的配置…").FontSize(caption)
+						}
 					})
 					if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 						cw.imp.open = false
@@ -129,8 +137,8 @@ func (cw *ChatWindow) importDialog(c *mgo.Context) {
 				return
 			}
 			if cw.imp.scanned && len(cw.imp.groups) == 0 {
-				mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u).Padding(u * 3).Children(func() {
-					mgo.Icon(c, icons.Must("search")).Size(28, 28).TextColor(k.TextMuted)
+				mgo.Column(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Padding(u * 3).Children(func() {
+					icons.DrawKubaiBadge(c, "search", 56, 30, k.Accent, true, false)
 					mgo.Text(c, "没有发现可导入的内容").FontSize(caption).TextColor(k.Text)
 					mgo.Text(c, "请确认已安装并配置过 Claude Code、Codex、OpenCode 等 Agent；").
 						FontSize(caption).TextColor(k.TextMuted)

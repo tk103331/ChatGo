@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"fmt"
+
+	"github.com/ELY-Open-Source/CrychicUI/fx"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/assets"
@@ -18,19 +22,26 @@ func (cw *ChatWindow) homeView(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Unit(c)
 	// The block centers when the window is tall enough and scrolls when it
-	// is not.
-	viewportCenter(c, "home", func() {
-		mgo.Column(c).FillWidth().MaxWidth(800).AlignSelf(mgo.Center).
-			AlignItems(mgo.Center).Gap(u*2).Padding(u*6, u*6).Children(func() {
-			mgo.Row(c).Gap(u*2).Margin(0, 0, u*4).AlignItems(mgo.Center).Children(func() {
-				mgo.Icon(c, assets.BrandMark()).Size(40, 40).TextColor(k.Accent)
-				mgo.Text(c, "ChatGo").FontSize(mcore.FontSize(c, mtheme.H1Size)).
-					FontWeight(650).TextColor(k.Text)
+	// is not, floating over the selected CrychicUI background effect.
+	mgo.Box(c).Fill().Children(func() {
+		cw.drawSessionBackdrop(c)
+		viewportCenter(c, "home", func() {
+			mgo.Column(c).FillWidth().MaxWidth(800).AlignSelf(mgo.Center).
+				AlignItems(mgo.Center).Gap(u*2).Padding(u*6, u*6).Children(func() {
+				mgo.Row(c).Gap(u*2.5).Margin(0, 0, u*4).AlignItems(mgo.Center).Children(func() {
+					mgo.Box(c).Size(52, 52).Shrink(0).Radius(15).
+						Background(k.Accent.Alpha(0.11)).Border(1, k.Accent.Alpha(0.24)).
+						Center().Children(func() {
+						mgo.Icon(c, assets.BrandMark()).Size(30, 30).TextColor(k.Accent)
+					})
+					fx.GradientText(c, "ChatGo")
+				})
+				cw.createComposer(c)
+				cw.createChipRow(c)
+				cw.recentConversations(c)
 			})
-			cw.createComposer(c)
-			cw.createChipRow(c)
-			cw.recentConversations(c)
 		})
+		cw.sessionBackdropSwitcher(c, "home")
 	})
 }
 
@@ -43,7 +54,10 @@ func (cw *ChatWindow) recentConversations(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Unit(c)
 	open := mgo.Local(c.Root(), "home:recent-conversations:open", func() bool { return false })
-	mgo.Column(c).FillWidth().Margin(u*5, 0, 0).Gap(u).Children(func() {
+	box := mgo.Column(c).Key("home:recent-card").FillWidth().Margin(u*5, 0, 0).Gap(u).
+		Padding(u).Radius(mtheme.CardRadius).Background(k.Surface.Alpha(0.82))
+	applyCardHoverGlow(box, k)
+	box.Children(func() {
 		arrow, label := "chevron-right", "展开最近会话"
 		if *open {
 			arrow, label = "chevron-down", "收起最近会话"
@@ -56,12 +70,14 @@ func (cw *ChatWindow) recentConversations(c *mgo.Context) {
 			header.Background(k.Surface)
 		}
 		header.Children(func() {
-			mgo.Icon(c, icons.Must("history")).Size(16, 16).TextColor(k.TextMuted)
+			icons.DrawKubai(c, "history", 17, k.Accent, *open, header.Hovered()).Shrink(0)
 			mgo.Text(c, "最近会话").FontWeight(600).FontSize(mcore.FontSize(c, mtheme.BodySize)).Grow(1)
+			uiTag(c, fmt.Sprintf("%d", min(10, len(cw.convs))))
 			mgo.Icon(c, icons.Must(arrow)).Size(16, 16).TextColor(k.TextMuted)
 		})
 		if header.Clicked() {
 			*open = !*open
+			sound.Play(sound.Toggle)
 		}
 		if !*open {
 			return
@@ -100,7 +116,7 @@ func (cw *ChatWindow) recentConversationRow(c *mgo.Context, conv models.Conversa
 		if workspaceMeaningful(conv.Workspace) {
 			mgo.Row(c).WidthPercent(24).MaxWidth(160).MinWidth(0).Gap(u * 1.5).
 				AlignItems(mgo.Center).Tooltip(conv.Workspace).Children(func() {
-				mgo.Icon(c, icons.Must("folder")).Size(14, 14).TextColor(k.TextMuted).Shrink(0)
+				icons.DrawKubai(c, "folder", 15, k.TextMuted, false, b.Hovered()).Shrink(0)
 				mgo.Text(c, workspaceTitle(conv.Workspace)).FontSize(caption).
 					TextColor(k.TextMuted).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 			})
@@ -109,6 +125,7 @@ func (cw *ChatWindow) recentConversationRow(c *mgo.Context, conv models.Conversa
 			FontSize(caption).TextColor(k.TextMuted).Width(caption * 5).TextAlign(mgo.End).Shrink(0).SingleLine()
 	})
 	if b.Clicked() {
+		sound.Play(sound.Select)
 		cw.selectConversation(conv.ID)
 	}
 }

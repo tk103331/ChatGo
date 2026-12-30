@@ -425,8 +425,11 @@ func BranchSelector(c *mgo.Context, current *string, branches []Branch, opts Bra
 						if b.Remote {
 							icon = "globe"
 						}
-						mgo.Icon(c, icons.Must(icon)).Size(14, 14).
-							TextColor(uikit.Tokens(c).TextMuted).Shrink(0)
+						col := uikit.Tokens(c).TextMuted
+						if b.Name == *current {
+							col = uikit.Tokens(c).Accent
+						}
+						icons.DrawKubai(c, icon, 15, col, b.Name == *current, row.Hovered()).Shrink(0)
 						mgo.Text(c, b.Name).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 						if b.Ahead > 0 || b.Behind > 0 {
 							gitCaption(c, fmt.Sprintf("↑%d ↓%d", b.Ahead, b.Behind))

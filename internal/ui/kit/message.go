@@ -159,7 +159,7 @@ func ScrollToBottomButton(c *mgo.Context, away bool, unread int) mgo.Element {
 			b.Background(k.SurfaceHover)
 		}
 		b.Children(func() {
-			mgo.Icon(c, icons.Must("arrow-down")).Size(16, 16)
+			icons.DrawKubai(c, "arrow-down", 16, k.Text, false, b.Hovered())
 			if unread > 0 {
 				mgo.Text(c, fmt.Sprint(unread)).FontFeatures("tnum").
 					FontWeight(600).TextColor(k.Accent).SingleLine()
@@ -242,8 +242,7 @@ func MessageBubble(c *mgo.Context, role MessageRole, opts MessageBubbleOptions, 
 					return
 				}
 				mgo.Row(c).Gap(u * 2).AlignItems(mgo.Start).Children(func() {
-					mgo.Icon(c, icons.Must("circle-alert")).Size(16, 16).
-						Shrink(0).TextColor(k.Danger)
+					icons.DrawKubai(c, "circle-alert", 17, k.Danger, true, false).Shrink(0)
 					mgo.Column(c).Gap(u * 2).Grow(1).MinWidth(0).Children(content)
 				})
 			})

@@ -63,7 +63,7 @@ func (cw *ChatWindow) experimentalTab(c *mgo.Context) {
 					}
 				})
 				if probed {
-					if kit.Button(c, "重新检测", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+					if kit.Button(c, "重新检测", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("refresh-cw")}).Clicked() {
 						cw.recheckRTK()
 					}
 				}

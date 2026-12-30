@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -108,10 +110,11 @@ func (cw *ChatWindow) mcpDetailDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.mcp.detailOpen, kit.DialogOptions{
 		Title: d.Name,
+		Icon:  "layout-grid",
 		Width: 640,
 		Actions: func() {
 			if !cw.hasMCPServer(d.Name) {
-				if kit.Button(c, "添加到我的服务", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+				if kit.Button(c, "添加到我的服务", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("plus")}).Clicked() {
 					cw.editMarketServer(d)
 				}
 			}
@@ -119,7 +122,7 @@ func (cw *ChatWindow) mcpDetailDialog(c *mgo.Context) {
 			if link == "" {
 				link = d.Repository
 			}
-			if link != "" && kit.Button(c, "打开主页", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+			if link != "" && kit.Button(c, "打开主页", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("external-link")}).Clicked() {
 				c.OpenURL(link)
 			}
 		},
@@ -183,22 +186,26 @@ func (cw *ChatWindow) mcpMarketTab(c *mgo.Context) {
 		})
 		switch {
 		case cw.mcp.marketLoading:
-			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				mcore.Spinner(c, mcore.SpinnerOptions{Size: 16, Label: "加载中"})
-				mgo.Text(c, "正在加载市场数据…").TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+			mgo.Column(c).FillWidth().Gap(u * 2).Padding(u * 2, 0).Children(func() {
+				if c.Preferences().ReduceMotion {
+					mgo.Text(c, "正在加载市场数据…").TextColor(k.TextMuted).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+				} else {
+					cmotion.TextShimmer(c, "正在加载市场数据…").FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+				}
+				cfdbk.SkeletonList(c, 5)
 			})
 			return
 		case cw.mcp.marketErr != "":
 			mgo.Text(c, "加载失败："+cw.mcp.marketErr).TextColor(k.Danger).FontSize(mcore.FontSize(c, mtheme.CaptionSize))
-			if kit.Button(c, "重新加载市场", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "重新加载市场", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.loadMCPMarket()
 			}
 			return
 		}
 		items := cw.filteredMarket()
 		if len(items) == 0 {
-			mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("search")).Size(32, 32).TextColor(k.TextMuted)
+			mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u * 1.5).Children(func() {
+				icons.DrawKubaiBadge(c, "search", 60, 32, k.Accent, true, false)
 				mgo.Text(c, "没有匹配的 MCP 服务器").TextColor(k.TextMuted)
 			})
 			return
@@ -243,7 +250,7 @@ func (cw *ChatWindow) mcpMarketRow(c *mgo.Context, s mcpMarketServer) {
 			cw.mcp.detail = s
 			cw.mcp.detailOpen = true
 		}
-		if kit.Button(c, "详情", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+		if kit.Button(c, "详情", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("eye")}).Clicked() {
 			cw.mcp.detail = s
 			cw.mcp.detailOpen = true
 		}
@@ -251,7 +258,7 @@ func (cw *ChatWindow) mcpMarketRow(c *mgo.Context, s mcpMarketServer) {
 			mgo.Text(c, "已添加").TextColor(k.Success).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).Shrink(0)
 			return
 		}
-		if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+		if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() {
 			cw.editMarketServer(s)
 		}
 	})

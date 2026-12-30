@@ -37,12 +37,17 @@ func acpIcon(c *mgo.Context, name string, w, h float32) bool {
 	return false
 }
 
-// acpLeading draws a connection's mark, preferring a configured icon file, then
-// a generated avatar, then the bundled brand logo, then a generic icon.
+// acpLeading draws a connection's mark, preferring a configured Kubai icon or
+// icon file, then a generated avatar, then the bundled brand logo, then a generic icon.
 func (cw *ChatWindow) acpLeading(c *mgo.Context, name string, size float32) {
 	if conn, ok := cw.findACPConn(name); ok {
-		if conn.Icon != "" && drawIconImage(c, cw.loadIconImage(conn.Icon), size) {
-			return
+		if conn.Icon != "" {
+			if icons.DrawKubaiAgentIcon(c, conn.Icon, size, mcore.Tokens(c).Accent, false) {
+				return
+			}
+			if drawIconImage(c, cw.loadIconImage(conn.Icon), size) {
+				return
+			}
 		}
 		if conn.AvatarSeed != "" {
 			cw.drawAgentAvatar(c, conn.AvatarSeed, size)
@@ -52,7 +57,7 @@ func (cw *ChatWindow) acpLeading(c *mgo.Context, name string, size float32) {
 	if acpIcon(c, name, size, size) {
 		return
 	}
-	mgo.Icon(c, icons.Must(chatAgentIcon)).Size(size, size).TextColor(mcore.Tokens(c).Accent)
+	icons.DrawKubai(c, chatAgentIcon, size, mcore.Tokens(c).Accent, true, false)
 }
 
 // loadIconImage decodes an icon file once and caches the result by path.

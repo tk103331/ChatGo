@@ -58,7 +58,7 @@ func (cw *ChatWindow) chatQuoteBar(c *mgo.Context, list *chatListState, q chatQu
 			b.Background(k.SurfaceHover)
 		}
 		b.Children(func() {
-			mgo.Icon(c, icons.Must("reply")).Size(14, 14).Shrink(0).TextColor(k.Accent)
+			icons.DrawKubai(c, "reply", 15, k.Accent, true, b.Hovered()).Shrink(0)
 			mgo.Text(c, q.author).FontSize(caption).TextColor(k.Accent).SingleLine().MaxWidth(96).Ellipsis("…")
 			mgo.Text(c, q.preview).FontSize(caption).TextColor(k.TextMuted).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
 			if utf8.RuneCountInString(q.text) > quickQuoteLimit {

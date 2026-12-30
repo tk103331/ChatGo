@@ -388,7 +388,7 @@ func (cw *ChatWindow) webLanding(c *mgo.Context, tab *webTab) {
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Column(c).Fill().Center().Gap(u * 2).Children(func() {
-		mgo.Icon(c, icons.Must("globe")).Size(36, 36).TextColor(k.TextMuted)
+		icons.DrawKubaiBadge(c, "globe", 60, 32, k.Accent, true, false)
 		mgo.Text(c, "还没有打开网页").FontWeight(600)
 		mgo.Text(c, "在上方输入网址，或点击聊天/文档里的链接在此打开").
 			FontSize(small).TextColor(k.TextMuted)

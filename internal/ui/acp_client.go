@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	acp "github.com/coder/acp-go-sdk"
 	mgo "github.com/egoist/mygo/ui"
 
@@ -490,13 +491,21 @@ func (cw *ChatWindow) acpPermissionPanel(c *mgo.Context) {
 	var selected acp.PermissionOptionId
 	denied := false
 	mgo.Column(c).FillWidth().Shrink(0).AlignItems(mgo.Start).Padding(u*2, u*4).Children(func() {
-		mgo.Column(c).FillWidth().Shrink(0).Radius(mtheme.ControlRadius).
-			Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
-			Padding(u * 2).Gap(u).Children(func() {
+		panel := mgo.Column(c).FillWidth().Shrink(0).Radius(mtheme.CardRadius).
+			Background(k.Surface).Border(mtheme.BorderWidth, k.Warning.Alpha(0.65)).
+			Shadow(0, 4, 14, 0, mgo.RGBA(0, 0, 0, 0.10)).
+			Padding(u * 2.5).Gap(u * 1.5)
+		warn := k.Warning
+		panel.Draw(func(p *mgo.Painter, r mgo.Rect) {
+			if r.H > mtheme.CardRadius*2 {
+				p.Fill(mgo.Rect{X: r.X, Y: r.Y + mtheme.CardRadius, W: 3, H: r.H - 2*mtheme.CardRadius}, warn, 1.5)
+			}
+		})
+		panel.Children(func() {
 			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("lock")).Size(14, 14).
-					Shrink(0).TextColor(k.Warning)
+				icons.DrawKubai(c, "lock", 16, k.Warning, true, false).Shrink(0)
 				mgo.Text(c, "Agent 请求权限").FontWeight(600).FontSize(caption).Grow(1)
+				cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: "等待确认"}).AlignSelf(mgo.Center).Shrink(0)
 				if kit.Button(c, "拒绝", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 					denied = true
 				}

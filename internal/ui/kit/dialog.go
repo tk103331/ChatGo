@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -12,6 +13,9 @@ import (
 type DialogOptions struct {
 	Title       string
 	Description string
+	// Icon is an optional Kubai/Lucide icon name shown in a soft accent badge
+	// beside Title.
+	Icon string
 	// Width is 440 DIPs when zero; the window always bounds it.
 	Width float32
 	// MaxHeight caps the panel in DIPs; zero uses the room below the window
@@ -54,7 +58,7 @@ func Dialog(c *mgo.Context, open *bool, opts DialogOptions, content func()) mgo.
 		if opts.Description != "" {
 			panel.Description(opts.Description)
 		}
-		closed = dialogHeader(c, opts.Title, !opts.HideClose)
+		closed = dialogHeader(c, opts.Title, opts.Icon, !opts.HideClose)
 		if opts.Header != nil {
 			opts.Header()
 		}
@@ -100,19 +104,28 @@ func dialogPanel(c *mgo.Context, panel mgo.Element, width, maxHeight, p float32)
 		Margin(8*(1-p), 0, 0, 0)
 }
 
-// dialogHeader builds the title and close button; it reports a close click.
-func dialogHeader(c *mgo.Context, title string, closable bool) bool {
+// dialogHeader builds the title, optional Kubai badge and close button; it
+// reports a close click.
+func dialogHeader(c *mgo.Context, title, iconName string, closable bool) bool {
+	k := uikit.Tokens(c)
 	u := uikit.Unit(c)
 	clicked := false
-	mgo.Column(c).Gap(u).Shrink(0).Children(func() {
-		mgo.Row(c).Gap(u * 3).AlignItems(mgo.Start).Children(func() {
+	mgo.Column(c).Gap(u * 2).Shrink(0).Children(func() {
+		mgo.Row(c).Gap(u * 2.5).AlignItems(mgo.Center).Children(func() {
+			if iconName != "" {
+				icons.DrawKubaiBadge(c, iconName, 30, 17, k.Accent, true, false)
+			}
 			mgo.Text(c, title).
-				FontSize(uikit.FontSize(c, theme.H3Size)).FontWeight(600).Grow(1)
+				FontSize(uikit.FontSize(c, theme.H3Size)).FontWeight(600).Grow(1).MinWidth(0)
 			if closable {
 				clicked = uikit.IconAction(c, icons.Must("x"), "关闭").
-					Margin(-4, -4, 0, 0).Clicked()
+					Margin(-2, -4, 0, 0).Clicked()
+				if clicked {
+					sound.Play(sound.Close)
+				}
 			}
 		})
+		mgo.Box(c).FillWidth().Height(1).Background(k.Border.Alpha(0.75))
 	})
 	return clicked
 }
@@ -160,9 +173,8 @@ func AlertDialog(c *mgo.Context, open *bool, opts AlertDialogOptions) AlertDialo
 		back.Background(uikit.OverlayScrim(k).Alpha(p)).Padding(16)
 		dialogPanel(c, panel, 420, 0, p)
 		panel.Role(mgo.RoleAlertDialog).Label(opts.Title).Description(opts.Description)
-		mgo.Row(c).Gap(u * 3).AlignItems(mgo.Start).Shrink(0).Children(func() {
-			mgo.Icon(c, icons.Must("triangle-alert")).Size(22, 22).
-				TextColor(k.Danger).Shrink(0).Margin(1, 0, 0, 0)
+		mgo.Row(c).Gap(u * 2.5).AlignItems(mgo.Center).Shrink(0).Children(func() {
+			icons.DrawKubaiBadge(c, "triangle-alert", 34, 18, k.Danger, true, false)
 			mgo.Text(c, opts.Title).
 				FontSize(uikit.FontSize(c, theme.H3Size)).FontWeight(600).Grow(1)
 		})
@@ -206,6 +218,9 @@ type PopoverOptions struct {
 	Width float32
 	// Label names an untitled panel for assistive technology.
 	Label string
+	// Height fixes the panel height in DIPs (capped by available window room);
+	// zero fits the content up to MaxHeight.
+	Height float32
 	// MaxHeight caps the panel height; zero fits the room below or above
 	// the anchor. Long lists scroll inside the cap.
 	MaxHeight float32
@@ -236,7 +251,13 @@ func Popover(c *mgo.Context, anchor mgo.Element, open *bool, opts PopoverOptions
 		uikit.OverlayStyle(c, panel, uikit.OverlayAnchored(c, panel, b))
 		panel.Margin(6, 0, 0, 0).Padding(u * 3).Gap(u * 2).
 			MinWidth(popoverWide(c, b.W)).MaxHeight(popoverRoom(c, b)).Label(label)
-		if opts.MaxHeight > 0 {
+		if opts.Height > 0 {
+			h := min(opts.Height, popoverRoom(c, b))
+			if opts.MaxHeight > 0 {
+				h = min(h, opts.MaxHeight)
+			}
+			panel.Height(h)
+		} else if opts.MaxHeight > 0 {
 			panel.MaxHeight(min(opts.MaxHeight, popoverRoom(c, b)))
 		}
 		if opts.Up {
@@ -255,7 +276,11 @@ func Popover(c *mgo.Context, anchor mgo.Element, open *bool, opts PopoverOptions
 		if opts.Header != nil {
 			opts.Header()
 		}
-		mgo.Scroll(c).Shrink(1).Children(content)
+		scroll := mgo.Scroll(c).Shrink(1)
+		if opts.Height > 0 {
+			scroll.Grow(1).MinHeight(0)
+		}
+		scroll.Children(content)
 	})
 }
 

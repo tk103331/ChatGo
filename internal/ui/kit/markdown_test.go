@@ -37,3 +37,29 @@ func TestMarkdownMixedWrappingAndLinks(t *testing.T) {
 		t.Fatalf("link handlers: %v, browser: %v", opened, tr.OpenedURLs())
 	}
 }
+
+func TestMarkdownMermaidRendering(t *testing.T) {
+	src := "前置说明\n\n```mermaid\ngraph TD\n  A[Start] --> B[Done]\n```\n\n后置说明"
+	segs := splitMermaidBlocks(src)
+	if len(segs) != 3 || segs[0].mermaid || !segs[1].mermaid || segs[2].mermaid {
+		t.Fatalf("unexpected segments: %+v", segs)
+	}
+	if !strings.Contains(segs[1].text, "A[Start] --> B[Done]") {
+		t.Fatalf("unexpected mermaid body: %q", segs[1].text)
+	}
+
+	tr := mgo.NewTester(func(c *mgo.Context) {
+		mgo.Column(c).Fill().Children(func() {
+			MarkdownView(c, src).FillWidth()
+		})
+	}, 480, 640)
+	for range 3 {
+		tr.Frame()
+	}
+	for _, want := range []string{"前置说明", "Mermaid 图表", "复制源码", "后置说明"} {
+		if !tr.HasText(want) {
+			t.Fatalf("expected %q in rendered markdown; texts=%v", want, tr.Texts())
+		}
+	}
+}
+

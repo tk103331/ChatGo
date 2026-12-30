@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -79,13 +80,13 @@ func (cw *ChatWindow) codeSearchBody(c *mgo.Context) {
 		})
 		switch {
 		case cw.search.searching:
-			mgo.Row(c).Fill().Center().Gap(u).Children(func() {
-				mcore.Spinner(c, mcore.SpinnerOptions{Size: 16, Label: "搜索中"})
+			mgo.Row(c).Fill().Center().Gap(u * 1.5).Children(func() {
+				cfdbk.DotsLoader(c, "正在搜索")
 				mgo.Text(c, "正在搜索…").TextColor(k.TextMuted).FontSize(caption)
 			})
 		case len(cw.search.results) == 0:
-			mgo.Column(c).Fill().Center().Gap(u).Children(func() {
-				mgo.Icon(c, icons.Must("search")).Size(28, 28).TextColor(k.TextMuted)
+			mgo.Column(c).Fill().Center().Gap(u * 2).Children(func() {
+				icons.DrawKubaiBadge(c, "search", 60, 32, k.Accent, true, false)
 				hint := "输入关键词搜索工作区代码"
 				if cw.search.query != "" {
 					hint = "没有找到匹配的内容"

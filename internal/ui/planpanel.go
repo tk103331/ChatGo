@@ -87,12 +87,20 @@ func (cw *ChatWindow) planProgress(c *mgo.Context, done, total int) {
 	if total == 0 {
 		return
 	}
-	mgo.Box(c).Width(u * 10).Height(3).Shrink(0).Radius(1.5).
-		Background(k.Border).Draw(func(p *mgo.Painter, r mgo.Rect) {
-		frac := float32(done) / float32(total)
-		if frac > 0 {
-			p.Fill(mgo.Rect{X: r.X, Y: r.Y, W: r.W * frac, H: r.H}, k.Success, 1.5)
+	target := float32(done) / float32(total)
+	bar := mgo.Box(c).Width(u * 14).Height(5).Shrink(0).Radius(2.5).Background(k.Border)
+	frac := bar.AnimateTo("plan.frac", target, mgo.Smooth)
+	accent, success := k.Accent, k.Success
+	bar.Draw(func(p *mgo.Painter, r mgo.Rect) {
+		if frac <= 0 {
+			return
 		}
+		p.Clip(r, 2.5, func() {
+			var fill mgo.Path
+			w := r.W * frac
+			fill.MoveTo(r.X, r.Y).LineTo(r.X+w, r.Y).LineTo(r.X+w, r.Y+r.H).LineTo(r.X, r.Y+r.H).Close()
+			p.FillPathGradient(&fill, mgo.LinearGradient{From: accent, To: success, Angle: 90})
+		})
 	})
 }
 
@@ -105,11 +113,11 @@ func (cw *ChatWindow) planRow(c *mgo.Context, i int, e models.PlanEntry) {
 		AlignItems(mgo.Start).Padding(u/2, u).Children(func() {
 		switch e.Status {
 		case models.PlanCompleted:
-			mgo.Icon(c, icons.Must("circle-check")).Size(14, 14).Shrink(0).TextColor(k.Success)
+			icons.DrawKubai(c, "circle-check", 15, k.Success, true, false).Shrink(0)
 		case models.PlanInProgress:
 			mcore.Spinner(c, mcore.SpinnerOptions{Size: 12})
 		default:
-			mgo.Icon(c, icons.Must("circle")).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
+			icons.DrawKubai(c, "clock", 14, k.TextMuted, false, false).Shrink(0)
 		}
 		text := mgo.Text(c, e.Content).Shrink(1).MinWidth(0).FontSize(caption).MaxLines(3)
 		switch e.Status {

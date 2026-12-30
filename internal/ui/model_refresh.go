@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/config"
 	"chatgo/internal/llm"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -115,6 +118,7 @@ func (cw *ChatWindow) modelRefreshDialog(c *mgo.Context) {
 		func(id string, on bool) { st.chosen[id] = on })
 	kit.Dialog(c, &st.open, kit.DialogOptions{
 		Title:       "获取模型列表",
+		Icon:        "models",
 		Description: modelRefreshHint(st),
 		Width:       680,
 		MaxHeight:   520,
@@ -133,22 +137,27 @@ func (cw *ChatWindow) modelRefreshDialog(c *mgo.Context) {
 				label = fmt.Sprintf("保留 %d 个模型", n)
 			}
 			if kit.Button(c, label, kit.ButtonOptions{
-				Variant: kit.Primary, Disabled: st.loading || len(st.found) == 0,
+				Variant: kit.Primary, Icon: icons.Must("check"), Disabled: st.loading || len(st.found) == 0,
 			}).Clicked() {
 				cw.applyModelRefresh()
 			}
 		},
 	}, func() {
-		mgo.Column(c).Gap(u * 2).Children(func() {
+		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
 			if st.loading {
+				cfdbk.IndeterminateBar(c, "正在获取模型列表").Height(2.5)
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-					mcore.Spinner(c, mcore.SpinnerOptions{Size: 14})
-					mgo.Text(c, "正在获取模型列表…").FontSize(caption).TextColor(k.TextMuted)
+					cfdbk.DotsLoader(c, "正在获取模型列表")
+					cmotion.TextShimmer(c, "正在获取模型列表…").FontSize(caption)
 				})
+				cfdbk.SkeletonList(c, 5)
 				return
 			}
 			if len(st.found) == 0 {
-				mgo.Text(c, "该服务商没有返回任何模型。").FontSize(caption).TextColor(k.TextMuted)
+				mgo.Column(c).FillWidth().Padding(u*4, 0).Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
+					icons.DrawKubaiBadge(c, "models", 48, 26, k.Accent, true, false)
+					mgo.Text(c, "该服务商没有返回任何模型。").FontSize(caption).TextColor(k.TextMuted)
+				})
 				return
 			}
 			if body() {

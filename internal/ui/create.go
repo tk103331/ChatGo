@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ELY-Open-Source/CrychicUI/fx"
 	acp "github.com/coder/acp-go-sdk"
 	mgo "github.com/egoist/mygo/ui"
 
@@ -118,17 +119,20 @@ func (cw *ChatWindow) createBody(c *mgo.Context) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	viewportCenter(c, "create", func() {
-		mgo.Column(c).FillWidth().MaxWidth(createWidth).AlignSelf(mgo.Center).
-			AlignItems(mgo.Start).Justify(mgo.Center).
-			Padding(u*6, u*3).Gap(u * 2).Children(func() {
-			mgo.Text(c, "在 ChatGo 里做点什么？").FontSize(mcore.FontSize(c, mtheme.H1Size)).
-				FontWeight(650).Shrink(0).MaxLines(2)
-			mgo.Text(c, "或直接开始，不选项目").FontSize(caption).
-				TextColor(k.TextMuted).Shrink(0)
-			cw.createComposer(c)
-			cw.createChipRow(c)
+	mgo.Box(c).Fill().Children(func() {
+		cw.drawSessionBackdrop(c)
+		viewportCenter(c, "create", func() {
+			mgo.Column(c).FillWidth().MaxWidth(createWidth).AlignSelf(mgo.Center).
+				AlignItems(mgo.Start).Justify(mgo.Center).
+				Padding(u*6, u*3).Gap(u * 2).Children(func() {
+				fx.GradientText(c, "在 ChatGo 里做点什么？")
+				mgo.Text(c, "或直接开始，不选项目").FontSize(caption).
+					TextColor(k.TextMuted).Shrink(0)
+				cw.createComposer(c)
+				cw.createChipRow(c)
+			})
 		})
+		cw.sessionBackdropSwitcher(c, "create")
 	})
 }
 
@@ -199,14 +203,48 @@ func (cw *ChatWindow) projectWorkspaces() []string {
 	return out
 }
 
-// projectChoices lists the projects the new-session page offers: one entry
-// per main tree, plus directories outside any repository as themselves.
-func (cw *ChatWindow) projectChoices() []kit.SearchSelectOption[string] {
+// projectAddSentinel is the synthetic option value inside the project dropdown
+// that opens the native directory chooser to add a new project.
+const projectAddSentinel = "\x00project:add"
+
+func projectActionLeading(c *mgo.Context, kind string) func() {
+	return func() {
+		k := mcore.Tokens(c)
+		switch kind {
+		case "add":
+			mgo.Icon(c, icons.Must("plus")).Size(14, 14).TextColor(k.Accent).Shrink(0)
+		case "clear":
+			icons.DrawKubai(c, "circle-x", 15, k.Danger, true, false).Shrink(0)
+		case "none":
+			icons.DrawKubai(c, "circle", 14, k.TextMuted, false, false).Shrink(0)
+		case "git":
+			icons.DrawKubai(c, "folder-git-2", 15, k.Accent, true, false).Shrink(0)
+		default:
+			icons.DrawKubai(c, "folder", 15, k.TextMuted, false, false).Shrink(0)
+		}
+	}
+}
+
+// projectChoices lists the projects the new-session page offers: add/clear
+// actions with distinct icons, one entry per main git tree, plus directories
+// outside any repository as themselves.
+func (cw *ChatWindow) projectChoices(c *mgo.Context) []kit.SearchSelectOption[string] {
 	projects := cw.projectWorkspaces()
 	if p := cw.convGitProject(cw.create.ws); p != nil && p.Main != "" {
 		cw.create.ws = p.Main
 	}
-	opts := []kit.SearchSelectOption[string]{{Label: "无项目"}}
+	opts := []kit.SearchSelectOption[string]{
+		{Value: projectAddSentinel, Label: "新增项目", Tooltip: "浏览并添加本地目录", Leading: projectActionLeading(c, "add")},
+	}
+	if cw.create.ws != "" {
+		opts = append(opts, kit.SearchSelectOption[string]{
+			Value: "", Label: "清除项目", Tooltip: "不使用项目目录", Leading: projectActionLeading(c, "clear"),
+		})
+	} else {
+		opts = append(opts, kit.SearchSelectOption[string]{
+			Value: "", Label: "无项目", Leading: projectActionLeading(c, "none"),
+		})
+	}
 	seen := map[string]bool{}
 	for _, ws := range projects {
 		seen[ws] = true
@@ -214,7 +252,10 @@ func (cw *ChatWindow) projectChoices() []kit.SearchSelectOption[string] {
 		if name == "" || name == "." || name == string(filepath.Separator) {
 			name = ws
 		}
-		opts = append(opts, kit.SearchSelectOption[string]{Value: ws, Label: name})
+		opts = append(opts, kit.SearchSelectOption[string]{
+			Value: ws, Label: name, SearchText: ws, Tooltip: ws,
+			Leading: projectActionLeading(c, "git"),
+		})
 	}
 	// A directory outside any repository is its own entry, so choosing one
 	// keeps the conversation in it instead of an endless "loading" and a
@@ -232,7 +273,10 @@ func (cw *ChatWindow) projectChoices() []kit.SearchSelectOption[string] {
 		if name == "" || name == "." || name == string(filepath.Separator) {
 			name = ws
 		}
-		opts = append(opts, kit.SearchSelectOption[string]{Value: ws, Label: name, Note: middleEllipsis(ws, worktreePathWidth)})
+		opts = append(opts, kit.SearchSelectOption[string]{
+			Value: ws, Label: name, SearchText: ws, Tooltip: ws,
+			Leading: projectActionLeading(c, "dir"),
+		})
 	}
 	return opts
 }
@@ -258,28 +302,27 @@ func (cw *ChatWindow) pickCreateProject() {
 }
 
 // createWorkspaceChip is the immersive project chip of the new-session row:
-// the project's name, with a button beside it that picks a new directory.
+// the project's name, with add/clear actions nested cleanly inside its menu.
 func (cw *ChatWindow) createWorkspaceChip(c *mgo.Context) {
-	u := mcore.Density(c).Unit()
-	opts := cw.projectChoices()
-	mgo.Row(c).Shrink(0).Gap(u / 2).AlignItems(mgo.Center).Children(func() {
-		sel := kit.SearchSelect(c, &cw.create.ws, opts, kit.SearchSelectOptions[string]{
-			Label: "项目", Placeholder: "选择项目",
-			SearchPlaceholder: "搜索项目", Empty: "没有匹配的项目",
-			MinHeight: createPickerHeight, Ghost: true, Up: true,
-			Icon: icons.Must("folder"), Foreground: mcore.Tokens(c).Text, Chevron: true,
-		})
-		sel.Element.MaxWidth(createPickerWidth).Justify(mgo.Start)
-		if cw.create.ws != "" {
-			sel.Element.Tooltip(cw.create.ws)
-		}
-		if mcore.IconAction(c, icons.Must("plus"), "新增项目").Tooltip("新增项目").Clicked() {
-			cw.pickCreateProject()
-		}
-		if sel.Changed() {
-			cw.pickCreateWorkspace(cw.create.ws)
-		}
+	opts := cw.projectChoices(c)
+	cur := cw.create.ws
+	sel := kit.SearchSelect(c, &cur, opts, kit.SearchSelectOptions[string]{
+		Label: "项目", Placeholder: "选择项目",
+		SearchPlaceholder: "搜索项目或路径", Empty: "没有匹配的项目",
+		MinHeight: createPickerHeight, Ghost: true, Up: true,
+		Icon: icons.Must("folder"), Foreground: mcore.Tokens(c).Text, Chevron: true,
 	})
+	sel.Element.MaxWidth(createPickerWidth).Justify(mgo.Start)
+	if cw.create.ws != "" {
+		sel.Element.Tooltip(cw.create.ws)
+	}
+	if sel.Changed() {
+		if cur == projectAddSentinel {
+			cw.pickCreateProject()
+		} else {
+			cw.pickCreateWorkspace(cur)
+		}
+	}
 }
 
 // worktreeChoices lists the project's trees, the main one first and marked,
@@ -408,6 +451,7 @@ func (cw *ChatWindow) startComposer(c *mgo.Context, placeholder string, start fu
 					cw.create.focus = true
 				})
 			}
+			cw.toolApprovalMenu(c)
 			cw.toolsMenu(c)
 		},
 		Actions: func() {

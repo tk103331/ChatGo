@@ -12,6 +12,8 @@ import (
 	"chatgo/internal/providerauth"
 	"chatgo/internal/ui/assets"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -76,7 +78,7 @@ func (cw *ChatWindow) providerEmptyState(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
 	mgo.Column(c).Grow(1).AlignItems(mgo.Center).Justify(mgo.Center).Gap(u*2).
 		Padding(u*8, 0).Children(func() {
-		mgo.Icon(c, icons.Must("brain")).Size(48, 48).TextColor(k.TextMuted)
+		icons.DrawKubaiBadge(c, "models", 72, 38, k.Accent, true, false)
 		mgo.Text(c, "还没有模型").
 			FontSize(mcore.FontSize(c, mtheme.H3Size)).TextColor(k.TextMuted)
 		mgo.Text(c, "添加 OpenAI、Anthropic、Ollama 等模型提供商").TextColor(k.TextMuted).
@@ -133,6 +135,9 @@ func (cw *ChatWindow) providerCard(c *mgo.Context, i int) {
 	card := mgo.Column(c).Key(fmt.Sprintf("prov:%d", i)).FillWidth().MinWidth(0).
 		Gap(u*2).Padding(u*3).Background(k.Surface).Border(mtheme.BorderWidth, border).
 		Radius(mtheme.CardRadius).Transition(mcore.ColorFade)
+	if !expanded {
+		applyCardHoverGlow(card, k)
+	}
 	card.Children(func() {
 		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Children(func() {
 			name := mgo.ButtonBase(c).Grow(1).MinWidth(0).Gap(u).Justify(mgo.Start).AlignItems(mgo.Center).
@@ -141,18 +146,20 @@ func (cw *ChatWindow) providerCard(c *mgo.Context, i int) {
 				if svg := assets.ProviderLogo(p.Type); svg != nil {
 					mgo.Icon(c, svg).Size(18, 18).TextColor(k.Text).Shrink(0)
 				} else {
-					mgo.Icon(c, icons.Must("sliders-horizontal")).Size(18, 18).TextColor(k.TextMuted).Shrink(0)
+					icons.DrawKubai(c, "models", 18, k.Accent, p.Enabled, name.Hovered()).Shrink(0)
 				}
 				mgo.Text(c, p.Name).FontWeight(600).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(p.Name)
-				info := p.Type
 				if p.Name == cw.cfg.Chat.Provider && p.Enabled {
-					info = "Chat 默认"
-				} else if !expanded && len(p.ModelsList()) == 1 {
-					info = p.ModelsList()[0]
-				} else if len(p.ModelsList()) > 1 {
-					info = fmt.Sprintf("%d 个模型", len(p.ModelsList()))
+					cdisp.StatusBadge(c, "Chat 默认", true)
+				} else {
+					info := p.Type
+					if !expanded && len(p.ModelsList()) == 1 {
+						info = p.ModelsList()[0]
+					} else if len(p.ModelsList()) > 1 {
+						info = fmt.Sprintf("%d 个模型", len(p.ModelsList()))
+					}
+					mgo.Text(c, info).Margin(0, u).MinWidth(0).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine().Ellipsis("…").Tooltip(info)
 				}
-				mgo.Text(c, info).Margin(0, u).MinWidth(0).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine().Ellipsis("…").Tooltip(info)
 			})
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
 				en := p.Enabled
@@ -265,11 +272,11 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 			}
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
 				if kit.Button(c, "登录", kit.ButtonOptions{
-					Variant: kit.Secondary, Loading: f.oauthBusy, Disabled: f.oauthBusy,
+					Variant: kit.Secondary, Icon: icons.Must("key-round"), Loading: f.oauthBusy, Disabled: f.oauthBusy,
 				}).Clicked() {
 					cw.loginProviderOAuth(f.editing)
 				}
-				if kit.Button(c, "退出登录", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+				if kit.Button(c, "退出登录", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("lock")}).Clicked() {
 					providerauth.Logout(&cw.cfg.Providers[f.editing])
 					_ = config.SaveConfig(cw.cfg)
 					f.oauthStatus = "已退出登录"
@@ -286,7 +293,7 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 				done := f.probeTotal - len(f.probePending)
 				mgo.Text(c, fmt.Sprintf("测试中 %d / %d", done, f.probeTotal)).
 					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).Accent).SingleLine()
-				if len(f.models) > modelPageSize && kit.Button(c, "停止测试", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				if len(f.models) > modelPageSize && kit.Button(c, "停止测试", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("square")}).Clicked() {
 					cw.stopProviderProbe()
 				}
 			}
@@ -317,10 +324,13 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 						f.modelPage = 0
 					}
 				}
-				if len(failed) > 0 && kit.Button(c, "重试全部失败项", kit.ButtonOptions{Variant: kit.Secondary, Disabled: f.testing}).Tooltip("重试该服务所有失败的模型，包括搜索范围外的模型").Clicked() {
+				if len(failed) > 0 && kit.Button(c, "重试全部失败项", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("refresh-cw"), Disabled: f.testing}).Tooltip("重试该服务所有失败的模型，包括搜索范围外的模型").Clicked() {
 					cw.startProviderProbe(failed)
 				}
 			})
+		}
+		if f.testing {
+			cfdbk.IndeterminateBar(c, "正在测试模型").Height(2.5)
 		}
 		indices := f.matchingModels()
 		if len(indices) == 0 && len(f.models) > 0 {
@@ -347,7 +357,7 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 				mgo.Text(c, m).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(m)
 				if i == 0 {
 					mgo.Text(c, "首选").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(mcore.Tokens(c).TextMuted)
-				} else if kit.Button(c, "设为首选", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+				} else if kit.Button(c, "设为首选", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("star")}).Clicked() {
 					copy(f.models[1:i+1], f.models[:i])
 					f.models[0] = m
 					f.modelPage = 0
@@ -379,7 +389,7 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 				in.Input.Focus()
 				f.reveal = false
 			}
-			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() || in.Submitted() {
+			if kit.Button(c, "添加", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("plus")}).Clicked() || in.Submitted() {
 				changed = f.addPendingModels() || changed
 				in.Input.Focus()
 			}
@@ -389,7 +399,7 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 			if cw.returnToProviderChat() {
 				label, hint = "保存并返回对话", "继续编辑原对话中的消息"
 			}
-			if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Primary}).Tooltip(hint).Clicked() {
+			if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("check")}).Tooltip(hint).Clicked() {
 				cw.activateChatProvider()
 			}
 			if f.testing {
@@ -405,10 +415,10 @@ func (cw *ChatWindow) providerFormFields(c *mgo.Context) {
 					cw.testProvider()
 				}
 			}
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveProvider()
 			}
-			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+			if kit.Button(c, "删除", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("trash")}).Clicked() {
 				cw.deleteProvider()
 			}
 		})
@@ -712,11 +722,11 @@ func (cw *ChatWindow) probeModelContext(parent context.Context, p config.Provide
 func (cw *ChatWindow) probeMark(c *mgo.Context, r modelProbe) {
 	k := mcore.Tokens(c)
 	if r.ok {
-		mgo.Icon(c, icons.Must("circle-check")).Size(14, 14).Shrink(0).TextColor(k.Success)
+		icons.DrawKubai(c, "circle-check", 15, k.Success, true, false).Shrink(0)
 		return
 	}
-	mgo.Icon(c, icons.Must("circle-alert")).Size(14, 14).Shrink(0).
-		TextColor(k.Danger).Tooltip(roomErrorSummary(r.err))
+	icons.DrawKubai(c, "circle-alert", 15, k.Danger, true, false).Shrink(0).
+		Tooltip(roomErrorSummary(r.err))
 }
 
 // providerFormCanList reports whether the provider being edited could be

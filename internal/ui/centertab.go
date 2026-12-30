@@ -5,6 +5,9 @@ import (
 	"strconv"
 	"strings"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
@@ -127,7 +130,7 @@ func (cw *ChatWindow) centerEmpty(c *mgo.Context, idx int) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	mgo.Column(c).Fill().Center().Gap(u * 2).Children(func() {
-		mgo.Icon(c, icons.Must("layout-grid")).Size(32, 32).TextColor(k.TextMuted)
+		icons.DrawKubaiBadge(c, "layout-grid", 60, 32, k.Accent, true, false)
 		mgo.Text(c, "这个窗格还没有标签").TextColor(k.TextMuted).
 			FontSize(mcore.FontSize(c, mtheme.CaptionSize))
 		btn := kit.Button(c, "新建标签", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("plus")})
@@ -259,18 +262,22 @@ func (cw *ChatWindow) centerTabButton(c *mgo.Context, pane, i int, action *cente
 		b.Background(k.SurfaceHover)
 	}
 	b.Children(func() {
-		cw.centerTabIcon(c, tab)
+		cw.centerTabIcon(c, tab, active, b.Hovered())
 		mgo.Text(c, title).SingleLine().MaxWidth(u * 24).Ellipsis("…")
 		if tab.dirty() {
 			mgo.Box(c).Size(6, 6).Shrink(0).Role(mgo.RoleNone).Background(k.Accent).Radius(3)
 		}
 		if tab.closable() {
 			if mcore.IconAction(c, icons.Must("x"), "关闭 "+title).Clicked() {
+				sound.Play(sound.Close)
 				action.close = i
 			}
 		}
 	})
 	if b.Clicked() {
+		if !active {
+			sound.Play(sound.Select)
+		}
 		p.sel = i
 		cw.center.focus = pane
 	}
@@ -295,22 +302,27 @@ func (cw *ChatWindow) centerTabTitle(tab *centerTab) string {
 
 // centerTabIcon draws a tab's leading mark. A chat tab reuses the agent
 // marks, so an ACP agent shows its brand logo and a custom agent its avatar.
-func (cw *ChatWindow) centerTabIcon(c *mgo.Context, tab *centerTab) {
+func (cw *ChatWindow) centerTabIcon(c *mgo.Context, tab *centerTab, active, hovered bool) {
+	k := mcore.Tokens(c)
 	if tab.Kind == centerChat {
 		switch {
 		case strings.HasPrefix(tab.Agent, "acp:"):
 			cw.acpLeading(c, strings.TrimPrefix(tab.Agent, "acp:"), 14)
 		case strings.HasPrefix(tab.Agent, "a2a:"), strings.HasPrefix(tab.Agent, "agui:"):
-			mgo.Icon(c, icons.Must("globe")).Size(14, 14).TextColor(mcore.Tokens(c).Accent)
+			icons.DrawKubai(c, "globe", 15, k.Accent, active, hovered).Shrink(0)
 		case strings.HasPrefix(tab.Agent, "agent:"):
 			cw.agentMarkByName(c, strings.TrimPrefix(tab.Agent, "agent:"), 14)
 		default:
-			mgo.Icon(c, icons.Must(chatAgentIcon)).Size(14, 14).TextColor(mcore.Tokens(c).Accent)
+			icons.DrawKubai(c, chatAgentIcon, 15, k.Accent, active, hovered).Shrink(0)
 		}
 		return
 	}
 	if icon := centerTabIconName(tab); icon != "" {
-		mgo.Icon(c, icons.Must(icon)).Size(13, 13).TextColor(mcore.Tokens(c).TextMuted).Shrink(0)
+		col := k.TextMuted
+		if active {
+			col = k.Accent
+		}
+		icons.DrawKubai(c, icon, 14, col, active, hovered).Shrink(0)
 	}
 }
 
@@ -465,10 +477,15 @@ func (cw *ChatWindow) centerTabBody(c *mgo.Context, tab *centerTab) {
 // centerLoading is the placeholder a tab shows while its content loads.
 func (cw *ChatWindow) centerLoading(c *mgo.Context) {
 	u := mcore.Density(c).Unit()
-	mgo.Row(c).Fill().Center().Gap(u).Children(func() {
-		mcore.Spinner(c, mcore.SpinnerOptions{Size: 16, Label: "加载中"})
-		mgo.Text(c, "正在加载…").TextColor(mcore.Tokens(c).TextMuted).
-			FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+	mgo.Row(c).Fill().Center().Gap(u * 1.5).Children(func() {
+		if c.Preferences().ReduceMotion {
+			mcore.Spinner(c, mcore.SpinnerOptions{Size: 16, Label: "加载中"})
+			mgo.Text(c, "正在加载…").TextColor(mcore.Tokens(c).TextMuted).
+				FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		} else {
+			cfdbk.DotsLoader(c, "加载中")
+			cmotion.TextShimmer(c, "正在加载…").FontSize(mcore.FontSize(c, mtheme.CaptionSize))
+		}
 	})
 }
 
@@ -500,7 +517,11 @@ func (cw *ChatWindow) centerTextBody(c *mgo.Context, tab *centerTab) {
 			}
 		})
 		if isMarkdownFile(tab.Path) && tab.Rendered {
-			mgo.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+			scrollSt := mgo.Local(c.Root(), "md-preview-scroll:"+tab.ID, func() mgo.ScrollState { return mgo.ScrollState{} })
+			if scrollSt.MaxY > 0 {
+				cmotion.ScrollProgress(c, "文档阅读进度", scrollSt).Height(2.5)
+			}
+			mgo.Scroll(c).Grow(1).MinHeight(0).TrackScroll(scrollSt).Children(func() {
 				mgo.Column(c).FillWidth().Padding(u*4, u*4, u*3, u*4).Children(func() {
 					kit.MarkdownPreview(c, tab.Body)
 				})
@@ -531,7 +552,7 @@ func (cw *ChatWindow) centerDiffBody(c *mgo.Context, tab *centerTab) {
 	unified := mgo.Local(c.Root(), "center-diff-unified:"+tab.ID, func() bool { return false })
 	mgo.Column(c).Fill().MinWidth(0).MinHeight(0).Gap(u).Children(func() {
 		mgo.Row(c).FillWidth().Shrink(0).AlignItems(mgo.Center).Gap(u).Padding(u, u*2).Children(func() {
-			mgo.Icon(c, icons.Must("file-text")).Size(13, 13).TextColor(k.TextMuted).Shrink(0)
+			icons.DrawKubai(c, "file-text", 14, k.Accent, true, false).Shrink(0)
 			mgo.Text(c, strings.TrimPrefix(tab.Path, "diff:")).Font(mtheme.MonoFont).
 				FontSize(caption).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			label := "Inline"

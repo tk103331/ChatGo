@@ -65,7 +65,7 @@ func (cw *ChatWindow) promptsTab(c *mgo.Context) {
 								continue
 							}
 							count++
-							cw.promptCard(c, "prompt", i, p.Name, p.Content)
+							cw.promptCard(c, "prompt", i, p.Name, "/prompt-"+skillToken(p.Name), p.Content)
 						}
 					})
 
@@ -104,7 +104,7 @@ func (cw *ChatWindow) promptsTab(c *mgo.Context) {
 							if desc == "" {
 								desc = "提示词应用"
 							}
-							cw.promptCard(c, "app", i, app.Name+" · "+desc, app.Template)
+							cw.promptCard(c, "app", i, app.Name+" · "+desc, "/app-"+skillToken(app.Name), app.Template)
 						}
 					})
 				}
@@ -116,17 +116,38 @@ func (cw *ChatWindow) promptsTab(c *mgo.Context) {
 	})
 }
 
-func (cw *ChatWindow) promptCard(c *mgo.Context, kind string, index int, title, body string) {
+func (cw *ChatWindow) promptCard(c *mgo.Context, kind string, index int, title, slashCmd, body string) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	small := mcore.FontSize(c, mtheme.CaptionSize)
+	iconName := "prompts"
+	if kind == "app" {
+		iconName = "sparkles"
+	}
 	cardShell(c, kind+":"+itoa(index)+":"+title, func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+			icons.DrawKubaiBadge(c, iconName, 26, 15, k.Accent, true, false)
 			mgo.Text(c, title).FontWeight(600).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if slashCmd != "" {
+				cmdBtn := mgo.ButtonBase(c).Padding(u/2, u*1.5).Radius(mtheme.ControlRadius).
+					Background(k.Background).Border(mtheme.BorderWidth, k.Border).
+					Label("复制 " + slashCmd).Tooltip("点击复制斜杠命令：" + slashCmd).
+					Cursor(mgo.CursorPointer).Shrink(0)
+				if cmdBtn.Hovered() {
+					cmdBtn.Background(k.SurfaceHover).BorderColor(k.Border.Mix(k.Accent, 0.45))
+				}
+				cmdBtn.Children(func() {
+					mgo.Text(c, slashCmd).Font(mtheme.MonoFont).FontSize(small - 0.5).TextColor(k.Accent).SingleLine()
+				})
+				if cmdBtn.Clicked() {
+					c.WriteClipboard(slashCmd)
+					cw.toast("已复制 "+slashCmd, mcore.SeveritySuccess)
+				}
+			}
 			if mcore.IconAction(c, icons.Must("pencil"), "编辑").Clicked() {
 				cw.openPromptEditor(kind, index)
 			}
-			if mcore.IconAction(c, icons.Must("x"), "删除").Clicked() {
+			if mcore.IconAction(c, icons.Must("trash"), "删除").Clicked() {
 				cw.askConfirm("删除提示词或应用", "确定删除「"+title+"」？", func() { cw.removePrompt(kind, index) })
 			}
 		})
@@ -135,7 +156,7 @@ func (cw *ChatWindow) promptCard(c *mgo.Context, kind string, index int, title, 
 			mgo.Text(c, preview).FontSize(small).TextColor(k.TextMuted).MaxLines(2)
 		}
 		mgo.Row(c).Gap(u).Wrap().Children(func() {
-			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary}).Tooltip("追加到新会话草稿，不自动发送").Clicked() {
+			if kit.Button(c, "使用", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("play")}).Tooltip("追加到新会话草稿，不自动发送").Clicked() {
 				if kind == "app" {
 					cw.openPromptApp(index, cw.cfg.PromptApps[index], &cw.create.draft)
 					cw.promptApp.newChat = true
@@ -143,10 +164,10 @@ func (cw *ChatWindow) promptCard(c *mgo.Context, kind string, index int, title, 
 					cw.insertNewPrompt(body)
 				}
 			}
-			if kit.Button(c, "创建副本", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "创建副本", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("plus")}).Clicked() {
 				cw.duplicatePrompt(kind, index)
 			}
-			if kit.Button(c, "复制全文", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "复制全文", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("copy")}).Clicked() {
 				c.WriteClipboard(body)
 				cw.toast("已复制全文", mcore.SeveritySuccess)
 			}
@@ -264,7 +285,7 @@ func (cw *ChatWindow) promptEditor(c *mgo.Context) {
 			}
 		}
 		mgo.Row(c).Gap(u).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.savePromptEditor()
 				return
 			}

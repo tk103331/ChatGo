@@ -19,14 +19,14 @@ func (cw *ChatWindow) agentAvatar(c *mgo.Context) func() {
 		name := strings.TrimPrefix(cw.cur.Agent, "acp:")
 		return func() { cw.acpLeading(c, name, 28) }
 	case strings.HasPrefix(cw.cur.Agent, "a2a:"), strings.HasPrefix(cw.cur.Agent, "agui:"):
-		return func() {
-			mgo.Icon(c, icons.Must("globe")).Size(24, 24).
-				TextColor(mcore.Tokens(c).Accent)
-		}
+		ref := cw.cur.Agent
+		return func() { cw.remoteLeadingByRef(c, ref, 24) }
 	case strings.HasPrefix(cw.cur.Agent, "agent:"):
 		name := strings.TrimPrefix(cw.cur.Agent, "agent:")
 		return func() { cw.agentMarkByName(c, name, 24) }
 	default:
-		return func() { mgo.Icon(c, icons.Must(chatAgentIcon)).Size(24, 24).TextColor(mcore.Tokens(c).Accent) }
+		return func() {
+			icons.DrawKubaiBadge(c, chatAgentIcon, 26, 16, mcore.Tokens(c).Accent, true, false)
+		}
 	}
 }

@@ -256,7 +256,7 @@ func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 	tabs := make([]kit.Tab, len(settingsTabMetas))
 	for i, tab := range settingsTabMetas {
 		tabs[i] = kit.Tab{
-			Label: tab.label, Group: tab.group,
+			Label: tab.label, Group: tab.group, KubaiIcon: tab.id,
 			Panel: func() { cw.settingsTabPanel(c.Key(tab.id), tab.id) },
 		}
 	}
@@ -266,7 +266,10 @@ func (cw *ChatWindow) settingsPage(c *mgo.Context) {
 		NavWidth:     212,
 		PanelPadding: u * 6,
 		NavHeader: func() {
-			mgo.Text(c, "设置").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
+			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+				icons.DrawKubaiBadge(c, "settings", 28, 16, mcore.Tokens(c).Accent, true, false)
+				mgo.Text(c, "设置").FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(650)
+			})
 			search := kit.Button(c, "搜索设置", kit.ButtonOptions{
 				Variant: kit.Secondary, Icon: icons.Must("search"),
 			}).FillWidth().KeyShortcuts(mgo.Cmd, mgo.KeyF)

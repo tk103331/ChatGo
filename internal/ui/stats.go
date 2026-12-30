@@ -9,6 +9,7 @@ import (
 
 	"chatgo/pkg/models"
 
+	cchart "github.com/ELY-Open-Source/CrychicUI/chart"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -300,16 +301,19 @@ func (cw *ChatWindow) statsPage(c *mgo.Context) {
 
 // statsCards shows the headline totals as a row of metric cards.
 func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
+	k := mcore.Tokens(c)
 	cards := []struct {
+		icon  string
+		tone  mgo.Color
 		label string
 		value string
 		hint  string
 	}{
-		{"会话数", fmt.Sprintf("%d", sum.sessions), fmt.Sprintf("%d 条消息", sum.messages)},
-		{"总 Token", formatCount(sum.total), fmt.Sprintf("↑%s ↓%s 缓存%s", formatCount(sum.input), formatCount(sum.output), formatCount(sum.cached))},
-		{"估算成本", formatCost(sum.cost), fmt.Sprintf("含辅助调用 %d 次 / %s", sum.auxCalls, formatCount(sum.auxTokens))},
-		{"活跃天数", fmt.Sprintf("%d / %d", sum.activeDays, len(sum.days)), "含辅助调用"},
-		{"工具调用", fmt.Sprintf("%d", sum.tools), "累计调用次数"},
+		{"message-square", k.Accent, "会话数", fmt.Sprintf("%d", sum.sessions), fmt.Sprintf("%d 条消息", sum.messages)},
+		{"sparkles", k.Accent, "总 Token", formatCount(sum.total), fmt.Sprintf("↑%s ↓%s 缓存%s", formatCount(sum.input), formatCount(sum.output), formatCount(sum.cached))},
+		{"banknote", k.Success, "估算成本", formatCost(sum.cost), fmt.Sprintf("含辅助调用 %d 次 / %s", sum.auxCalls, formatCount(sum.auxTokens))},
+		{"calendar", k.Warning, "活跃天数", fmt.Sprintf("%d / %d", sum.activeDays, len(sum.days)), "含辅助调用"},
+		{"wrench", k.Accent, "工具调用", fmt.Sprintf("%d", sum.tools), "累计调用次数"},
 	}
 	cols := 5
 	if w, _ := c.Size(); w < 1180 {
@@ -320,18 +324,24 @@ func (cw *ChatWindow) statsCards(c *mgo.Context, sum statsSummary) {
 	}
 	cardRows(c, cols, len(cards), func(i int) {
 		card := cards[i]
-		cw.statsCard(c, card.label, card.value, card.hint)
+		cw.statsCard(c, card.icon, card.tone, card.label, card.value, card.hint)
 	})
 }
 
-// statsCard renders one metric tile.
-func (cw *ChatWindow) statsCard(c *mgo.Context, label, value, hint string) {
+// statsCard renders one metric tile with a Kubai icon badge and hover glow.
+func (cw *ChatWindow) statsCard(c *mgo.Context, icon string, tone mgo.Color, label, value, hint string) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u / 2).Children(func() {
-		mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
-		mgo.Text(c, value).FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).SingleLine()
+	tile := mgo.Column(c).Key("stat:"+label).Grow(1).MinWidth(0).Background(k.Surface).
+		Radius(mtheme.CardRadius).Padding(u * 3).Gap(u)
+	applyCardHoverGlow(tile, k)
+	tile.Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+			icons.DrawKubaiBadge(c, icon, 28, 16, tone, true, tile.Hovered())
+			mgo.Text(c, label).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine().Grow(1)
+		})
+		mgo.Text(c, value).FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(650).
+			FontFeatures("tnum").ContentTransition(mgo.ContentTransition{Numeric: true}).SingleLine()
 		mgo.Text(c, hint).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 	})
 }
@@ -348,8 +358,10 @@ func (cw *ChatWindow) statsTokenChart(c *mgo.Context, sum statsSummary) {
 		in[i] = float64(d.input)
 		out[i] = float64(d.output)
 	}
-	mgo.Column(c).FillWidth().Background(k.Surface).Radius(mtheme.CardRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+	card := mgo.Column(c).Key("stats:token-chart").FillWidth().Background(k.Surface).Radius(mtheme.CardRadius).
+		Padding(u * 3).Gap(u * 2)
+	applyCardHoverGlow(card, k)
+	card.Children(func() {
 		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Justify(mgo.SpaceBetween).Wrap().Gap(u).Children(func() {
 			mgo.Text(c, "每日趋势").FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600)
 			kit.SegmentedControl(c, &cw.statsView.metric, []kit.Segment{{Label: "每日 Token"}, {Label: "每日估算成本"}}, kit.SegmentedControlOptions{Label: "趋势指标"})
@@ -357,6 +369,17 @@ func (cw *ChatWindow) statsTokenChart(c *mgo.Context, sum statsSummary) {
 		if cw.statsView.metric == 1 {
 			for i, d := range sum.days {
 				in[i] = d.cost
+			}
+			if len(labels) >= 2 {
+				picked := mgo.Local(c.Root(), "stats:cost-area-picked", func() int { return -1 })
+				if *picked >= len(labels) || *picked < -1 {
+					*picked = -1
+				}
+				cchart.Area(c, "每日估算成本", labels, []cchart.Series{{Name: "成本", Values: in}}, picked, cchart.AreaOptions{
+					Height: 220,
+					Format: "$%.3f",
+				})
+				return
 			}
 			kit.BarChart(c, labels, []kit.ChartSeries{{Name: "成本", Values: in}}, kit.BarChartOptions{Frame: kit.ChartFrame{Label: "每日估算成本", Height: 220}, Format: formatCost})
 			return
@@ -382,9 +405,22 @@ func (cw *ChatWindow) statsSessionChart(c *mgo.Context, sum statsSummary) {
 		labels[i] = d.day.Format("01-02")
 		vals[i] = float64(d.sessions)
 	}
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+	card := mgo.Column(c).Key("stats:session-chart").Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
+		Padding(u * 3).Gap(u * 2)
+	applyCardHoverGlow(card, k)
+	card.Children(func() {
 		cw.statsSectionTitle(c, "每日会话数", "每天按会话去重")
+		if len(labels) >= 2 {
+			picked := mgo.Local(c.Root(), "stats:session-area-picked", func() int { return -1 })
+			if *picked >= len(labels) || *picked < -1 {
+				*picked = -1
+			}
+			cchart.Area(c, "每日会话数", labels, []cchart.Series{{Name: "会话", Values: vals}}, picked, cchart.AreaOptions{
+				Height: 180,
+				Format: "%.0f",
+			})
+			return
+		}
 		kit.BarChart(c, labels, []kit.ChartSeries{{Name: "会话", Values: vals}}, kit.BarChartOptions{
 			Frame:  kit.ChartFrame{Label: "每日会话数", Height: 180},
 			Format: func(v float64) string { return fmt.Sprintf("%.0f", v) },
@@ -397,8 +433,10 @@ func (cw *ChatWindow) statsModelChart(c *mgo.Context, sum statsSummary) {
 	u := mcore.Density(c).Unit()
 	k := mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
-	mgo.Column(c).Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
-		BorderWidth(mtheme.BorderWidth).BorderColor(k.Border).Padding(u * 3).Gap(u * 2).Children(func() {
+	card := mgo.Column(c).Key("stats:model-chart").Grow(1).MinWidth(0).Background(k.Surface).Radius(mtheme.CardRadius).
+		Padding(u * 3).Gap(u * 2)
+	applyCardHoverGlow(card, k)
+	card.Children(func() {
 		cw.statsSectionTitle(c, "模型 Token 分布", "同名合并 · 前 6 名")
 		if len(sum.models) == 0 {
 			mgo.Text(c, "暂无数据").FontSize(caption).TextColor(k.TextMuted)
@@ -414,17 +452,42 @@ func (cw *ChatWindow) statsModelChart(c *mgo.Context, sum statsSummary) {
 		if top == 0 {
 			top = 1
 		}
+		var names []string
+		var vals []float64
+		var donutSum float64
 		for _, m := range sum.models {
-			frac := float32(m.value) / float32(top) * 100
-			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
-				mgo.Text(c, m.name).FontSize(caption).Width(140).SingleLine()
-				mgo.Row(c).Grow(1).Height(u * 2).Radius(u).Background(k.SurfaceHover).Children(func() {
-					mgo.Row(c).FillHeight().WidthPercent(frac).Background(k.Accent).Radius(u)
-				})
-				mgo.Text(c, formatCount(m.value)).FontSize(caption).TextColor(k.TextMuted).
-					Width(64).TextAlign(mgo.End).SingleLine()
-			})
+			if m.name != "" && m.value > 0 {
+				names = append(names, m.name)
+				vals = append(vals, float64(m.value))
+				donutSum += float64(m.value)
+			}
 		}
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 3).Wrap().Children(func() {
+			if len(names) > 0 && donutSum > 0 {
+				picked := mgo.Local(c.Root(), "stats:model-donut-picked", func() int { return -1 })
+				if *picked >= len(names) || *picked < -1 {
+					*picked = -1
+				}
+				cchart.Donut(c, "模型 Token 分布", names, vals, picked, cchart.DonutOptions{
+					Size:   148,
+					Format: "%.0f",
+					Total:  "总 Token",
+				}).Shrink(0)
+			}
+			mgo.Column(c).Grow(1).MinWidth(200).Gap(u * 1.5).Children(func() {
+				for _, m := range sum.models {
+					frac := float32(m.value) / float32(top) * 100
+					mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+						mgo.Text(c, m.name).FontSize(caption).Width(130).SingleLine().Ellipsis("…")
+						mgo.Row(c).Grow(1).Height(u * 2).Radius(u).Background(k.SurfaceHover).Children(func() {
+							mgo.Row(c).FillHeight().WidthPercent(frac).Background(k.Accent).Radius(u)
+						})
+						mgo.Text(c, formatCount(m.value)).FontSize(caption).TextColor(k.TextMuted).
+							Width(64).TextAlign(mgo.End).FontFeatures("tnum").SingleLine()
+					})
+				}
+			})
+		})
 	})
 }
 
@@ -480,8 +543,9 @@ func (cw *ChatWindow) statsDetails(c *mgo.Context, sum statsSummary) {
 			mgo.Column(c).FillWidth().Gap(u).Children(func() {
 				mgo.Box(c).FillWidth().Height(1).Background(k.Border.Alpha(0.6))
 				mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
+					icons.DrawKubai(c, "models", 15, k.Accent, true, false).Shrink(0)
 					mgo.Text(c, r.title()).FontWeight(500).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					mgo.Text(c, r.costText()).FontWeight(600).FontFeatures("tnum").TextColor(k.Accent).Shrink(0)
+					uiToneTag(c, r.costText(), k.Accent)
 				})
 				mgo.Text(c, r.detail()).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 			})

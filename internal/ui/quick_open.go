@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
+	ctypo "github.com/ELY-Open-Source/CrychicUI/typography"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -126,7 +128,7 @@ func (cw *ChatWindow) showQuickOpen(settingsOnly bool) {
 }
 
 var settingsKeywords = map[string]string{
-	"appearance":   "主题 配色 深色 浅色 布局 界面密度 theme dark",
+	"appearance":   "主题 配色 深色 浅色 布局 界面密度 图标 音效 背景 特效 极光 星空 点阵 网格 流星 光束 气泡 涟漪 等离子 雨 雪 矩阵 地球 kubai lucide sound backdrop theme dark",
 	"quick":        "快捷键 快捷对话 快捷任务 浮窗 划词 shortcuts hotkey",
 	"models":       "模型服务 工具模型 模型组 供应商 提供商 密钥 预算 provider api key apikey oauth openai ollama deepseek",
 	"context":      "上下文压缩 自动压缩 阈值 总结 compact token",
@@ -302,14 +304,34 @@ func (cw *ChatWindow) startNewChat() {
 }
 
 func (cw *ChatWindow) quickOpenButton(c *mgo.Context) {
-	shortcut := "Ctrl+K"
+	k, u := mcore.Tokens(c), mcore.Density(c).Unit()
+	keys := []string{"Ctrl", "K"}
 	if runtime.GOOS == "darwin" {
-		shortcut = "⌘K"
+		keys = []string{"⌘", "K"}
 	}
-	b := kit.Button(c, "快速打开  "+shortcut, kit.ButtonOptions{
-		Variant: kit.Ghost, Foreground: mcore.Tokens(c).TextMuted, Icon: icons.Must("search"), Label: "快速打开",
-	}).Height(navItemSize-14).Shrink(0).KeyShortcuts(mgo.Cmd, mgo.KeyK)
-	if b.Clicked() || (c.Shortcut(mgo.Cmd, mgo.KeyK) && !c.ShortcutRepeated()) {
+	triggered := c.Shortcut(mgo.Cmd, mgo.KeyK) && !c.ShortcutRepeated()
+	b := mgo.ButtonBase(c).Height(26).Shrink(0).Padding(0, u*2).Gap(u*1.5).
+		AlignItems(mgo.Center).Radius(mtheme.ControlRadius).
+		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).
+		Label("快速打开").Cursor(mgo.CursorPointer).Transition(mcore.ColorFade).
+		KeyShortcuts(mgo.Cmd, mgo.KeyK)
+	mcore.Ring(b, k.Focus, mtheme.ControlRadius)
+	if b.Hovered() {
+		b.Background(k.SurfaceHover).BorderColor(k.Border.Mix(k.Accent, 0.45))
+	}
+	b.Children(func() {
+		icons.DrawKubai(c, "search", 14, k.TextMuted, false, b.Hovered()).Shrink(0)
+		mgo.Text(c, "快速打开").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
+			TextColor(k.TextMuted).SingleLine()
+		mgo.Row(c).Gap(2).AlignItems(mgo.Center).Children(func() {
+			for _, key := range keys {
+				mgo.Text(c, key).Font(mtheme.MonoFont).FontSize(10).TextColor(k.TextMuted).
+					Padding(1, 4).Radius(4).Background(k.Background).Border(1, k.Border).SingleLine()
+			}
+		})
+	})
+	if b.Clicked() || triggered {
+		sound.Play(sound.Open)
 		cw.showQuickOpen(false)
 	}
 	if c.Shortcut(mgo.Cmd, mgo.KeyN) && !c.ShortcutRepeated() {
@@ -343,8 +365,12 @@ func (cw *ChatWindow) quickOpenDialog(c *mgo.Context) {
 	}
 	var run func()
 	var moved, switchSearch bool
+	dlgIcon := "search"
+	if s.history {
+		dlgIcon = "history"
+	}
 	kit.Dialog(c, &s.open, kit.DialogOptions{
-		Title: title, Width: 560, MaxHeight: 520,
+		Title: title, Icon: dlgIcon, Width: 560, MaxHeight: 520,
 		Header: func() {
 			// A native SearchField consumes Escape to clear the query first.
 			in := kit.TextInput(c, &s.query, kit.TextInputOptions{Label: hint, Placeholder: hint})
@@ -411,7 +437,14 @@ func (cw *ChatWindow) quickOpenDialog(c *mgo.Context) {
 			} else if s.history && s.scanned < len(cw.convs) {
 				mgo.Text(c, fmt.Sprintf("已搜索 %d / %d 个会话", s.scanned, len(cw.convs))).FontSize(caption).TextColor(k.TextMuted)
 			} else {
-				mgo.Text(c, "↑ ↓ 选择    Enter 打开    Esc 关闭").FontSize(caption).TextColor(k.TextMuted).SingleLine().Ellipsis("…")
+				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
+					ctypo.Kbd(c, "↑↓", false)
+					mgo.Text(c, "选择").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+					ctypo.Kbd(c, "Enter", false)
+					mgo.Text(c, "打开").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+					ctypo.Kbd(c, "Esc", false)
+					mgo.Text(c, "关闭").FontSize(caption).TextColor(k.TextMuted).SingleLine()
+				})
 			}
 		},
 	}, func() {
@@ -441,7 +474,12 @@ func (cw *ChatWindow) quickOpenDialog(c *mgo.Context) {
 					row.Background(k.SurfaceHover)
 				}
 				row.Children(func() {
-					mgo.Icon(c, icons.Must(item.icon)).Size(16, 16).TextColor(k.TextMuted).Shrink(0)
+					icCol := k.TextMuted
+					active := i == s.selected
+					if active {
+						icCol = k.Accent
+					}
+					icons.DrawKubai(c, item.icon, 16, icCol, active, row.Hovered()).Shrink(0)
 					mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
 						mgo.Text(c, item.title).TextColor(k.Text).SingleLine().Ellipsis("…").Tooltip(item.title)
 						if item.excerpt != "" {
@@ -471,6 +509,7 @@ func (cw *ChatWindow) quickOpenDialog(c *mgo.Context) {
 	if run != nil || !s.open && (s.items != nil || s.history) {
 		*s = quickOpenState{}
 		if run != nil {
+			sound.Play(sound.Select)
 			run()
 		}
 		c.Invalidate()

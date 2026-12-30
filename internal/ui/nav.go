@@ -3,6 +3,7 @@ package ui
 import (
 	"chatgo/internal/ui/assets"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -36,7 +37,7 @@ var navPages = []struct {
 	{sectionChat, "对话", "message-square", "chat 会话 聊天 返回"},
 	{sectionRoom, "群聊", "users", "room 群组 多人"},
 	{sectionAuto, "自动任务", "clock", "task cron 定时任务 计划"},
-	{sectionBoard, "看板", "columns-2", "board kanban 待办 卡片"},
+	{sectionBoard, "看板", "kanban", "board kanban 待办 卡片"},
 	{sectionAgent, "Agent", "bot", "智能体 自定义 助手"},
 	{sectionSkill, "Skill", "brain", "技能 skills"},
 	{sectionKnowledge, "知识库", "file-text", "knowledge kb 文档"},
@@ -70,9 +71,27 @@ func (cw *ChatWindow) navRail(c *mgo.Context) {
 			cw.webNavItem(c)
 		}
 		label := "外观：" + themeModeLabel(cw.themeMode)
-		mode := mcore.IconAction(c, icons.Must(themeModeIcon(cw.themeMode)), label)
+		mode := mgo.ButtonBase(c).Size(mtheme.MinHitSize+8, mtheme.MinHitSize+8).Shrink(0).
+			Radius(mtheme.ControlRadius).Label(label).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+		mcore.Ring(mode, k.Focus, mtheme.ControlRadius)
+		if mode.Pressed() {
+			mode.Background(k.Selection)
+		} else if mode.Hovered() {
+			mode.Background(k.SurfaceHover)
+		}
+		mode.Children(func() {
+			col := k.Accent
+			if !icons.KubaiEnabled() {
+				col = k.TextMuted
+				if mode.Hovered() {
+					col = k.Text
+				}
+			}
+			icons.DrawKubai(c, themeModeIcon(cw.themeMode), 20, col, mode.Hovered(), mode.Hovered())
+		})
 		mcore.TooltipEnd(c, mode, label)
 		if mode.Clicked() {
+			sound.Play(sound.Toggle)
 			cw.cycleTheme()
 		}
 		cw.navItem(c, "设置", "settings", sectionSettings)
@@ -80,29 +99,30 @@ func (cw *ChatWindow) navRail(c *mgo.Context) {
 }
 
 func (cw *ChatWindow) navItem(c *mgo.Context, label, icon string, section navSection) {
-	cw.navRailButton(c, label, icons.Must(icon), section)
+	cw.navRailButton(c, label, icon, nil, section)
 }
 
 // navItemSVG is navItem for a brand mark drawn from an SVG, tinted to match.
 func (cw *ChatWindow) navItemSVG(c *mgo.Context, label string, svg *mgo.SVG, section navSection) {
 	if svg == nil {
-		cw.navItem(c, label, "layout-grid", section)
+		cw.navItem(c, label, "mcp", section)
 		return
 	}
-	cw.navRailButton(c, label, svg, section)
+	cw.navRailButton(c, label, "mcp", svg, section)
 }
 
-func (cw *ChatWindow) navRailButton(c *mgo.Context, label string, svg *mgo.SVG, section navSection) {
+func (cw *ChatWindow) navRailButton(c *mgo.Context, label, kubaiName string, svg *mgo.SVG, section navSection) {
 	k := mcore.Tokens(c)
 	active := cw.section == section
 	b := mgo.ButtonBase(c).Size(navItemSize, navItemSize).Shrink(0).
 		Radius(mtheme.ControlRadius).Label(label).Selected(active).
 		FocusRing(false).Cursor(mgo.CursorPointer).Transition(mcore.ColorFade)
+	hovered := b.Hovered()
 	fg := k.TextMuted
 	if active {
 		b.Background(k.Selection)
 		fg = k.Text
-	} else if b.Hovered() {
+	} else if hovered {
 		b.Background(k.SurfaceHover)
 		fg = k.Text
 	}
@@ -118,9 +138,20 @@ func (cw *ChatWindow) navRailButton(c *mgo.Context, label string, svg *mgo.SVG, 
 		}
 	})
 	b.TextColor(fg)
-	b.Children(func() { mgo.Icon(c, svg).Size(20, 20).TextColor(fg) })
+	b.Children(func() {
+		if icons.KubaiEnabled() && icons.Kubai(kubaiName) != nil {
+			icons.DrawKubai(c, kubaiName, 22, k.Accent, active, hovered)
+		} else if svg != nil {
+			mgo.Icon(c, svg).Size(20, 20).TextColor(fg)
+		} else {
+			icons.DrawKubai(c, kubaiName, 20, fg, active, hovered)
+		}
+	})
 	mcore.TooltipEnd(c, b, label)
 	if b.Clicked() {
+		if !active {
+			sound.Play(sound.Select)
+		}
 		cw.goSection(section)
 	}
 }

@@ -69,13 +69,46 @@ func measureCardCells(view func(*mgo.Context), w, h int) []mgo.Rect {
 
 // cardShell is the shared look of the card lists on the Agent, knowledge base,
 // auto task and MCP pages: a surface panel whose rows all span its width, so
-// long names ellipsize instead of widening the card.
+// long names ellipsize instead of widening the card. Hover animates a subtle
+// accent border and pointer-following soft glow.
 func cardShell(c *mgo.Context, key string, body func()) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Column(c).Key(key).FillWidth().MinWidth(0).Gap(u*2.5).Padding(u*4).
-		Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Radius(mtheme.CardRadius).
-		Children(body)
+	card := mgo.Column(c).Key(key).FillWidth().MinWidth(0).Gap(u*2.5).Padding(u*4).
+		Background(k.Surface).Radius(mtheme.CardRadius)
+	applyCardHoverGlow(card, k)
+	card.Children(body)
+}
+
+// applyCardHoverGlow adds CrychicUI MagicCard-style pointer-tracking glow and
+// smooth animated accent border to a card container without altering its layout.
+func applyCardHoverGlow(card mgo.Element, k *mgo.Theme) {
+	hovered := card.Hovered()
+	target := k.Border
+	if hovered {
+		target = k.Border.Mix(k.Accent, 0.55)
+	}
+	card.Border(mtheme.BorderWidth, card.AnimateColor("card.edge", target, mgo.Smooth))
+	px, py, over := card.PointerPosition()
+	var alphaTarget float32
+	if over {
+		alphaTarget = 1
+	}
+	a := card.AnimateTo("card.glow", alphaTarget, mgo.Smooth)
+	if a <= 0.01 {
+		return
+	}
+	accent := k.Accent
+	card.Draw(func(p *mgo.Painter, r mgo.Rect) {
+		p.Clip(r, min(mtheme.CardRadius, r.W/2, r.H/2), func() {
+			const rings = 8
+			const radius float32 = 120
+			for i := range rings {
+				var disc mgo.Path
+				p.FillPath(disc.Circle(r.X+px, r.Y+py, radius*(1-float32(i)/rings)), accent.Alpha(0.11*a/rings))
+			}
+		})
+	})
 }
 
 // cardTitleRow is a card's first row: a leading icon slot, the name, and
@@ -114,7 +147,7 @@ func cardActionRow(c *mgo.Context, body func()) {
 func cardDeleteButton(c *mgo.Context, disabled bool) mgo.Element {
 	mgo.Spacer(c)
 	return kit.Button(c, "删除", kit.ButtonOptions{
-		Variant: kit.Ghost, Foreground: mcore.Tokens(c).Danger, Disabled: disabled,
+		Variant: kit.Ghost, Icon: icons.Must("trash"), Foreground: mcore.Tokens(c).Danger, Disabled: disabled,
 	})
 }
 
@@ -147,24 +180,71 @@ func pageShellSized(c *mgo.Context, maxW float32, title, subtitle string, action
 	})
 }
 
-// pageHeader renders a top-level section heading with an optional muted
-// subtitle and trailing action controls that wrap cleanly on narrow windows.
+// pageHeader renders a top-level section heading with a Kubai icon badge,
+// optional muted subtitle, trailing actions, and a subtle gradient accent line.
 func pageHeader(c *mgo.Context, title, subtitle string, actions func()) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u * 2).Shrink(0).Children(func() {
-		mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
-			mgo.Text(c, title).
-				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600)
-			if subtitle != "" {
-				mgo.Text(c, subtitle).
-					FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+	iconName := pageHeaderIcon(title)
+	mgo.Column(c).FillWidth().Gap(u).Shrink(0).Children(func() {
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Wrap().Gap(u * 2).Children(func() {
+			mgo.Column(c).Grow(1).MinWidth(0).Gap(u / 2).Children(func() {
+				mgo.Row(c).AlignItems(mgo.Center).Gap(u * 1.5).Children(func() {
+					if iconName != "" {
+						icons.DrawKubaiBadge(c, iconName, 26, 15, k.Accent, true, false)
+					}
+					mgo.Text(c, title).
+						FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(650)
+				})
+				if subtitle != "" {
+					mgo.Text(c, subtitle).
+						FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
+				}
+			})
+			if actions != nil {
+				mgo.Row(c).Gap(u).Wrap().AlignItems(mgo.Center).Shrink(0).Children(actions)
 			}
 		})
-		if actions != nil {
-			mgo.Row(c).Gap(u).Wrap().AlignItems(mgo.Center).Shrink(0).Children(actions)
-		}
+		headerAccentRule(c, k)
 	})
+}
+
+// headerAccentRule paints a subtle hairline fading from Accent -> Success -> Border.
+func headerAccentRule(c *mgo.Context, k *mgo.Theme) {
+	accent, success, border := k.Accent, k.Success, k.Border
+	mgo.Box(c).FillWidth().Height(1.5).Shrink(0).Draw(func(p *mgo.Painter, r mgo.Rect) {
+		p.Fill(r, border.Alpha(0.45), 0)
+		var bar mgo.Path
+		barW := min(r.W*0.45, 220)
+		bar.MoveTo(r.X, r.Y).LineTo(r.X+barW, r.Y).LineTo(r.X+barW, r.Y+r.H).LineTo(r.X, r.Y+r.H).Close()
+		p.FillPathGradient(&bar, mgo.LinearGradient{
+			From: accent.Alpha(0.75), To: success.Alpha(0.0), Angle: 90,
+		})
+	})
+}
+
+func pageHeaderIcon(title string) string {
+	switch title {
+	case "Agent 管理":
+		return "bot"
+	case "群聊":
+		return "users"
+	case "自动任务":
+		return "clock"
+	case "看板":
+		return "kanban"
+	case "Skill":
+		return "brain"
+	case "知识库":
+		return "book-open"
+	case "MCP":
+		return "layout-grid"
+	case "统计":
+		return "chart-column"
+	case "Apps":
+		return "sparkles"
+	}
+	return ""
 }
 
 // uiTag draws a compact neutral pill for metadata such as modes, tools and counts.
@@ -185,19 +265,32 @@ func uiToneTag(c *mgo.Context, text string, tone mgo.Color) {
 		Background(tone.Alpha(0.12)).Border(mtheme.BorderWidth, tone.Alpha(0.32)).SingleLine()
 }
 
-// inlineBanner draws a semantic notice bar with matching icon, tinted fill and
-// crisp border for inline errors, warnings and status hints.
+// inlineBanner draws a semantic notice bar with matching Kubai icon, tinted fill
+// and crisp border for inline errors, warnings and status hints.
 func inlineBanner(c *mgo.Context, sev mcore.Severity, text string) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	tone, icon := mcore.SeverityLook(k, sev)
+	tone, _ := mcore.SeverityLook(k, sev)
 	mgo.Row(c).FillWidth().MinWidth(0).Gap(u*1.5).AlignItems(mgo.Center).
 		Padding(u*1.5, u*2).Radius(mtheme.ControlRadius).
 		Background(tone.Alpha(0.10)).Border(mtheme.BorderWidth, tone.Alpha(0.30)).Children(func() {
-		mgo.Icon(c, icon).Size(16, 16).TextColor(tone).Shrink(0)
+		icons.DrawKubai(c, severityIconKey(sev), 17, tone, true, false).Shrink(0)
 		mgo.Text(c, text).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).
 			TextColor(tone).Grow(1).MinWidth(0)
 	})
+}
+
+func severityIconKey(sev mcore.Severity) string {
+	switch sev {
+	case mcore.SeveritySuccess:
+		return "circle-check"
+	case mcore.SeverityWarning:
+		return "triangle-alert"
+	case mcore.SeverityError:
+		return "circle-x"
+	default:
+		return "info"
+	}
 }
 
 // emptyFilterHint draws a consistent muted notice when search/filter hides all items.
@@ -218,17 +311,17 @@ type emptyStateOptions struct {
 	Actions func()
 }
 
-// emptyState is the shared placeholder of the card list pages: a muted icon,
-// a headline, a hint and the actions that fill the list.
+// emptyState is the shared placeholder of the card list pages: a Kubai icon
+// badge, a headline, a hint and the actions that fill the list.
 func emptyState(c *mgo.Context, opts emptyStateOptions) {
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
 	mgo.Column(c).Grow(1).MinHeight(0).FillWidth().
-		AlignItems(mgo.Center).Justify(mgo.Center).Gap(u*2).Padding(u*8, u*4).
+		AlignItems(mgo.Center).Justify(mgo.Center).Gap(u*2.5).Padding(u*8, u*4).
 		Children(func() {
-			mgo.Icon(c, icons.Must(opts.Icon)).Size(48, 48).TextColor(k.TextMuted)
+			icons.DrawKubaiBadge(c, opts.Icon, 72, 38, k.Accent, true, false)
 			mgo.Text(c, opts.Title).
-				FontSize(mcore.FontSize(c, mtheme.H3Size)).TextColor(k.TextMuted)
+				FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).TextColor(k.Text)
 			if opts.Hint != "" {
 				mgo.Text(c, opts.Hint).TextColor(k.TextMuted).
 					FontSize(mcore.FontSize(c, mtheme.CaptionSize))

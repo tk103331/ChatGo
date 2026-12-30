@@ -28,6 +28,28 @@ func (cw *ChatWindow) builtinTab(c *mgo.Context) {
 				cw.toast("Skill 设置已保存", mcore.SeveritySuccess)
 			}
 		})
+		settingsGroup(c, "tools:maxstep", "执行步数上限", "控制单轮对话中 Agent 连续调用工具的最大步数（每轮工具调用约消耗 2 步）；复杂任务若提示超出步数，可在此调高。", func() {
+			maxStep := cw.cfg.EffectiveReactAgentMaxStep()
+			stepOpts := []kit.SelectOption[int]{
+				{Value: 40, Label: "40 步（约 19 轮工具调用）"},
+				{Value: 80, Label: "80 步（约 39 轮工具调用）"},
+				{Value: 120, Label: "120 步（约 59 轮工具调用，默认）"},
+				{Value: 200, Label: "200 步（约 99 轮工具调用）"},
+				{Value: 400, Label: "400 步（约 199 轮工具调用）"},
+			}
+			if !hasIntOption(stepOpts, maxStep) {
+				stepOpts = append(stepOpts, kit.SelectOption[int]{
+					Value: maxStep,
+					Label: fmt.Sprintf("%d 步（当前配置）", maxStep),
+				})
+			}
+			if r := kit.Select(c, &maxStep, stepOpts, kit.SelectOptions{Label: "单轮最大执行步数", Placeholder: "选择步数上限"}); r.Changed() {
+				cw.cfg.ReactAgentMaxStep = maxStep
+				_ = config.SaveConfig(cw.cfg)
+				cw.clientDirty.Store(true)
+				cw.toast(fmt.Sprintf("已将最大执行步数调整为 %d 步", maxStep), mcore.SeveritySuccess)
+			}
+		})
 		settingsFormLabel(c, "内置工具")
 		if len(cw.cfg.BuiltinTools) == 0 {
 			mgo.Text(c, "暂无工具").TextColor(k.TextMuted).
@@ -51,7 +73,7 @@ func (cw *ChatWindow) builtinCard(c *mgo.Context, i int) {
 	expandableCard(c, fmt.Sprintf("builtin:%d", i), expanded, func() {
 		mgo.Row(c).FillWidth().Justify(mgo.SpaceBetween).AlignItems(mgo.Center).Wrap().Gap(u).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
-				mgo.Icon(c, icons.Must("settings")).Size(18, 18).TextColor(k.Text).Shrink(0)
+				icons.DrawKubai(c, "tools", 19, k.Accent, t.Enabled, expanded).Shrink(0)
 				mgo.Text(c, config.GetBuiltinToolDisplayName(t.Type)).FontWeight(600).Shrink(0)
 				mgo.Text(c, t.Type).FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted)
 			})
@@ -102,7 +124,7 @@ func (cw *ChatWindow) builtinFormFields(c *mgo.Context) {
 			kit.TextInput(c, &v, kit.TextInputOptions{Label: label, Placeholder: field})
 			f.config[field] = v
 		}
-		if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+		if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 			cw.saveBuiltin()
 		}
 	})

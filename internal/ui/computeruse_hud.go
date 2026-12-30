@@ -4,19 +4,21 @@ import (
 	"sync"
 	"time"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
 )
 
 const (
-	cuHUDWidth      = 380
-	cuHUDHeight     = 46
-	cuHUDAutoHide   = 4 * time.Second
-	cuHUDTopMargin  = 14
+	cuHUDWidth     = 440
+	cuHUDHeight    = 44
+	cuHUDAutoHide  = 4 * time.Second
+	cuHUDTopMargin = 14
 )
 
 // computerUseHUD is a compact non-activating floating status capsule shown at
@@ -49,6 +51,7 @@ func (h *computerUseHUD) createLocked() {
 		Hidden:        true,
 		Frameless:     true,
 		Transparent:   true,
+		CornerRadius:  cuHUDHeight / 2,
 		DisableResize: true,
 		SkipTaskbar:   true,
 		Width:         cuHUDWidth,
@@ -193,17 +196,29 @@ func (h *computerUseHUD) view(c *mgo.Context) {
 	if status == "" {
 		status = "桌面自动化运行中"
 	}
-	dotColor := k.Accent
+	accent := k.Accent
+	liveLabel := "LIVE"
+	borderCol := k.Border
 	if warning {
-		dotColor = k.Danger
+		accent = k.Danger
+		liveLabel = "WARN"
+		borderCol = k.Danger.Alpha(0.45)
 	}
 
-	mgo.Row(c).Fill().AlignItems(mgo.Center).Gap(u * 1.5).
-		Padding(0, u*2).Radius(cuHUDHeight / 2).
-		Background(k.Background).Border(mtheme.BorderWidth, k.Border).Children(func() {
-		mgo.Box(c).Size(8, 8).Radius(4).Background(dotColor).Shrink(0)
-		mgo.Text(c, status).FontSize(caption).TextColor(k.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+	mgo.Row(c).Fill().AlignItems(mgo.Center).Gap(u * 2).
+		Padding(0, u*1.8, 0, u*2.2).Radius(cuHUDHeight / 2).
+		Background(k.Background).Border(mtheme.BorderWidth, borderCol).
+		DragWindow().Children(func() {
+		icons.DrawKubaiBadge(c, "computeruse", 26, 15, accent, true, false)
+		cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: liveLabel}).AlignSelf(mgo.Center).Shrink(0)
+		mgo.Text(c, status).FontSize(caption).FontWeight(500).TextColor(k.Text).
+			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		stopBtn := kit.Button(c, "停止", kit.ButtonOptions{
+			Variant: kit.Danger,
+			Icon:    icons.Must("square"),
+		})
+		stopBtn.Height(30).Radius(999).Padding(0, u*2.5).Shrink(0)
+		if stopBtn.Clicked() {
 			go h.cw.emergencyStopComputerUse()
 			h.hide()
 		}

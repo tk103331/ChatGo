@@ -19,6 +19,7 @@ import (
 	"chatgo/pkg/models"
 	sdk "github.com/a2aproject/a2a-go/v2/a2a"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/cloudwego/eino/components/tool"
 	mgo "github.com/egoist/mygo/ui"
 
@@ -124,11 +125,15 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 
 	cardShell(c, "task:"+t.ID, func() {
 		cardTitleRow(c, func() {
-			mgo.Icon(c, icons.Must(dotIcon)).Size(16, 16).TextColor(dotCol).Shrink(0)
+			if running {
+				mcore.Spinner(c, mcore.SpinnerOptions{Size: 16, Color: dotCol, Label: "运行中"})
+			} else {
+				icons.DrawKubai(c, dotIcon, 17, dotCol, t.Enabled || strings.HasPrefix(t.LastNote, "失败"), false).Shrink(0)
+			}
 			cardTitle(c, t.Name)
 			switch {
 			case running:
-				uiToneTag(c, "运行中", k.Accent)
+				cfdbk.LiveDot(c, cfdbk.LiveDotOptions{Text: "运行中"}).AlignSelf(mgo.Center).Shrink(0)
 			case strings.HasPrefix(t.LastNote, "失败"):
 				uiToneTag(c, "失败", k.Danger)
 			case strings.HasPrefix(t.LastNote, "成功"):
@@ -146,11 +151,11 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 
 		mgo.Row(c).FillWidth().MinWidth(0).Gap(u * 2).Wrap().AlignItems(mgo.Center).Children(func() {
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
-				mgo.Icon(c, icons.Must("clock")).Size(14, 14).TextColor(k.TextMuted)
+				icons.DrawKubai(c, "clock", 14, k.TextMuted, false, false).Shrink(0)
 				mgo.Text(c, cw.scheduleTextFor(t)).FontSize(caption).TextColor(k.TextMuted)
 			})
 			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Shrink(0).Children(func() {
-				mgo.Icon(c, icons.Must("bot")).Size(14, 14).TextColor(k.TextMuted)
+				icons.DrawKubai(c, "bot", 14, k.TextMuted, false, false).Shrink(0)
 				mgo.Text(c, agentLabel(t.Agent)).FontSize(caption).TextColor(k.TextMuted)
 			})
 			uiTag(c, reuseLabel(t.Reuse))
@@ -201,7 +206,7 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 				id := cw.autoSessions[t.ID]
 				if id == "" {
 					mgo.Text(c, "请在发起端停止").FontSize(caption).TextColor(k.TextMuted)
-				} else if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger}).Clicked() {
+				} else if kit.Button(c, "停止", kit.ButtonOptions{Variant: kit.Danger, Icon: icons.Must("square")}).Clicked() {
 					cw.stopLocalRun(id)
 				}
 			} else {
@@ -216,11 +221,11 @@ func (cw *ChatWindow) autoTaskCard(c *mgo.Context, i int) {
 			if kit.Button(c, "会话", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("message-square")}).Clicked() {
 				cw.openAutoTaskConvs(t.ID)
 			}
-			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "编辑", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("pencil")}).Clicked() {
 				cw.loadAutoForm(i)
 				cw.autoTaskEditorOpen = true
 			}
-			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost}).Tooltip("复制为默认停用的新任务").Clicked() {
+			if kit.Button(c, "复制", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("copy")}).Tooltip("复制为默认停用的新任务").Clicked() {
 				cw.loadAutoForm(i)
 				cw.autoForm.editingID = ""
 				cw.autoForm.name += " 副本"
@@ -261,11 +266,15 @@ func (cw *ChatWindow) autoTaskConvsDialog(c *mgo.Context) {
 	}
 	kit.Dialog(c, &cw.autoConvsOpen, kit.DialogOptions{
 		Title: title,
+		Icon:  "clock",
 		Width: 640,
 	}, func() {
-		mgo.Column(c).Gap(u * 2).Children(func() {
+		mgo.Column(c).FillWidth().Gap(u * 2).Children(func() {
 			if len(cw.autoConvs) == 0 {
-				mgo.Text(c, "该任务还没有会话").TextColor(k.TextMuted)
+				mgo.Column(c).FillWidth().Padding(u*4, 0).Gap(u * 1.5).AlignItems(mgo.Center).Children(func() {
+					icons.DrawKubaiBadge(c, "clock", 44, 24, k.Accent, true, false)
+					mgo.Text(c, "该任务还没有会话").TextColor(k.TextMuted)
+				})
 				return
 			}
 			mgo.Scroll(c).MaxHeight(400).Children(func() {
@@ -310,7 +319,7 @@ func (cw *ChatWindow) autoTaskConvsDialog(c *mgo.Context) {
 								if trig.Clicked() && last != "" {
 									*open = !*open
 								}
-								if kit.Button(c, "进入对话", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+								if kit.Button(c, "进入对话", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("message-square")}).Clicked() {
 									cw.autoConvsOpen = false
 									cw.openConversationByID(conv.ID)
 								}
@@ -344,13 +353,16 @@ func (cw *ChatWindow) autoTaskEditor(c *mgo.Context) {
 		title = "编辑任务"
 	}
 	mgo.Column(c).Fill().Padding(u * 4).Gap(u * 3).Children(func() {
-		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+		k := mcore.Tokens(c)
+		mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).
+			Padding(0, 0, u*2, 0).BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
 			if kit.Button(c, "返回", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("chevron-left")}).Clicked() {
 				cw.autoTaskEditorOpen = false
 			}
+			icons.DrawKubaiBadge(c, "clock", 30, 17, k.Accent, true, false)
 			mgo.Text(c, title).
 				FontSize(mcore.FontSize(c, mtheme.H2Size)).FontWeight(600).Grow(1)
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				if cw.saveAutoTask() {
 					cw.autoTaskEditorOpen = false
 				}
@@ -383,7 +395,7 @@ func (cw *ChatWindow) autoTaskEditor(c *mgo.Context) {
 							mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.End).Children(func() {
 								in := kit.TextInput(c, &f.workspace, kit.TextInputOptions{Label: "工作目录", Placeholder: "留空使用 Agent 工作目录 / 当前目录"})
 								in.Element.Grow(1)
-								if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+								if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 									cw.pickDirectory("选择工作目录", func(path string) { f.workspace = path })
 								}
 							})
@@ -1038,7 +1050,7 @@ func (cw *ChatWindow) taskClientWithEnvModel(agent, workspace, modelRef string, 
 		}
 		einoTools = combineTools(einoTools, extra)
 		if len(einoTools) > 0 {
-			rc, err := llm.NewGroupReactClient(g, cw.cfg.Providers, einoTools, &llm.ReactAgentConfig{MaxStep: cw.cfg.ReactAgentMaxStep, SystemPrompt: sys}, cw.middlewares()...)
+			rc, err := llm.NewGroupReactClient(g, cw.cfg.Providers, einoTools, &llm.ReactAgentConfig{MaxStep: cw.cfg.EffectiveReactAgentMaxStep(), SystemPrompt: sys}, cw.middlewares()...)
 			if err == nil {
 				return nil, nil, nil, rc, nil
 			}
@@ -1070,7 +1082,7 @@ func (cw *ChatWindow) taskClientWithEnvModel(agent, workspace, modelRef string, 
 	}
 	einoTools = combineTools(einoTools, extra)
 	if len(einoTools) > 0 {
-		rc, err := llm.NewReactClientWithEinoTools(p, einoTools, &llm.ReactAgentConfig{MaxStep: cw.cfg.ReactAgentMaxStep, SystemPrompt: sys}, cw.middlewares()...)
+		rc, err := llm.NewReactClientWithEinoTools(p, einoTools, &llm.ReactAgentConfig{MaxStep: cw.cfg.EffectiveReactAgentMaxStep(), SystemPrompt: sys}, cw.middlewares()...)
 		if err != nil {
 			log.Printf("[channel-agent] NewReactClientWithEinoTools failed: %v (tools=%d)", err, len(einoTools))
 		} else {

@@ -8,6 +8,8 @@ import (
 	"chatgo/internal/ui/assets"
 	"chatgo/pkg/models"
 
+	"github.com/ELY-Open-Source/CrychicUI/fx"
+	ctypo "github.com/ELY-Open-Source/CrychicUI/typography"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -80,34 +82,33 @@ func (cw *ChatWindow) messageArea(c *mgo.Context, list *chatListState) {
 	u := mcore.Density(c).Unit()
 	row := func(i int) { cw.messageRow(c, list, i, msgs[i]) }
 	mgo.Column(c).Key(list).Fill().AlignItems(mgo.Center).Background(k.Background).Children(func() {
-		mgo.Column(c).Fill().MaxWidth(chatWidth).MinWidth(0).AlignItems(mgo.Stretch).Children(func() {
-			active := list == &cw.msgList
-			if !active {
-				tab := cw.center.activeTab()
-				active = tab != nil && &tab.msgList == list
-			}
+		active := list == &cw.msgList
+		if !active {
+			tab := cw.center.activeTab()
+			active = tab != nil && &tab.msgList == list
+		}
+		mgo.Column(c).Shrink(0).FillWidth().MaxWidth(chatWidth).MinWidth(0).AlignItems(mgo.Stretch).Children(func() {
 			list.findBar(c, msgs, active, func(query string) {
 				cw.searchHistory(query)
 				cw.jump.restoreID = list.convID
 			})
-			nav := list.nav.update(msgs)
-			messageList := func() {
+		})
+		nav := list.nav.update(msgs)
+		mgo.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			mgo.Column(c).Fill().AlignItems(mgo.Center).Children(func() {
 				res := kit.MessageList(c, &list.MessageListState, len(msgs), kit.MessageListOptions{
 					ID:    func(i int) string { return msgs[i].SendKey() },
 					Date:  func(i int) time.Time { return msgs[i].Timestamp },
 					Label: func(i int) string { return msgs[i].Role },
 					Empty: func() { cw.emptyConversation(c) },
 				}, row)
-				res.Element.Grow(1).MinHeight(0)
-			}
+				res.Element.Fill().MaxWidth(chatWidth).MinWidth(0)
+			})
 			if len(nav) >= 2 {
-				mgo.Row(c).Grow(1).MinHeight(0).AlignItems(mgo.Stretch).Children(func() {
-					cw.chatNavRail(c, list, nav)
-					messageList()
-				})
-			} else {
-				messageList()
+				cw.chatNavRail(c, list, nav)
 			}
+		})
+		mgo.Column(c).Shrink(0).FillWidth().MaxWidth(chatWidth).MinWidth(0).AlignItems(mgo.Stretch).Children(func() {
 			cw.acpPermissionPanel(c)
 			cw.askQuestionPanel(c)
 			cw.planPanel(c)
@@ -133,12 +134,23 @@ func (cw *ChatWindow) emptyConversation(c *mgo.Context) {
 			hint = "在 " + workspaceTitle(cw.cur.Workspace) + " 中描述任务，或添加要引用的文件。"
 		}
 	}
-	mgo.Column(c).MaxWidth(380).AlignItems(mgo.Center).Gap(u).Padding(u * 4).Children(func() {
-		mgo.Icon(c, assets.BrandMark()).Size(36, 36).TextColor(k.Accent)
-		mgo.Text(c, title).FontSize(mcore.FontSize(c, mtheme.H3Size)).FontWeight(600).
-			TextAlign(mgo.Center)
+	mgo.Column(c).MaxWidth(420).AlignItems(mgo.Center).Gap(u * 2).Padding(u * 4).Children(func() {
+		mgo.Box(c).Size(64, 64).Shrink(0).Radius(20).
+			Background(k.Accent.Alpha(0.10)).Border(1, k.Accent.Alpha(0.24)).
+			Center().Children(func() {
+			mgo.Icon(c, assets.BrandMark()).Size(36, 36).TextColor(k.Accent)
+		})
+		fx.GradientText(c, title)
 		mgo.Text(c, hint).FontSize(caption).TextColor(k.TextMuted).
 			TextAlign(mgo.Center).MaxLines(3)
+		if cw.cur == nil || cw.cur.Workspace == "" {
+			mgo.Row(c).Gap(u).AlignItems(mgo.Center).Children(func() {
+				ctypo.Kbd(c, "Enter", false)
+				mgo.Text(c, "发送").FontSize(caption).TextColor(k.TextMuted)
+				ctypo.Kbd(c, "Shift+Enter", false)
+				mgo.Text(c, "换行").FontSize(caption).TextColor(k.TextMuted)
+			})
+		}
 	})
 }
 
@@ -210,6 +222,7 @@ func (cw *ChatWindow) composer(c *mgo.Context, list *chatListState) {
 			}
 			cw.contextButton(c, &cw.draft, cw.fileRoot())
 			cw.modelSelector(c)
+			cw.toolApprovalMenu(c)
 			cw.toolsMenu(c)
 			cw.contextUsageBadge(c)
 		},
@@ -275,10 +288,10 @@ func (cw *ChatWindow) modelSetupNotice(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Row(c).FillWidth().MinWidth(0).Gap(u).AlignItems(mgo.Center).
 		Padding(u, u*2).Radius(mtheme.ControlRadius).Background(k.Surface).Children(func() {
-		mgo.Icon(c, icons.Must("triangle-alert")).Size(16, 16).TextColor(k.Danger).Shrink(0)
+		icons.DrawKubai(c, "triangle-alert", 17, k.Danger, true, false).Shrink(0)
 		mgo.Text(c, msg).TextColor(k.Danger).FontSize(caption).
 			Grow(1).MinWidth(0).MaxLines(2)
-		if kit.Button(c, "去设置", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+		if kit.Button(c, "去设置", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("settings")}).Clicked() {
 			cw.configureCurrentModel()
 		}
 	})
@@ -295,7 +308,7 @@ func (cw *ChatWindow) modelSelector(c *mgo.Context) {
 }
 
 func (cw *ChatWindow) configureModelButton(c *mgo.Context) {
-	if kit.Button(c, "配置模型", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+	if kit.Button(c, "配置模型", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("settings")}).Clicked() {
 		cw.openSettingsTab("models")
 	}
 }

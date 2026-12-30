@@ -198,12 +198,22 @@ func (cw *ChatWindow) webNavItem(c *mgo.Context) {
 		tip += "\n" + info.Err
 	}
 	b := mgo.ButtonBase(c).Size(navItemSize, navItemSize).Shrink(0).
-		Radius(mtheme.ControlRadius).Label(tip).TextColor(k.TextMuted)
+		Radius(mtheme.ControlRadius).Label(tip).TextColor(k.TextMuted).Cursor(mgo.CursorPointer)
+	fg := k.TextMuted
 	if b.Hovered() {
 		b.Background(k.SurfaceHover).TextColor(k.Text)
+		fg = k.Text
 	}
 	b.Children(func() {
-		mgo.Icon(c, icons.Must("globe")).Size(20, 20)
+		if icons.KubaiEnabled() {
+			icCol := k.Accent
+			if info.Err != "" {
+				icCol = k.Danger
+			}
+			icons.DrawKubai(c, "globe", 22, icCol, info.Running, b.Hovered())
+		} else {
+			mgo.Icon(c, icons.Must("globe")).Size(20, 20).TextColor(fg)
+		}
 		mgo.Box(c).Absolute().Right(8).Bottom(8).Size(7, 7).Radius(3.5).
 			Background(color).Border(mtheme.BorderWidth, k.Surface)
 	})

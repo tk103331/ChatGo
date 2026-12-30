@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/backup"
@@ -41,9 +42,16 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 				if err != nil {
 					dir = "~/.chatgo"
 				}
-				mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
-					mgo.Text(c, dir).Font(mtheme.MonoFont).FontSize(small).TextColor(k.TextMuted).
-						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+				mgo.Row(c).FillWidth().Gap(u * 1.5).AlignItems(mgo.Center).
+					Padding(u*1.5, u*2).Radius(mtheme.ControlRadius).
+					Background(k.Background).Border(mtheme.BorderWidth, k.Border).Children(func() {
+					icons.DrawKubai(c, "hard-drive", 16, k.Accent, true, false).Shrink(0)
+					mgo.Text(c, dir).Font(mtheme.MonoFont).FontSize(small).TextColor(k.Text).
+						Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(dir)
+					if mcore.IconAction(c, icons.Must("copy"), "复制路径").Tooltip("复制数据目录路径").Clicked() {
+						c.WriteClipboard(dir)
+						cw.toast("已复制路径", mcore.SeveritySuccess)
+					}
 					if kit.Button(c, "打开目录", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("folder")}).Clicked() {
 						openPath(dir)
 					}
@@ -53,6 +61,13 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 		settingsGroup(c, "data:autobackup", "自动备份",
 			"定期导出包含 config.yaml、会话、看板和 hooks 的 zip 备份到同步目录。数据库和插件代码不包含在内。",
 			func() {
+				mgo.Row(c).AlignItems(mgo.Center).Gap(u).Children(func() {
+					if ab.Enabled {
+						cdisp.StatusBadge(c, "自动备份已开启", true)
+					} else {
+						cdisp.StatusBadge(c, "自动备份未开启", false)
+					}
+				})
 				if kit.SwitchRow(c, &ab.Enabled, "启用自动备份", kit.SwitchRowOptions{
 					Hint: "修改后在下次启动 ChatGo 时生效；可先点下方「立即备份」验证目录。",
 				}).Changed() {
@@ -102,7 +117,7 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 					save()
 				}
 				mgo.Row(c).Gap(u).AlignItems(mgo.Center).Wrap().Children(func() {
-					if kit.Button(c, "保存自动备份设置", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+					if kit.Button(c, "保存自动备份设置", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 						ab.Dir = strings.TrimSpace(ab.Dir)
 						save()
 						cw.toast("自动备份设置已保存", mcore.SeveritySuccess)
@@ -110,17 +125,23 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 					if kit.Button(c, "立即备份", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("save")}).Clicked() {
 						cw.runAutoBackupNow()
 					}
-					if cw.settings.dataStatus != "" {
-						mgo.Text(c, cw.settings.dataStatus).FontSize(small).TextColor(k.TextMuted)
-					}
 				})
+				if cw.settings.dataStatus != "" {
+					sev := mcore.SeverityInfo
+					if strings.Contains(cw.settings.dataStatus, "失败") {
+						sev = mcore.SeverityError
+					} else if strings.HasPrefix(cw.settings.dataStatus, "已") {
+						sev = mcore.SeveritySuccess
+					}
+					inlineBanner(c, sev, cw.settings.dataStatus)
+				}
 			})
 
 		settingsGroup(c, "data:transfer", "导出与导入",
 			"导出一个完整备份 zip，或从备份恢复。导入不会覆盖较新的会话，已有文件会先备份为 .bak-时间戳。",
 			func() {
 				mgo.Row(c).Gap(u).Wrap().Children(func() {
-					if kit.Button(c, "导出备份…", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+					if kit.Button(c, "导出备份…", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("arrow-up")}).Clicked() {
 						home, _ := os.UserHomeDir()
 						initial := filepath.Join(home, "chatgo-backup-"+time.Now().Format("20060102-150405")+".zip")
 						cw.askInput("导出备份", "备份 zip 保存路径", initial, func(path string) {
@@ -139,7 +160,7 @@ func (cw *ChatWindow) dataTab(c *mgo.Context) {
 							cw.invalidate()
 						})
 					}
-					if kit.Button(c, "导入备份…", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+					if kit.Button(c, "导入备份…", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("arrow-down")}).Clicked() {
 						cw.askInput("导入备份", "备份 zip 路径", "", func(path string) {
 							path = strings.TrimSpace(path)
 							if path == "" {

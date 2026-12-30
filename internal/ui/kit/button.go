@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -75,9 +76,18 @@ func Button(c *mgo.Context, label string, opts ButtonOptions) mgo.Element {
 		case opts.Leading != nil:
 			opts.Leading()
 		case opts.Icon != nil:
-			icon := mgo.Icon(c, opts.Icon).Size(buttonIconSize, buttonIconSize)
+			icColor := fg
 			if opts.Foreground.A != 0 {
-				icon.TextColor(opts.Foreground)
+				icColor = opts.Foreground
+			}
+			// Solid accent/danger fills use crisp monochrome glyphs so white-on-color
+			// icons never wash out into filled blobs; surface/ghost/outline buttons
+			// get full layered Kubai icons.
+			if opts.Variant == Primary || opts.Variant == Danger {
+				mgo.Icon(c, opts.Icon).Size(buttonIconSize, buttonIconSize).TextColor(icColor).Shrink(0)
+			} else {
+				hovered := b.Hovered() && !opts.Disabled && !opts.Loading
+				icons.DrawSVG(c, opts.Icon, buttonIconSize, icColor, false, hovered).Shrink(0)
 			}
 		}
 		if label != "" {
@@ -91,6 +101,9 @@ func Button(c *mgo.Context, label string, opts ButtonOptions) mgo.Element {
 				TextColor(k.TextMuted)
 		}
 	})
+	if b.Clicked() && !b.IsDisabled() {
+		sound.Play(sound.Tap)
+	}
 	return b
 }
 
@@ -164,5 +177,8 @@ func IconButton(c *mgo.Context, icon *mgo.SVG, label string, opts IconButtonOpti
 	b := Button(c, "", ButtonOptions{
 		Variant: opts.Variant, Icon: icon, Disabled: opts.Disabled, Label: label,
 	})
+	if b.Clicked() && !b.IsDisabled() {
+		sound.Play(sound.Tap)
+	}
 	return b.Size(size, size).Padding(0)
 }

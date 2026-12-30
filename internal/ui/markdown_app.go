@@ -9,6 +9,7 @@ import (
 
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -123,10 +124,10 @@ func (cw *ChatWindow) appFileBody(c *mgo.Context, tab string) {
 				Label: "路径", Placeholder: "相对工作目录，如 README.md",
 			})
 			in.Element.Grow(1)
-			if kit.Button(c, "打开", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "打开", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 				cw.loadAppFile(f)
 			}
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save")}).Clicked() {
 				cw.saveAppFile(f)
 			}
 		})

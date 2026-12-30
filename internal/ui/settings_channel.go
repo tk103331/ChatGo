@@ -8,6 +8,7 @@ import (
 	"chatgo/internal/channel"
 	"chatgo/internal/config"
 
+	cdisp "github.com/ELY-Open-Source/CrychicUI/display"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/assets"
@@ -22,7 +23,7 @@ func channelIcon(c *mgo.Context, typ string, size float32) {
 		mgo.Image(c, logo).Size(size, size).Radius(size * 0.22).Shrink(0)
 		return
 	}
-	mgo.Icon(c, icons.Must("message-square")).Size(size, size).TextColor(mcore.Tokens(c).TextMuted).Shrink(0)
+	icons.DrawKubai(c, "channels", size, mcore.Tokens(c).Accent, true, false).Shrink(0)
 }
 
 func (cw *ChatWindow) channelTab(c *mgo.Context) {
@@ -118,6 +119,8 @@ func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
 				st, label := channelStatusView(state, note)
 				if !ch.Enabled {
 					uiTag(c, "已禁用")
+				} else if st == kit.StatusSuccess {
+					cdisp.StatusBadge(c, label, true)
 				} else {
 					kit.StatusIndicator(c, st, kit.StatusIndicatorOptions{Label: label}).Grow(1).MinWidth(0)
 				}
@@ -125,7 +128,7 @@ func (cw *ChatWindow) channelCard(c *mgo.Context, i int) {
 				if hasDraft || (expanded && cw.settings.channel.changed(ch)) {
 					uiToneTag(c, "未保存", k.Warning)
 				}
-				if ch.Enabled && st == kit.StatusError && kit.Button(c, "重连", kit.ButtonOptions{Variant: kit.Ghost}).Tooltip("使用已保存的配置重新连接").Clicked() {
+				if ch.Enabled && st == kit.StatusError && kit.Button(c, "重连", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Tooltip("使用已保存的配置重新连接").Clicked() {
 					cw.reloadChannel(ch.ID)
 				}
 			})
@@ -194,7 +197,7 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 		mgo.Row(c).Gap(u).AlignItems(mgo.End).Children(func() {
 			in := kit.TextInput(c, &f.workspace, kit.TextInputOptions{Label: "默认工作区", Placeholder: "留空使用 Agent 工作目录 / 当前目录"})
 			in.Element.Grow(1)
-			if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
+			if kit.Button(c, "选择", kit.ButtonOptions{Variant: kit.Secondary, Icon: icons.Must("folder")}).Clicked() {
 				id := f.id
 				cw.pickDirectory("选择默认工作区", func(path string) {
 					if f.id == id {
@@ -239,7 +242,7 @@ func (cw *ChatWindow) channelFormFields(c *mgo.Context) {
 			}
 		}
 		mgo.Row(c).Grow(0).Gap(u).AlignItems(mgo.Center).Children(func() {
-			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Disabled: f.scanning}).Clicked() {
+			if kit.Button(c, "保存", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("save"), Disabled: f.scanning}).Clicked() {
 				cw.saveChannel()
 			}
 			if f.editing >= 0 && f.editing < len(cw.cfg.Channels) && kit.Button(c, "撤销更改", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
@@ -582,7 +585,7 @@ func (cw *ChatWindow) channelConsoleRow(c *mgo.Context, entry channelConsole) {
 			mgo.Text(c, entry.Label).FontSize(caption).FontWeight(500).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			if entry.URL != "" {
-				if kit.Button(c, "打开", kit.ButtonOptions{Variant: kit.Outline}).Clicked() {
+				if kit.Button(c, "打开", kit.ButtonOptions{Variant: kit.Outline, Icon: icons.Must("external-link")}).Clicked() {
 					c.OpenURL(entry.URL)
 				}
 			}

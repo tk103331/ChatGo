@@ -140,7 +140,7 @@ func TestCreatePlainDirectoryShowsWorkspace(t *testing.T) {
 	cw.create.ws = dir
 	cw.openCreateTab()
 	cw.waitFor("the directory probe to settle", func() bool { return cw.convGitLoaded(dir) })
-	tr := cw.tester(1000, 700, "新增项目")
+	tr := cw.tester(1000, 700, filepath.Base(dir))
 	if tr.HasText("正在读取项目工作树") {
 		t.Fatalf("a plain directory should not show an endless load: %v", tr.Texts())
 	}

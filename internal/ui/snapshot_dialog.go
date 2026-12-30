@@ -7,6 +7,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/snapshot"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -69,6 +70,7 @@ func (cw *ChatWindow) snapshotDialog(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	kit.Dialog(c, &cw.snapView.open, kit.DialogOptions{
 		Title: "快照改动",
+		Icon:  "history",
 		Width: 720,
 		Actions: func() {
 			if kit.Button(c, "关闭", kit.ButtonOptions{Variant: kit.Secondary}).Clicked() {
@@ -78,29 +80,37 @@ func (cw *ChatWindow) snapshotDialog(c *mgo.Context) {
 	}, func() {
 		d := cw.snapView.diff
 		if d.Empty() {
-			mgo.Text(c, "当前工作区与该快照一致，没有文件改动。").FontSize(caption).TextColor(k.TextMuted)
+			mgo.Column(c).FillWidth().Padding(u*4, 0).Gap(u * 2).AlignItems(mgo.Center).Children(func() {
+				icons.DrawKubaiBadge(c, "circle-check", 48, 26, k.Success, true, false)
+				mgo.Text(c, "当前工作区与该快照一致，没有文件改动。").FontSize(caption).TextColor(k.TextMuted)
+			})
 			return
 		}
 		if cw.snapView.err != "" {
-			mgo.Text(c, cw.snapView.err).FontSize(caption).TextColor(k.Danger)
+			inlineBanner(c, mcore.SeverityError, cw.snapView.err)
 		}
-		show := func(title string, paths []string, remove bool) {
+		show := func(title string, paths []string, remove bool, tone mgo.Color) {
 			if len(paths) == 0 {
 				return
 			}
-			mgo.Text(c, fmt.Sprintf("%s（%d）", title, len(paths))).FontWeight(600).FontSize(caption)
+			mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Margin(u, 0, 0, 0).Children(func() {
+				uiToneTag(c, fmt.Sprintf("%s · %d", title, len(paths)), tone)
+			})
 			for _, p := range paths {
 				p := p
 				if strings.TrimSpace(p) == "" {
 					continue
 				}
-				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
+				mgo.Row(c).FillWidth().AlignItems(mgo.Center).Gap(u * 1.5).
+					Padding(u, u*2).Radius(mtheme.ControlRadius).
+					Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Children(func() {
+					icons.DrawKubai(c, "file-text", 15, tone, true, false).Shrink(0)
 					mgo.Text(c, p).Font(mtheme.MonoFont).FontSize(caption).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					label := "恢复此文件"
+					label, btnIcon := "恢复此文件", icons.Must("refresh-cw")
 					if remove {
-						label = "移除此文件"
+						label, btnIcon = "移除此文件", icons.Must("trash")
 					}
-					if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+					if kit.Button(c, label, kit.ButtonOptions{Variant: kit.Ghost, Icon: btnIcon}).Clicked() {
 						st, err := snapshot.Open(cw.snapView.dir, "")
 						if err != nil {
 							cw.snapView.err = err.Error()
@@ -117,8 +127,8 @@ func (cw *ChatWindow) snapshotDialog(c *mgo.Context) {
 				})
 			}
 		}
-		show("已修改", d.Modified, false)
-		show("已删除", d.Deleted, false)
-		show("新增", d.Added, true)
+		show("已修改", d.Modified, false, k.Accent)
+		show("已删除", d.Deleted, false, k.Danger)
+		show("新增", d.Added, true, k.Success)
 	})
 }

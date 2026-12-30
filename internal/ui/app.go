@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"chatgo/internal/browserrelay"
@@ -35,6 +36,7 @@ import (
 	"chatgo/pkg/a2ui/web"
 	"chatgo/pkg/models"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
@@ -478,6 +480,10 @@ func NewChatWindow(cfg *config.Config) (*ChatWindow, error) {
 		quickReplyIDs:   map[string]bool{},
 		acpUpd:          map[string]*acpUpdState{},
 	}
+	if !testing.Testing() {
+		sound.SetEnabled(cfg.UISoundEnabled())
+	}
+	icons.SetKubaiEnabled(cfg.KubaiIconsEnabled())
 	cw.settings.prov.editing = -1
 	cw.settings.mcp.editing = -1
 	cw.settings.builtin.editing = -1
@@ -637,13 +643,15 @@ func (cw *ChatWindow) Show() {
 // tray while the app is still running.
 func (cw *ChatWindow) newMainWindow() *mygo.Window {
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "ChatGo",
-		Width:         1000,
-		Height:        700,
-		MinWidth:      720,
-		MinHeight:     520,
-		TitleBarStyle: mygo.TitleBarHiddenInset,
-		Content:       mgo.View(cw.view),
+		Title:                "ChatGo",
+		Width:                1000,
+		Height:               700,
+		MinWidth:             720,
+		MinHeight:            520,
+		TitleBarStyle:        mygo.TitleBarHidden,
+		TrafficLightPosition: &mygo.Point{X: 14, Y: 13},
+		TitleBarHeight:       int(titleBarHeight),
+		Content:              mgo.View(cw.view),
 	})
 	cw.winMu.Lock()
 	cw.window = w
@@ -857,13 +865,12 @@ func (cw *ChatWindow) quickBar(c *mgo.Context) {
 	bar := c.TitleBar()
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	mgo.Row(c).FillWidth().Height(navItemSize).Shrink(0).
-		Padding(0, bar.Right+u*2, 0, bar.Left+u*2).DragWindow().
-		AlignItems(mgo.Center).Gap(u).Background(k.Background).
+	h, leftPad, rightPad := titleBarMetrics(bar, u)
+	mgo.Row(c).FillWidth().Height(h).Shrink(0).
+		Padding(0, rightPad, 0, leftPad).DragWindow().
+		AlignItems(mgo.Center).Gap(u * 1.5).Background(k.Background).
 		BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-		mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent)
-		mgo.Text(c, cw.windowTitle()).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).
-			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		cw.titleBarBrand(c)
 		if mcore.IconAction(c, icons.Must("plus"), "新建会话").Tooltip("新建会话").Clicked() {
 			cw.newQuickConversation()
 		}
@@ -985,42 +992,125 @@ func (cw *ChatWindow) restoreFromQuick() {
 
 // toast queues a toast for the next frame, from any goroutine.
 
+// titleBarHeight is the compact chrome height for the window title bar.
+// On macOS, TrafficLightPosition Y=13 produces a matching 38–40px band so the
+// traffic lights, brand badge, title and action buttons share one crisp center line.
+const titleBarHeight float32 = 40
+
+// titleBarMetrics computes the title bar height and horizontal padding so the
+// brand and controls center vertically with macOS traffic lights (bar.Height)
+// and leave comfortable breathing room past the window buttons.
+func titleBarMetrics(bar mgo.TitleBar, u float32) (height, leftPad, rightPad float32) {
+	height = max(bar.Height, titleBarHeight)
+	leftPad = u * 3
+	if bar.Left > 0 {
+		leftPad = bar.Left + u*4
+	}
+	rightPad = u * 3
+	if bar.Right > 0 {
+		rightPad = bar.Right + u*3
+	}
+	return height, leftPad, rightPad
+}
+
+// titleBarBrand renders the ChatGo squircle badge and two-tier breadcrumb title
+// ("ChatGo" + subtle active conversation/context subtitle).
+func (cw *ChatWindow) titleBarBrand(c *mgo.Context) {
+	k := mcore.Tokens(c)
+	u := mcore.Density(c).Unit()
+	body := mcore.FontSize(c, mtheme.BodySize)
+	sub := cw.windowSubtitle()
+
+	mgo.Row(c).Grow(1).MinWidth(0).AlignItems(mgo.Center).Gap(u * 2).Children(func() {
+		mgo.Box(c).Size(22, 22).Shrink(0).Radius(6).
+			Background(k.Accent.Alpha(0.12)).Border(1, k.Accent.Alpha(0.24)).
+			Center().Children(func() {
+			mgo.Icon(c, assets.BrandMark()).Size(13, 13).TextColor(k.Accent)
+		})
+		mgo.Text(c, "ChatGo").FontSize(body).FontWeight(600).TextColor(k.Text).
+			SingleLine().Shrink(0)
+		if sub != "" {
+			mgo.Text(c, "· "+sub).FontSize(body - 0.5).FontWeight(500).TextColor(k.TextMuted).
+				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		}
+	})
+}
+
 func (cw *ChatWindow) titleBar(c *mgo.Context) {
 	bar := c.TitleBar()
 	k := mcore.Tokens(c)
 	u := mcore.Density(c).Unit()
-	h := navItemSize
+	h, leftPad, rightPad := titleBarMetrics(bar, u)
 	mgo.Row(c).FillWidth().Height(h).Shrink(0).
-		Padding(0, bar.Right+u*2, 0, bar.Left+u*2).DragWindow().
-		AlignItems(mgo.Center).Gap(u).Background(k.Background).
+		Padding(0, rightPad, 0, leftPad).DragWindow().
+		AlignItems(mgo.Center).Gap(u * 1.5).Background(k.Background).
 		BorderWidth(0, 0, mtheme.BorderWidth, 0).BorderColor(k.Border).Children(func() {
-		mgo.Icon(c, assets.BrandMark()).Size(16, 16).TextColor(k.Accent)
-		mgo.Text(c, cw.windowTitle()).FontSize(mcore.FontSize(c, mtheme.BodySize)).FontWeight(600).
-			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		cw.titleBarBrand(c)
 		cw.quickOpenButton(c)
 		if cw.updateVer != "" {
 			b := kit.Button(c, "新版本 v"+cw.updateVer, kit.ButtonOptions{
 				Variant: kit.Outline, Icon: icons.Must("arrow-down"),
 			})
-			b.Height(navItemSize-12).Shrink(0).Padding(0, u).Radius(mtheme.ControlRadius)
+			b.Height(26).Shrink(0).Padding(0, u).Radius(mtheme.ControlRadius)
 			if b.Clicked() {
 				cw.openUpdateWindow()
 			}
 		}
 		if cw.section == sectionChat {
-			if mcore.IconAction(c, icons.Must("panel-left"), "会话列表").Clicked() {
+			if cw.panelToggleAction(c, "panel-left", icons.Must("panel-left"), "会话列表", !cw.leftHidden).Clicked() {
+				sound.Play(sound.Toggle)
 				cw.leftHidden = !cw.leftHidden
 			}
-			if mcore.IconAction(c, assets.PanelRight(), "文件树").Clicked() {
+			if cw.panelToggleAction(c, "panel-right", assets.PanelRight(), "文件树", cw.rightPanel).Clicked() {
+				sound.Play(sound.Toggle)
 				cw.rightPanel = !cw.rightPanel
 			}
 		}
 	})
 }
 
-func (cw *ChatWindow) windowTitle() string {
+func (cw *ChatWindow) panelToggleAction(c *mgo.Context, kubaiName string, fallback *mgo.SVG, label string, open bool) mgo.Element {
+	k := mcore.Tokens(c)
+	b := mgo.ButtonBase(c).Size(mtheme.MinHitSize, mtheme.MinHitSize).
+		Radius(mtheme.ControlRadius).Label(label).Tooltip(label).
+		Cursor(mgo.CursorPointer).TextColor(k.TextMuted).Transition(mcore.ColorFade)
+	mcore.Ring(b, k.Focus, mtheme.ControlRadius)
+	fg := k.TextMuted
+	hovered, pressed := b.Hovered(), b.Pressed()
+	switch {
+	case pressed:
+		b.Background(k.Selection).TextColor(k.Text)
+		fg = k.Accent
+	case hovered:
+		b.Background(k.SurfaceHover).TextColor(k.Text)
+		fg = k.Text
+		if open {
+			fg = k.Accent
+		}
+	case open:
+		b.Background(k.Accent.Alpha(0.10)).TextColor(k.Accent)
+		fg = k.Accent
+	}
+	b.Children(func() {
+		if icons.KubaiEnabled() {
+			icons.DrawKubai(c, kubaiName, 16, fg, open || pressed, hovered)
+		} else {
+			mgo.Icon(c, fallback).Size(16, 16).TextColor(fg)
+		}
+	})
+	return b
+}
+
+func (cw *ChatWindow) windowSubtitle() string {
 	if cw.section == sectionChat && cw.mode == modeChat && cw.cur != nil && cw.cur.Title != "" {
-		return "ChatGo · " + cw.cur.Title
+		return cw.cur.Title
+	}
+	return ""
+}
+
+func (cw *ChatWindow) windowTitle() string {
+	if sub := cw.windowSubtitle(); sub != "" {
+		return "ChatGo · " + sub
 	}
 	return "ChatGo"
 }

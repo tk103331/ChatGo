@@ -92,13 +92,18 @@ func IconAction(c *mgo.Context, icon *mgo.SVG, label string) mgo.Element {
 	b := mgo.ButtonBase(c).Size(theme.MinHitSize, theme.MinHitSize).
 		Radius(theme.ControlRadius).Label(label).TextColor(k.TextMuted)
 	Ring(b, k.Focus, theme.ControlRadius)
+	fg := k.TextMuted
+	hovered := b.Hovered()
+	pressed := b.Pressed()
 	switch {
-	case b.Pressed():
+	case pressed:
 		b.Background(k.Selection).TextColor(k.Text)
-	case b.Hovered():
+		fg = k.Text
+	case hovered:
 		b.Background(k.SurfaceHover).TextColor(k.Text)
+		fg = k.Text
 	}
-	b.Children(func() { mgo.Icon(c, icon).Size(16, 16) })
+	b.Children(func() { icons.DrawSVG(c, icon, 16, fg, pressed, hovered) })
 	return b
 }
 

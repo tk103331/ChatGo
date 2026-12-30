@@ -2,11 +2,12 @@ package kit
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/ui/icons"
@@ -14,10 +15,7 @@ import (
 	"chatgo/internal/ui/uikit"
 )
 
-// typingPeriod is one cycle of the dots, in milliseconds.
-const typingPeriod = 1200
-
-// TypingIndicator shows that name is typing: three fading dots, or static
+// TypingIndicator shows that name is typing: bouncing accent dots, or static
 // text under reduced motion.
 func TypingIndicator(c *mgo.Context, name string) mgo.Element {
 	if name == "" {
@@ -37,17 +35,7 @@ func TypingIndicator(c *mgo.Context, name string) mgo.Element {
 				TextColor(k.TextMuted).SingleLine()
 			return
 		}
-		muted := k.TextMuted
-		mgo.Box(c).Size(30, 12).Draw(func(p *mgo.Painter, r mgo.Rect) {
-			// Repaints only while shown: the painter asks for the next frame.
-			p.AnimationFrame()
-			phase := float64(p.Now().UnixMilli()%typingPeriod) / typingPeriod
-			for i := range 3 {
-				a := 0.35 + 0.65*(0.5+0.5*math.Cos(2*math.Pi*(phase-float64(i)/6)))
-				cx := uikit.Snap(p, r.X+5+float32(i)*10)
-				p.Fill(mgo.Rect{X: cx - 3, Y: r.Y + r.H/2 - 3, W: 6, H: 6}, muted.Alpha(float32(a)), 3)
-			}
-		})
+		cfdbk.DotsLoader(c, label)
 	})
 	return row
 }
@@ -76,9 +64,9 @@ func (r SendResult) Stopped() bool { return r.stop }
 func SendButton(c *mgo.Context, opts SendButtonOptions) SendResult {
 	k := uikit.Tokens(c)
 	h := uikit.Density(c).ControlHeight()
-	label, icon := "发送", "arrow-up"
+	label := "发送"
 	if opts.Streaming {
-		label, icon = "停止", "square"
+		label = "停止"
 	}
 	tip := label
 	if opts.Shortcut != "" && !opts.Streaming {
@@ -89,7 +77,7 @@ func SendButton(c *mgo.Context, opts SendButtonOptions) SendResult {
 	r.Element = mgo.Row(c).Shrink(0).Disabled(opts.Disabled && !opts.Streaming)
 	r.Element.Children(func() {
 		b = mgo.ButtonBase(c).Size(h, h).Radius(h / 2).Label(label).
-			Tooltip(tip).Transition(uikit.ColorFade)
+			Tooltip(tip).Cursor(mgo.CursorPointer).Transition(uikit.ColorFade)
 		uikit.Ring(b, k.Focus, h/2)
 		bg, fg := k.Accent, k.AccentText
 		switch {
@@ -110,11 +98,20 @@ func SendButton(c *mgo.Context, opts SendButtonOptions) SendResult {
 				uikit.Spinner(c, uikit.SpinnerOptions{Size: 16, Color: fg})
 				return
 			}
-			mgo.Icon(c, icons.Must(icon)).Size(16, 16)
+			if opts.Streaming {
+				mgo.Icon(c, icons.Must("square")).Size(13, 13).TextColor(k.Danger)
+				return
+			}
+			mgo.Icon(c, icons.Must("send")).Size(15, 15).TextColor(fg)
 		})
 	})
 	if b.Clicked() && !b.IsDisabled() {
 		r.send, r.stop = !opts.Streaming, opts.Streaming
+		if r.send {
+			sound.Play(sound.Send)
+		} else if r.stop {
+			sound.Play(sound.Close)
+		}
 	}
 	return r
 }
@@ -494,14 +491,25 @@ func shortCount(n int) string {
 
 // conversationItemMainRow is a conversation row's first line: the status
 // light, the title and the time it was last updated, laid out horizontally.
+func convStatusBeacon(c *mgo.Context, color mgo.Color, d float32) {
+	mgo.Box(c).Size(d, d).Shrink(0).Children(func() {
+		if !c.Preferences().ReduceMotion {
+			halo := mgo.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(d / 2)
+			p := halo.Loop("conv.beacon", 1300*time.Millisecond, mgo.EaseOut)
+			halo.Background(color.Alpha(0.55*(1-p))).Scale(1+1.3*p, 1+1.3*p)
+		}
+		mgo.Box(c).Fill().Radius(d / 2).Background(color)
+	})
+}
+
 func conversationItemMainRow(c *mgo.Context, k *mgo.Theme, opts ConversationItemOptions, title string, conv *ChatConversation, today uikit.Date) {
 	u := uikit.Density(c).Unit()
 	mgo.Row(c).FillWidth().Gap(u).AlignItems(mgo.Center).Children(func() {
 		switch opts.Status {
 		case ConvRunning:
-			mgo.Box(c).Size(u*1.5, u*1.5).Shrink(0).Radius(u * 0.75).Background(k.Success)
+			convStatusBeacon(c, k.Success, u*1.5)
 		case ConvWaiting:
-			mgo.Box(c).Size(u*1.5, u*1.5).Shrink(0).Radius(u * 0.75).Background(k.Warning)
+			convStatusBeacon(c, k.Warning, u*1.5)
 		}
 		if conv.Pinned {
 			mgo.Box(c).Size(u*1.2, u*1.2).Shrink(0).Radius(u * 0.6).Background(k.Accent)

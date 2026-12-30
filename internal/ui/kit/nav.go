@@ -4,8 +4,10 @@ import (
 	"math"
 	"time"
 
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/theme"
 	"chatgo/internal/ui/uikit"
 )
@@ -88,19 +90,23 @@ func SegmentedControl(c *mgo.Context, selected *int, segments []Segment, opts Se
 			if !opts.Disabled {
 				seg.Cursor(mgo.CursorPointer)
 			}
-			seg.Background(mgo.Transparent).TextColor(k.TextMuted)
+			fg := k.TextMuted
+			hovered := seg.Hovered() && !opts.Disabled
+			seg.Background(mgo.Transparent).TextColor(fg)
 			if on {
-				seg.Background(k.SurfacePressed).TextColor(k.Text).FontWeight(600).
+				fg = k.Text
+				seg.Background(k.SurfacePressed).TextColor(fg).FontWeight(600).
 					Shadow(0, 1, 2, 0, mgo.RGBA(0, 0, 0, 0.12))
-			} else if seg.Hovered() && !opts.Disabled {
-				seg.TextColor(k.Text)
+			} else if hovered {
+				fg = k.Text
+				seg.TextColor(fg)
 			}
 			if s.HideLabel {
 				seg.Tooltip(s.Label)
 			}
 			seg.Children(func() {
 				if s.Icon != nil {
-					mgo.Icon(c, s.Icon).Size(16, 16)
+					icons.DrawSVG(c, s.Icon, 16, fg, on, hovered).Shrink(0)
 				}
 				if !s.HideLabel {
 					mgo.Text(c, s.Label).SingleLine()
@@ -116,7 +122,10 @@ type Tab struct {
 	// Label is required; it names the tab and its panel.
 	Label    string
 	Icon     *mgo.SVG
-	Disabled bool
+	// KubaiIcon names a layered hover-animated Kubai icon; takes precedence
+	// over Icon when mapped.
+	KubaiIcon string
+	Disabled  bool
 	// Panel builds the tab's content while it is chosen; nil shows none.
 	Panel func()
 	// Group is an optional heading shown above this tab in a vertical tab
@@ -229,6 +238,7 @@ func Tabs(c *mgo.Context, selected *int, tabs []Tab, opts TabsOptions) ChoiceRes
 			if !list.IsDisabled() && list.Changed() {
 				*selected = enabled[at]
 				res = ChoiceResult{Element: res.Element, changed: true}
+				sound.Play(sound.Select)
 				built[*selected].ScrollIntoView()
 			}
 		}
@@ -288,13 +298,14 @@ func tabStyle(c *mgo.Context, tab mgo.Element, t Tab, on, vertical bool) {
 	} else {
 		tab.Cursor(mgo.CursorPointer)
 	}
+	hovered := tab.Hovered() && !t.Disabled
 	tab.TextColor(k.TextMuted)
 	if on {
 		tab.TextColor(k.Text).FontWeight(600)
 		if vertical {
 			tab.Background(k.Selection)
 		}
-	} else if tab.Hovered() && !t.Disabled {
+	} else if hovered {
 		tab.TextColor(k.Text)
 		if vertical {
 			tab.Background(k.SurfaceHover)
@@ -319,8 +330,21 @@ func tabStyle(c *mgo.Context, tab mgo.Element, t Tab, on, vertical bool) {
 		}
 	})
 	tab.Children(func() {
-		if t.Icon != nil {
-			mgo.Icon(c, t.Icon).Size(16, 16)
+		if t.KubaiIcon != "" && icons.Kubai(t.KubaiIcon) != nil {
+			icCol := k.Accent
+			if !icons.KubaiEnabled() {
+				icCol = k.TextMuted
+				if on || hovered {
+					icCol = k.Text
+				}
+			}
+			icons.DrawKubai(c, t.KubaiIcon, 17, icCol, on, hovered)
+		} else if t.Icon != nil {
+			icCol := k.TextMuted
+			if on || hovered {
+				icCol = k.Text
+			}
+			icons.DrawSVG(c, t.Icon, 16, icCol, on, hovered)
 		}
 		mgo.Text(c, t.Label).SingleLine()
 	})

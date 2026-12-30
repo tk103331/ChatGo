@@ -7,6 +7,7 @@ import (
 
 	"chatgo/internal/config"
 	"chatgo/internal/promptapps"
+	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
 	mcore "chatgo/internal/ui/uikit"
@@ -119,18 +120,22 @@ func (cw *ChatWindow) promptAppDialog(c *mgo.Context) {
 	submit, cancel := false, false
 	kit.Dialog(c, &cw.promptApp.open, kit.DialogOptions{
 		Title: "运行提示词应用：" + app.Name,
+		Icon:  "sparkles",
 		Width: 560,
 		Actions: func() {
 			if kit.Button(c, "取消", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
 				cancel = true
 			}
-			if kit.Button(c, "生成提示词", kit.ButtonOptions{Variant: kit.Primary}).Clicked() {
+			if kit.Button(c, "生成提示词", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("star")}).Clicked() {
 				submit = true
 			}
 		},
 	}, func() {
 		if strings.TrimSpace(app.Description) != "" {
-			mgo.Text(c, app.Description).FontSize(caption).TextColor(k.TextMuted)
+			mgo.Box(c).FillWidth().Padding(u*1.5, u*2.5).Radius(mtheme.ControlRadius).
+				Background(k.Surface).Border(mtheme.BorderWidth, k.Border).Children(func() {
+				mgo.Text(c, app.Description).FontSize(caption).TextColor(k.TextMuted)
+			})
 		}
 		for _, f := range app.Fields {
 			label := f.Label

@@ -242,8 +242,8 @@ func TestCreateWithoutProjectFromHomeAndTab(t *testing.T) {
 			t.Fatal(err)
 		}
 		tr.Frame()
-		if err := tr.Click("无项目"); err != nil {
-			t.Fatalf("select no project (home=%v): %v, %v", home, err, tr.Texts())
+		if err := tr.Click("清除项目"); err != nil {
+			t.Fatalf("clear project (home=%v): %v, %v", home, err, tr.Texts())
 		}
 		tr.Frame()
 		tr.Frame()
@@ -590,7 +590,7 @@ func TestHomeMatchesCreateTab(t *testing.T) {
 	if !ok || !tr.HasText("gpt-4") {
 		t.Fatalf("the home composer lacks its model or send button: %v", tr.Texts())
 	}
-	for _, name := range []string{chatAgentName, filepath.Base(dir), "新增项目", "[主] " + cw.convGitProject(dir).TreeBranches[dir]} {
+	for _, name := range []string{chatAgentName, filepath.Base(dir), "[主] " + cw.convGitProject(dir).TreeBranches[dir]} {
 		button, ok := tr.AccessByRole(mgo.RoleButton, name)
 		if !ok || button.Bounds.Y < send.Y+send.H {
 			t.Fatalf("expected %q below the home composer, got %+v; texts: %v", name, button.Bounds, tr.Texts())

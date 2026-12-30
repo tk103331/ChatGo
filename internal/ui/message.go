@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	cfdbk "github.com/ELY-Open-Source/CrychicUI/feedback"
+	cmotion "github.com/ELY-Open-Source/CrychicUI/motion"
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/snapshot"
@@ -95,7 +97,7 @@ func (cw *ChatWindow) replyFooter(c *mgo.Context, list *chatListState, i int, ms
 	k, u := mcore.Tokens(c), mcore.Unit(c)
 	mgo.Row(c).Key("reply-footer").FillWidth().AlignItems(mgo.Center).Gap(u).Children(func() {
 		if msg.Stopped {
-			mgo.Icon(c, icons.Must("square")).Size(12, 12).TextColor(k.TextMuted)
+			icons.DrawKubai(c, "square", 13, k.TextMuted, false, false).Shrink(0)
 			mgo.Text(c, "已停止").FontSize(mcore.FontSize(c, mtheme.CaptionSize)).TextColor(k.TextMuted).SingleLine()
 		}
 		if retry {
@@ -297,8 +299,12 @@ func (cw *ChatWindow) processTimeline(c *mgo.Context, open *bool, msg models.Mes
 			name = "chevron-down"
 		}
 		mgo.Icon(c, icons.Must(name)).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
-		mgo.Text(c, fmt.Sprintf("思考 %d 次 · 工具调用 %d 次", thinking, tools)).
-			FontSize(caption).TextColor(k.TextMuted)
+		procTitle := fmt.Sprintf("思考 %d 次 · 工具调用 %d 次", thinking, tools)
+		if live && !c.Preferences().ReduceMotion {
+			cmotion.TextShimmer(c, procTitle).FontSize(caption)
+		} else {
+			mgo.Text(c, procTitle).FontSize(caption).TextColor(k.TextMuted)
+		}
 		if duration != "" {
 			mgo.Text(c, "用时 "+duration).FontSize(caption).TextColor(k.TextMuted)
 		}
@@ -312,6 +318,9 @@ func (cw *ChatWindow) processTimeline(c *mgo.Context, open *bool, msg models.Mes
 	}
 	if !*open {
 		return
+	}
+	if live {
+		cfdbk.IndeterminateBar(c, "执行中").Height(2.5)
 	}
 	mgo.Column(c).FillWidth().Children(func() {
 		last := proc.lastProcessIndex()
@@ -465,11 +474,15 @@ func (cw *ChatWindow) reasoningBlock(c *mgo.Context, open *bool, reasoning strin
 			if *open {
 				name = "chevron-down"
 			}
-			mgo.Icon(c, icons.Must(name)).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
+			icons.DrawKubai(c, name, 14, k.TextMuted, false, b.Hovered()).Shrink(0)
 		} else {
-			mgo.Icon(c, icons.Must("brain")).Size(14, 14).Shrink(0).TextColor(k.TextMuted)
+			icons.DrawKubai(c, "brain", 15, k.Accent, false, false).Shrink(0)
 		}
-		mgo.Text(c, "思考过程").FontSize(caption).TextColor(k.TextMuted)
+		if live && !c.Preferences().ReduceMotion {
+			cmotion.TextShimmer(c, "思考过程").FontSize(caption)
+		} else {
+			mgo.Text(c, "思考过程").FontSize(caption).TextColor(k.TextMuted)
+		}
 		if summary := reasoningSummary(reasoning); summary != "" {
 			mgo.Text(c, summary).FontSize(caption).TextColor(k.TextMuted).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")

@@ -387,7 +387,11 @@ func slashMenuPanel(c *mgo.Context, a mgo.Rect, st *slashMenuState, rows []slash
 					}
 					row.Children(func() {
 						if r.icon != "" {
-							mgo.Icon(c, icons.Must(r.icon)).Size(16, 16).Shrink(0).TextColor(k.TextMuted)
+							icCol := k.TextMuted
+							if i == st.hi {
+								icCol = k.Accent
+							}
+							icons.DrawKubai(c, r.icon, 16, icCol, i == st.hi, row.Hovered()).Shrink(0)
 						}
 						mgo.Text(c, r.label).SingleLine().Shrink(0).FontWeight(600)
 						mgo.Text(c, r.detail).SingleLine().MinWidth(0).Shrink(1).

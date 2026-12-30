@@ -48,9 +48,9 @@ func (cw *ChatWindow) sourcePanel(c *mgo.Context) {
 	if cw.treeW == 0 {
 		cw.treeW = 300
 	}
-	segs := []kit.Segment{{Label: "文件"}}
+	segs := []kit.Segment{{Label: "文件", Icon: icons.Must("folder")}}
 	if cw.gitRepo {
-		segs = append(segs, kit.Segment{Label: "Git"})
+		segs = append(segs, kit.Segment{Label: "Git", Icon: icons.Must("git-branch")})
 	}
 	if cw.rightTab >= len(segs) {
 		cw.rightTab = 0
@@ -76,7 +76,10 @@ func (cw *ChatWindow) sourceView(c *mgo.Context) {
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	mgo.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		if cw.workspace == "" {
-			mgo.Text(c, "此会话没有关联项目").FontSize(caption).TextColor(k.TextMuted)
+			mgo.Column(c).Fill().Center().Gap(u * 1.5).Padding(u * 4).Children(func() {
+				icons.DrawKubaiBadge(c, "folder", 52, 28, k.Accent, true, false)
+				mgo.Text(c, "此会话没有关联项目").FontSize(caption).TextColor(k.TextMuted)
+			})
 			return
 		}
 		if cw.rightTab == 1 && cw.gitRepo {
@@ -148,8 +151,10 @@ func (cw *ChatWindow) fsFileRow(c *mgo.Context, path string, open func()) {
 		icon := "file-text"
 		if isHTML {
 			icon = "globe"
+		} else if isCodeFile(path) {
+			icon = "code"
 		}
-		mgo.Icon(c, icons.Must(icon)).Size(14, 14).TextColor(k.TextMuted).Shrink(0)
+		icons.DrawKubai(c, icon, 15, k.Accent, false, b.Hovered())
 		mgo.Text(c, filepath.Base(path)).SingleLine().Grow(1).MinWidth(0)
 		if isHTML && mcore.IconAction(c, icons.Must("eye"), "在 WebView 中预览").Tooltip("在 WebView 中预览").Clicked() {
 			cw.openWebPreview(path)
@@ -159,6 +164,14 @@ func (cw *ChatWindow) fsFileRow(c *mgo.Context, path string, open func()) {
 	if b.DoubleClicked() {
 		open()
 	}
+}
+
+func isCodeFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".java", ".c", ".cpp", ".h", ".m", ".sh", ".json", ".yaml", ".yml", ".toml", ".sql", ".css":
+		return true
+	}
+	return false
 }
 
 // isMarkdownFile reports whether path is a Markdown document.
@@ -216,7 +229,7 @@ func (cw *ChatWindow) gitPanel(c *mgo.Context) {
 			}
 			cw.worktreeSelector(c)
 			mgo.Spacer(c)
-			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Ghost}).Clicked() {
+			if kit.Button(c, "刷新", kit.ButtonOptions{Variant: kit.Ghost, Icon: icons.Must("refresh-cw")}).Clicked() {
 				cw.loadGit(cw.workspace)
 			}
 		})
