@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,5 +103,52 @@ func TestRecoverInterruptedConversations(t *testing.T) {
 		if strings.Contains(e.Name(), ".tmp") {
 			t.Fatalf("unexpected temp file %s", filepath.Base(e.Name()))
 		}
+	}
+}
+
+func TestMessageSourceJSONAndBranchEdit(t *testing.T) {
+	plain := Message{ID: "u1", Role: "user", Content: "hi"}
+	if got := plain.SourceLabel(); got != "" {
+		t.Fatalf("plain SourceLabel = %q, want empty", got)
+	}
+	raw, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"source"`) {
+		t.Fatalf("plain UI message should omit source in JSON: %s", raw)
+	}
+
+	sourced := Message{
+		ID: "u2", Role: "user", Content: "解释这段话",
+		Source: &MessageSource{Kind: SourceSelection, Label: "Safari", Detail: "com.apple.Safari"},
+	}
+	if got := sourced.SourceLabel(); got != "Safari" {
+		t.Fatalf("SourceLabel = %q, want Safari", got)
+	}
+	raw, err = json.Marshal(sourced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Message
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Source == nil || decoded.Source.Kind != SourceSelection || decoded.Source.Label != "Safari" || decoded.Source.Detail != "com.apple.Safari" {
+		t.Fatalf("decoded source = %+v", decoded.Source)
+	}
+
+	conv := &Conversation{ID: "c1", Messages: []Message{sourced}}
+	if !conv.BranchEdit(0, "换个问法") {
+		t.Fatal("BranchEdit failed")
+	}
+	if conv.Messages[0].SourceLabel() != "Safari" {
+		t.Fatalf("active edited source = %q, want Safari", conv.Messages[0].SourceLabel())
+	}
+	if len(conv.StashedMessages) != 1 || conv.StashedMessages[0].SourceLabel() != "Safari" {
+		t.Fatalf("stashed source = %+v", conv.StashedMessages)
+	}
+	if conv.Messages[0].Source == conv.StashedMessages[0].Source {
+		t.Fatal("edited and stashed messages should not share Source pointer")
 	}
 }

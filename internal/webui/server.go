@@ -731,6 +731,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Text        string          `json:"text"`
 		Provider    string          `json:"provider"`
 		Model       string          `json:"model"`
+		Client      string          `json:"client,omitempty"`
 		Skills      []string        `json:"skills,omitempty"`
 		Attachments []attachmentRef `json:"attachments,omitempty"`
 	}
@@ -764,6 +765,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), text, now)
+	user.Source = clientMessageSource(body.Client, r)
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), now)
 	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)
@@ -786,6 +788,17 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	replyIdx := len(conv.Messages) - 1
 	turnIdx := len(conv.Turns) - 1
 	s.beginRun(w, conv, replyIdx, turnIdx, target, webRunRequest(conv, body.Provider, body.Model, body.Skills))
+}
+
+func clientMessageSource(client string, r *http.Request) *models.MessageSource {
+	c := strings.TrimSpace(client)
+	if c == "" && r != nil {
+		c = strings.TrimSpace(r.Header.Get("X-ChatGo-Client"))
+	}
+	if strings.EqualFold(c, "mobile") {
+		return &models.MessageSource{Kind: models.SourceMobile, Label: "移动端"}
+	}
+	return &models.MessageSource{Kind: models.SourceWeb, Label: "Web"}
 }
 
 // beginRun registers the live reply, saves the conversation with its new

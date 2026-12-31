@@ -2,6 +2,7 @@ package computeruse
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -228,5 +229,54 @@ func TestExecuteBatchMapsCoordsAndShortCircuitsOnTakeover(t *testing.T) {
 	}, frame, 1000)
 	if !errors.Is(err, ErrUserTakeover) || res2.StoppedBy != "user_takeover" || res2.Completed != 0 {
 		t.Fatalf("expected user takeover abort, got res=%+v err=%v", res2, err)
+	}
+}
+
+func TestBatchActionTolerantJSONParsing(t *testing.T) {
+	raw := `[
+		{"do":"click","x":"500","y":"250.5","count":"2","modifiers":"cmd+shift"},
+		{"do":"wait","seconds":"0.8"},
+		{"action":"wait","duration":"1.2s"},
+		{"do":"scroll","direction":"down","pages":"0.5","delta":"-3","dx":"10","dy":"20"}
+	]`
+	var acts []BatchAction
+	if err := json.Unmarshal([]byte(raw), &acts); err != nil {
+		t.Fatalf("unmarshal tolerant batch actions: %v", err)
+	}
+	if len(acts) != 4 {
+		t.Fatalf("len=%d, want 4", len(acts))
+	}
+	if acts[0].X == nil || *acts[0].X != 500 || acts[0].Y == nil || *acts[0].Y != 250.5 || acts[0].Count != 2 {
+		t.Fatalf("step 0 = %+v", acts[0])
+	}
+	if len(acts[0].Modifiers) != 2 || acts[0].Modifiers[0] != "cmd" || acts[0].Modifiers[1] != "shift" {
+		t.Fatalf("step 0 modifiers = %+v", acts[0].Modifiers)
+	}
+	if acts[1].Seconds == nil || *acts[1].Seconds != 0.8 {
+		t.Fatalf("step 1 seconds = %+v", acts[1].Seconds)
+	}
+	if acts[2].Do != "wait" || acts[2].Seconds == nil || *acts[2].Seconds != 1.2 {
+		t.Fatalf("step 2 = %+v", acts[2])
+	}
+	if acts[3].Pages == nil || *acts[3].Pages != 0.5 || acts[3].Delta != -3 || acts[3].DX != 10 || acts[3].DY != 20 {
+		t.Fatalf("step 3 = %+v", acts[3])
+	}
+}
+
+func TestIsSelfQuitShortcut(t *testing.T) {
+	if !IsSelfQuitShortcut(ModCmd, KeySpec{Code: 12}, nil) {
+		t.Fatal("Cmd+Q should be flagged as self-quit")
+	}
+	if !IsSelfQuitShortcut(ModCmd, KeySpec{Code: 13}, nil) {
+		t.Fatal("Cmd+W should be flagged as self-quit")
+	}
+	if IsSelfQuitShortcut(ModCmd, KeySpec{Code: 8}, nil) {
+		t.Fatal("Cmd+C should not be flagged as self-quit")
+	}
+	if IsSelfQuitShortcut(ModCmd|ModShift, KeySpec{Code: 13}, nil) {
+		t.Fatal("Shift+Cmd+W should not be flagged as plain Cmd+W")
+	}
+	if !IsSelfQuitShortcut(ModCmd, KeySpec{Code: 39}, func(code uint16) bool { return code == 39 }) {
+		t.Fatal("layout-remapped Cmd+Q should be flagged as self-quit")
 	}
 }

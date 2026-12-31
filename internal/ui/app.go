@@ -106,6 +106,7 @@ type ChatWindow struct {
 	// browserHub is the local bridge the browser extension connects to.
 	browserHub *browserrelay.Hub
 	// computerUse backs the desktop automation tool.
+	cuMu        sync.Mutex
 	computerUse *computeruse.Service
 	cuHUD       *computerUseHUD
 	// subagents tracks running async child conversations.
@@ -578,9 +579,14 @@ func (cw *ChatWindow) Show() {
 		}
 		if cw.quick != nil {
 			if pending.Text != "" {
-				cw.quick.openSelection(capture.Selection{Text: pending.Text, Source: capture.SourceService})
+				cw.quick.openSelection(capture.Selection{
+					Text:     pending.Text,
+					App:      pending.App,
+					BundleID: pending.BundleID,
+					Source:   capture.SourceService,
+				})
 			} else {
-				cw.quick.openAt(pending.Dir, pending.Prompt)
+				cw.quick.openAtWithOrigin(pending.Dir, pending.Prompt, pending.Origin)
 			}
 		}
 	}
@@ -610,13 +616,17 @@ func (cw *ChatWindow) Show() {
 		if cw.quick != nil {
 			cw.quick.destroy()
 		}
-		if cw.cuHUD != nil {
-			cw.cuHUD.destroy()
-			cw.cuHUD = nil
+		cw.cuMu.Lock()
+		hud := cw.cuHUD
+		cw.cuHUD = nil
+		cuSvc := cw.computerUse
+		cw.cuMu.Unlock()
+		if hud != nil {
+			hud.destroy()
 		}
-		if cw.computerUse != nil {
-			cw.computerUse.StopTakeoverMonitor()
-			_ = cw.computerUse.ReleaseAll()
+		if cuSvc != nil {
+			cuSvc.StopTakeoverMonitor()
+			_ = cuSvc.ReleaseAll()
 		}
 		if cw.mcpApps != nil {
 			cw.mcpApps.CloseAll()
@@ -719,14 +729,25 @@ func (cw *ChatWindow) applyComputerUseShortcut() {
 	cw.cuShortcut = acc
 }
 
-// emergencyStopComputerUse flips the cross-process stop flag.
+// emergencyStopComputerUse flips the cross-process stop flag. Safe to call
+// from any goroutine (global shortcut, double-Esc takeover callback, or HUD).
 func (cw *ChatWindow) emergencyStopComputerUse() {
-	if err := cw.computerUseService().Stop(); err != nil {
-		cw.toast("紧急停止失败："+err.Error(), mcore.SeverityError)
-		return
-	}
-	cw.toast("已紧急停止 Computer Use", mcore.SeverityWarning)
-	cw.invalidate()
+	err := cw.computerUseService().Stop()
+	cw.postMain(func() {
+		if err != nil {
+			cw.toast("紧急停止失败："+err.Error(), mcore.SeverityError)
+			cw.invalidate()
+			return
+		}
+		cw.cuMu.Lock()
+		hud := cw.cuHUD
+		cw.cuMu.Unlock()
+		if hud != nil {
+			hud.hide()
+		}
+		cw.toast("已紧急停止 Computer Use", mcore.SeverityWarning)
+		cw.invalidate()
+	})
 }
 
 // applyChatShortcut registers the compact window's accelerator.

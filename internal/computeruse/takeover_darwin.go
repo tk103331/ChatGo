@@ -89,6 +89,7 @@ var (
 	tapMu          sync.Mutex
 	activeTap      uintptr
 	activeTapLoop  uintptr
+	activeTapStop  *atomic.Bool
 	activeTapDone  chan struct{}
 	activeTracker  atomic.Pointer[TakeoverTracker]
 	tapJitterMu    sync.Mutex
@@ -100,7 +101,11 @@ var (
 
 func getTapCallback() uintptr {
 	tapCallbackOnce.Do(func() {
-		tapCallbackPtr = purego.NewCallback(func(proxy, typ, event, userInfo uintptr) uintptr {
+		tapCallbackPtr = purego.NewCallback(func(proxy, typ, event, userInfo uintptr) (ret uintptr) {
+			ret = event
+			defer func() {
+				_ = recover()
+			}()
 			evType := uint32(typ)
 			if evType == cgEventTapDisabledByTimeout || evType == cgEventTapDisabledByUserIn {
 				tapMu.Lock()
@@ -187,23 +192,56 @@ func startNativeTakeoverMonitor(tracker *TakeoverTracker) bool {
 	if port == 0 {
 		return false
 	}
-	activeTap = port
+	stopFlag := &atomic.Bool{}
 	ready := make(chan uintptr, 1)
 	done := make(chan struct{})
-	activeTapDone = done
+	// Retain one extra reference to port for stopNativeTakeoverMonitor's
+	// CGEventTapEnable(port, false) call; the runloop goroutine owns the
+	// original reference and invalidates/releases it on exit.
+	callerPort := cfRetain(port)
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		defer close(done)
+		defer func() {
+			_ = recover()
+		}()
 		src := cfMachPortCreateRunLoopSource(0, port, 0)
-		rl := cfRetain(cfRunLoopGetCurrent())
+		if src == 0 {
+			cfMachPortInvalidate(port)
+			safeCFRelease(port)
+			ready <- 0
+			return
+		}
+		curRL := cfRunLoopGetCurrent()
+		if curRL == 0 {
+			safeCFRelease(src)
+			cfMachPortInvalidate(port)
+			safeCFRelease(port)
+			ready <- 0
+			return
+		}
+		rl := cfRetain(curRL)
+		callerRL := cfRetain(curRL)
 		cfRunLoopAddSource(rl, src, kCFRunLoopCommonModes)
-		cfReleaseInput(src)
-		ready <- rl
-		cfRunLoopRun()
-		cfReleaseInput(rl)
+		safeCFRelease(src)
+		ready <- callerRL
+		if !stopFlag.Load() {
+			cfRunLoopRun()
+		}
+		cfMachPortInvalidate(port)
+		safeCFRelease(port)
+		safeCFRelease(rl)
 	}()
-	activeTapLoop = <-ready
+	rl := <-ready
+	if rl == 0 {
+		safeCFRelease(callerPort)
+		return false
+	}
+	activeTap = callerPort
+	activeTapLoop = rl
+	activeTapStop = stopFlag
+	activeTapDone = done
 	return true
 }
 
@@ -211,19 +249,24 @@ func stopNativeTakeoverMonitor() {
 	tapMu.Lock()
 	port := activeTap
 	rl := activeTapLoop
+	stopFlag := activeTapStop
 	done := activeTapDone
 	activeTap = 0
 	activeTapLoop = 0
+	activeTapStop = nil
 	activeTapDone = nil
 	activeTracker.Store(nil)
 	tapMu.Unlock()
 
-	if port == 0 {
-		return
+	if stopFlag != nil {
+		stopFlag.Store(true)
 	}
-	cgEventTapEnable(port, false)
+	if port != 0 {
+		cgEventTapEnable(port, false)
+	}
 	if rl != 0 {
 		cfRunLoopStop(rl)
+		safeCFRelease(rl)
 	}
 	if done != nil {
 		select {
@@ -231,6 +274,7 @@ func stopNativeTakeoverMonitor() {
 		case <-time.After(time.Second):
 		}
 	}
-	cfMachPortInvalidate(port)
-	cfReleaseInput(port)
+	if port != 0 {
+		safeCFRelease(port)
+	}
 }

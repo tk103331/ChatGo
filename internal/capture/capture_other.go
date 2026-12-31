@@ -57,3 +57,9 @@ func (c clipboardCapture) Directory() (string, error) {
 
 // SecureInputEnabled is only meaningful on macOS.
 func SecureInputEnabled() bool { return false }
+
+// FrontmostApp is only implemented on macOS; other platforms return empty strings.
+func FrontmostApp() (name, bundle string) { return "", "" }
+
+// IsSelfFrontmost reports whether this process is currently the frontmost app.
+func IsSelfFrontmost() bool { return false }

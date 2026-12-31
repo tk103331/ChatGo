@@ -276,7 +276,7 @@ func (cw *ChatWindow) roomMessageRow(c *mgo.Context, msg models.Message) {
 			col.Grow(1)
 		}
 		col.Children(func() {
-			messageHeader(c, name, msg.Timestamp, user, func(float32) {
+			messageHeader(c, name, msg.Timestamp, user, msg.Source, func(float32) {
 				cw.roomMessageActions(c, msg, streaming, row.Hovered() || row.FocusWithin())
 			})
 			cw.roomQuotePreview(c, msg.QuoteID)

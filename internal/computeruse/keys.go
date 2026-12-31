@@ -229,3 +229,19 @@ func IsDeniedShortcut(mods Mod, k KeySpec, cmdQ func(uint16) bool) bool {
 	}
 	return false
 }
+
+// IsSelfQuitShortcut reports whether pressing key with mods would quit or close
+// ChatGo itself (Cmd+Q / Cmd+W) when ChatGo is the frontmost application.
+func IsSelfQuitShortcut(mods Mod, k KeySpec, cmdQ func(uint16) bool) bool {
+	if k.Mod != 0 {
+		return false
+	}
+	eff := mods &^ ModFn
+	if eff != ModCmd {
+		return false
+	}
+	if k.Code == 12 || k.Code == 13 { // ANSI Q or W
+		return true
+	}
+	return cmdQ != nil && cmdQ(k.Code)
+}

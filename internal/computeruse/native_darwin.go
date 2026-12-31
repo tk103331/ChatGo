@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +106,7 @@ var (
 	cfReleaseInput                             func(cf uintptr)
 	cfEqualInput                               func(a, b uintptr) bool
 	cfDataGetBytePtr                           func(data uintptr) uintptr
+	pthreadMainNP                              func() int32
 
 	// Carbon Text Input Sources (optional; used for plain-ASCII switching & layout lookup).
 	tisCopyCurrentInputSource      func() uintptr
@@ -172,6 +174,11 @@ func loadNativeInput() error {
 		reg(&cfReleaseInput, cf, "CFRelease")
 		reg(&cfEqualInput, cf, "CFEqual")
 		reg(&cfDataGetBytePtr, cf, "CFDataGetBytePtr")
+		if sys, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_GLOBAL|purego.RTLD_NOW); err == nil {
+			if sym, err := purego.Dlsym(sys, "pthread_main_np"); err == nil && sym != 0 {
+				purego.RegisterFunc(&pthreadMainNP, sym)
+			}
+		}
 		if nativeInputErr != nil {
 			return
 		}
@@ -234,13 +241,39 @@ func cgFlagsOf(m Mod) uint64 {
 	return f
 }
 
+func safeCFRelease(cf uintptr) {
+	if cf != 0 && cfReleaseInput != nil {
+		cfReleaseInput(cf)
+	}
+}
+
+func isMainThread() bool {
+	return pthreadMainNP != nil && pthreadMainNP() != 0
+}
+
+// runOnMainForTIS runs fn on the macOS main thread, which Carbon HIToolbox
+// TIS/LM APIs require to avoid libdispatch main-queue assertions. It returns
+// false without running fn when called from a background thread with no
+// main-thread dispatcher.
+func runOnMainForTIS(onMain func(func()), fn func()) bool {
+	if isMainThread() {
+		fn()
+		return true
+	}
+	if onMain == nil {
+		return false
+	}
+	onMain(fn)
+	return true
+}
+
 func postCGEvent(ev uintptr) {
 	if ev == 0 {
 		return
 	}
 	cgEventSetIntegerValueField(ev, cgEventSourceUserData, kOurs)
 	cgEventPost(cgHIDEventTap, ev)
-	cfReleaseInput(ev)
+	safeCFRelease(ev)
 }
 
 func nativeDisplays() []Display {
@@ -285,7 +318,7 @@ func nativeCursor() (float64, float64, error) {
 		return 0, 0, errors.New("无法读取鼠标位置")
 	}
 	p := cgEventGetLocation(ev)
-	cfReleaseInput(ev)
+	safeCFRelease(ev)
 	return p.X, p.Y, nil
 }
 
@@ -411,8 +444,9 @@ var plainKbdMu sync.Mutex
 
 // withPlainKeyboard temporarily switches out of an active IME (such as Pinyin)
 // onto an ASCII-capable keyboard layout while injecting text so characters are
-// not swallowed by composition.
-func withPlainKeyboard(fn func()) {
+// not swallowed by composition. All Carbon TIS calls are dispatched onto the
+// macOS main thread to avoid HIToolbox main-queue assertions.
+func withPlainKeyboard(onMain func(func()), fn func()) {
 	if loadNativeInput() != nil || tisCopyCurrentInputSource == nil || tisCopyCurrentASCIICapable == nil || tisSelectInputSource == nil || tisGetInputSourceProperty == nil || kTISPropInputSourceType == 0 || kTISTypeKeyboardLayout == 0 {
 		fn()
 		return
@@ -420,39 +454,49 @@ func withPlainKeyboard(fn func()) {
 	plainKbdMu.Lock()
 	defer plainKbdMu.Unlock()
 	var prev uintptr
-	if cur := tisCopyCurrentInputSource(); cur != 0 {
-		typ := tisGetInputSourceProperty(cur, kTISPropInputSourceType)
-		if typ == 0 || !cfEqualInput(typ, kTISTypeKeyboardLayout) {
-			if plain := tisCopyCurrentASCIICapable(); plain != 0 {
-				if tisSelectInputSource(plain) == 0 {
-					prev = cur
-					time.Sleep(50 * time.Millisecond)
+	switched := false
+	runOnMainForTIS(onMain, func() {
+		if cur := tisCopyCurrentInputSource(); cur != 0 {
+			typ := tisGetInputSourceProperty(cur, kTISPropInputSourceType)
+			if typ == 0 || !cfEqualInput(typ, kTISTypeKeyboardLayout) {
+				if plain := tisCopyCurrentASCIICapable(); plain != 0 {
+					if tisSelectInputSource(plain) == 0 {
+						prev = cur
+						switched = true
+					} else {
+						safeCFRelease(cur)
+					}
+					safeCFRelease(plain)
 				} else {
-					cfReleaseInput(cur)
+					safeCFRelease(cur)
 				}
-				cfReleaseInput(plain)
 			} else {
-				cfReleaseInput(cur)
+				safeCFRelease(cur)
 			}
-		} else {
-			cfReleaseInput(cur)
 		}
+	})
+	if switched {
+		time.Sleep(50 * time.Millisecond)
 	}
 	defer func() {
 		if prev != 0 {
-			tisSelectInputSource(prev)
-			cfReleaseInput(prev)
+			if !runOnMainForTIS(onMain, func() {
+				tisSelectInputSource(prev)
+				safeCFRelease(prev)
+			}) {
+				safeCFRelease(prev)
+			}
 		}
 	}()
 	fn()
 }
 
-func nativeTypeText(ctx context.Context, text string) error {
+func nativeTypeText(ctx context.Context, onMain func(func()), text string) error {
 	if err := loadNativeInput(); err != nil {
 		return err
 	}
 	var runErr error
-	withPlainKeyboard(func() {
+	withPlainKeyboard(onMain, func() {
 		for _, r := range text {
 			if err := ctx.Err(); err != nil {
 				runErr = err
@@ -475,6 +519,9 @@ func nativeTypeText(ctx context.Context, text string) error {
 				continue
 			}
 			u16 := utf16.Encode([]rune{r})
+			if len(u16) == 0 {
+				continue
+			}
 			for _, down := range []bool{true, false} {
 				ev := cgEventCreateKeyboardEvent(cgSource, 0, down)
 				if ev == 0 {
@@ -483,6 +530,7 @@ func nativeTypeText(ctx context.Context, text string) error {
 				}
 				cgEventSetFlags(ev, 0)
 				cgEventKeyboardSetUnicodeString(ev, uint64(len(u16)), &u16[0])
+				runtime.KeepAlive(u16)
 				postCGEvent(ev)
 			}
 			time.Sleep(8 * time.Millisecond)
@@ -522,33 +570,38 @@ func nativeLetGo() error {
 
 // nativeCmdQ reports whether virtual key code produces 'q'/'Q' while Cmd is
 // held on the active keyboard layout (handles Dvorak - QWERTY Cmd, etc.).
-func nativeCmdQ(code uint16) bool {
+// Carbon TIS/LM calls are executed on the macOS main thread when available.
+func nativeCmdQ(onMain func(func()), code uint16) bool {
 	if loadNativeInput() != nil || tisCopyCurrentKeyboardLayout == nil || tisGetInputSourceProperty == nil || ucKeyTranslate == nil || lmGetKbdType == nil || kTISPropUnicodeKeyLayoutData == 0 {
 		return false
 	}
-	src := tisCopyCurrentKeyboardLayout()
-	if src == 0 {
-		return false
-	}
-	defer cfReleaseInput(src)
-	data := tisGetInputSourceProperty(src, kTISPropUnicodeKeyLayoutData)
-	if data == 0 {
-		return false
-	}
-	layoutPtr := cfDataGetBytePtr(data)
-	if layoutPtr == 0 {
-		return false
-	}
-	kbdType := uint32(lmGetKbdType())
-	for _, mods := range []uint32{carbonCmdKey >> 8, (carbonCmdKey | carbonShiftKey) >> 8} {
-		var dead uint32
-		var out [4]uint16
-		var n uint64
-		if ucKeyTranslate(layoutPtr, code, kUCKeyActDown, mods, kbdType, kUCNoDeadKeys, &dead, 4, &n, &out[0]) == 0 && n == 1 {
-			if out[0] == 'q' || out[0] == 'Q' {
-				return true
+	var matched bool
+	runOnMainForTIS(onMain, func() {
+		src := tisCopyCurrentKeyboardLayout()
+		if src == 0 {
+			return
+		}
+		defer safeCFRelease(src)
+		data := tisGetInputSourceProperty(src, kTISPropUnicodeKeyLayoutData)
+		if data == 0 {
+			return
+		}
+		layoutPtr := cfDataGetBytePtr(data)
+		if layoutPtr == 0 {
+			return
+		}
+		kbdType := uint32(lmGetKbdType())
+		for _, mods := range []uint32{carbonCmdKey >> 8, (carbonCmdKey | carbonShiftKey) >> 8} {
+			var dead uint32
+			var out [4]uint16
+			var n uint64
+			if ucKeyTranslate(layoutPtr, code, kUCKeyActDown, mods, kbdType, kUCNoDeadKeys, &dead, 4, &n, &out[0]) == 0 && n == 1 {
+				if out[0] == 'q' || out[0] == 'Q' {
+					matched = true
+					return
+				}
 			}
 		}
-	}
-	return false
+	})
+	return matched
 }

@@ -38,6 +38,9 @@ type Service struct {
 	// Takeover tracks real user input so automated actions yield immediately
 	// when the user touches the mouse or keyboard.
 	Takeover *TakeoverTracker
+	// OnMain runs a closure synchronously on the OS main thread when available
+	// (required on macOS for Carbon HIToolbox input-source APIs).
+	OnMain func(func())
 
 	mu        sync.Mutex
 	actions   []time.Time
@@ -562,7 +565,7 @@ func (s *Service) Type(ctx context.Context, text string) error {
 		return err
 	}
 	if s.useNativeDarwin() {
-		return nativeTypeText(ctx, text)
+		return nativeTypeText(ctx, s.OnMain, text)
 	}
 	switch runtime.GOOS {
 	case "darwin":
@@ -616,8 +619,12 @@ func (s *Service) Hold(ctx context.Context, keyName string) error {
 		return fmt.Errorf("不支持的按键: %s", keyName)
 	}
 	spec = spec.Bare()
-	if IsDeniedShortcut(s.currentMods(), spec, nativeCmdQ) {
+	cmdQCheck := func(code uint16) bool { return nativeCmdQ(s.OnMain, code) }
+	if IsDeniedShortcut(s.currentMods(), spec, cmdQCheck) {
 		return errors.New("已拒绝会锁屏或注销系统的快捷键")
+	}
+	if s.Run == nil && capture.IsSelfFrontmost() && IsSelfQuitShortcut(s.currentMods(), spec, cmdQCheck) {
+		return errors.New("当前前台窗口是 ChatGo 自身，已拒绝发送会关闭或退出 ChatGo 的快捷键；请先通过 activate 切换到目标应用")
 	}
 	s.mu.Lock()
 	if slices.Contains(s.heldKeys, spec) {
@@ -715,8 +722,12 @@ func (s *Service) Key(ctx context.Context, combo string) error {
 			if spec.Shift {
 				mods |= ModShift
 			}
-			if IsDeniedShortcut(mods, spec.Bare(), nativeCmdQ) {
+			cmdQCheck := func(code uint16) bool { return nativeCmdQ(s.OnMain, code) }
+			if IsDeniedShortcut(mods, spec.Bare(), cmdQCheck) {
 				return errors.New("已拒绝会锁屏或注销系统的快捷键")
+			}
+			if s.Run == nil && capture.IsSelfFrontmost() && IsSelfQuitShortcut(mods, spec.Bare(), cmdQCheck) {
+				return errors.New("当前前台窗口是 ChatGo 自身，已拒绝发送会关闭或退出 ChatGo 的快捷键；请先通过 activate 切换到目标应用")
 			}
 			if s.useNativeDarwin() {
 				return s.nativePressChord(ctx, chord.Mods, spec)

@@ -95,3 +95,65 @@ func TestComputerUseHUDVerticalAlignment(t *testing.T) {
 		t.Fatalf("HUD elements misaligned vertically: LIVE cy=%.1f status cy=%.1f stop cy=%.1f", liveCy, statusCy, stopCy)
 	}
 }
+
+func TestComputerUseStringifiedParamsAndNonFatalParseErrors(t *testing.T) {
+	cw := testWindow()
+	cw.model = "gemini-2.5-pro"
+	var calls []string
+	cw.computerUse = &computeruse.Service{Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == "screencapture" && len(args) > 0 {
+			_ = os.WriteFile(args[len(args)-1], []byte("fakepng"), 0o644)
+			return "", nil
+		}
+		calls = append(calls, name)
+		return "", nil
+	}}
+	cw.computerUse.SetLastFrame(computeruse.Frame{
+		Width:   1280,
+		Height:  720,
+		Display: computeruse.Rect{X: 0, Y: 0, W: 1920, H: 1080},
+	})
+	conv := &models.Conversation{ID: "c-flex", Workspace: t.TempDir()}
+	fn := cw.computerUseEnhancedTool(&builtinToolEnv{}, conv)
+
+	// Reproduces the exact model failure: stringified "seconds", "x", "y", "observe".
+	res, err := fn(context.Background(), `{"action":"batch","actions":[{"do":"click","x":"500","y":"500"},{"do":"wait","seconds":"0.05"}],"observe":"false"}`)
+	if err != nil {
+		t.Fatalf("stringified batch params should succeed: %v", err)
+	}
+	if len(res.Parts) == 0 || len(calls) != 1 {
+		t.Fatalf("unexpected result: parts=%+v calls=%v", res.Parts, calls)
+	}
+
+	// Truly malformed JSON returns a recoverable tool text error instead of
+	// aborting the Eino ReAct stream.
+	badRes, err := fn(context.Background(), `{"action":"batch","actions":[{"do":"wait","seconds":"not-a-number"}]}`)
+	if err != nil {
+		t.Fatalf("parse error should be returned as tool text, not stream-fatal error: %v", err)
+	}
+	if len(badRes.Parts) == 0 || badRes.Parts[0].Text == "" {
+		t.Fatalf("expected helpful error text, got %+v", badRes)
+	}
+
+	// Unknown action also returns recoverable tool text.
+	unkRes, err := fn(context.Background(), `{"action":"teleport"}`)
+	if err != nil {
+		t.Fatalf("unknown action should not abort stream: %v", err)
+	}
+	if len(unkRes.Parts) == 0 || unkRes.Parts[0].Text == "" {
+		t.Fatalf("expected unknown action hint, got %+v", unkRes)
+	}
+}
+
+func TestComputerUseHUDConcurrentLifecycleNoDeadlock(t *testing.T) {
+	cw := testWindow()
+	hud := cw.computerUseHUD()
+	hud.show("step 1", false, true)
+	hud.setScreenshotHidden(true)
+	hud.setScreenshotHidden(false)
+	hud.hide()
+	hud.destroy()
+	// Calls after destroy must be safe no-ops.
+	hud.show("after destroy", true, false)
+	hud.hide()
+}

@@ -44,16 +44,35 @@ func (cw *ChatWindow) runChannelAgent(channelID, text string, msgCtx *channelMsg
 		done("⚠️ 无法创建渠道会话")
 		return false
 	}
+	source := channelMessageSource(spec.channel)
 	if connName, ok := strings.CutPrefix(spec.agent, "acp:"); ok {
-		cw.runChannelACPAgent(conv, connName, spec.workspace, text, done)
+		cw.runChannelACPAgent(conv, connName, spec.workspace, source, text, done)
 		return false
 	}
 	if connName, ok := strings.CutPrefix(spec.agent, "a2a:"); ok {
-		cw.runChannelA2AAgent(conv, connName, spec.workspace, text, done)
+		cw.runChannelA2AAgent(conv, connName, spec.workspace, source, text, done)
 		return false
 	}
-	cw.runChannelLLMAgent(conv, spec.agent, spec.workspace, spec.channel, msgCtx, text, done)
+	cw.runChannelLLMAgent(conv, spec.agent, spec.workspace, spec.channel, msgCtx, source, text, done)
 	return false
+}
+
+func channelMessageSource(ch *config.Channel) *models.MessageSource {
+	if ch == nil {
+		return &models.MessageSource{Kind: models.SourceChannel, Label: "渠道"}
+	}
+	label := strings.TrimSpace(ch.Name)
+	if label == "" {
+		label = strings.TrimSpace(channelTypeName(ch.Type))
+	}
+	if label == "" {
+		label = "渠道"
+	}
+	return &models.MessageSource{
+		Kind:   models.SourceChannel,
+		Label:  label,
+		Detail: strings.TrimSpace(ch.Type),
+	}
 }
 
 type channelSpec struct {
@@ -72,8 +91,10 @@ func (cw *ChatWindow) channelSpec(channelID string) *channelSpec {
 	})
 }
 
-func (cw *ChatWindow) runChannelLLMAgent(conv *models.Conversation, agent, workspace string, ch *config.Channel, msgCtx *channelMsgContext, text string, done func(string)) {
-	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), text, time.Now()))
+func (cw *ChatWindow) runChannelLLMAgent(conv *models.Conversation, agent, workspace string, ch *config.Channel, msgCtx *channelMsgContext, source *models.MessageSource, text string, done func(string)) {
+	user := conv.NewHumanMessage(cw.newID(), text, time.Now())
+	user.Source = source
+	conv.Messages = append(conv.Messages, user)
 	msgs := buildMessages(conv, len(conv.Messages))
 	if sys := cw.taskSystemPrompt(agent); sys != "" {
 		msgs = append([]llm.ChatMessage{{Role: "system", Content: sys}}, msgs...)
@@ -109,7 +130,7 @@ func (cw *ChatWindow) runChannelLLMAgent(conv *models.Conversation, agent, works
 	}()
 }
 
-func (cw *ChatWindow) runChannelACPAgent(conv *models.Conversation, connName, workspace, text string, done func(string)) {
+func (cw *ChatWindow) runChannelACPAgent(conv *models.Conversation, connName, workspace string, source *models.MessageSource, text string, done func(string)) {
 	conn, ok := cw.findACPConn(connName)
 	if !ok {
 		done("⚠️ 未找到 ACP 连接：" + connName)
@@ -122,7 +143,9 @@ func (cw *ChatWindow) runChannelACPAgent(conv *models.Conversation, connName, wo
 		} else if workspace != "" {
 			conv.Workspace = workspace
 		}
-		conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), text, time.Now()))
+		user := conv.NewHumanMessage(cw.newID(), text, time.Now())
+		user.Source = source
+		conv.Messages = append(conv.Messages, user)
 		cw.acp.mu.Lock()
 		cw.acp.convObj[conv.ID] = conv
 		cw.acp.mu.Unlock()
@@ -165,7 +188,7 @@ func (cw *ChatWindow) runChannelACPAgent(conv *models.Conversation, connName, wo
 // runChannelA2AAgent answers an IM message with a remote A2A agent. Channels
 // expect one final reply, so the turn is non-streaming from their point of
 // view even when the agent itself streams internally.
-func (cw *ChatWindow) runChannelA2AAgent(conv *models.Conversation, connName, workspace, text string, done func(string)) {
+func (cw *ChatWindow) runChannelA2AAgent(conv *models.Conversation, connName, workspace string, source *models.MessageSource, text string, done func(string)) {
 	conn, ok := cw.findA2AConn(connName)
 	if !ok {
 		done("⚠️ 未找到 A2A 连接：" + connName)
@@ -176,7 +199,9 @@ func (cw *ChatWindow) runChannelA2AAgent(conv *models.Conversation, connName, wo
 		if workspace != "" {
 			conv.Workspace = workspace
 		}
-		conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), text, time.Now()))
+		user := conv.NewHumanMessage(cw.newID(), text, time.Now())
+		user.Source = source
+		conv.Messages = append(conv.Messages, user)
 		cli, err := a2a.New(context.Background(), conn)
 		if err != nil {
 			done("⚠️ " + err.Error())

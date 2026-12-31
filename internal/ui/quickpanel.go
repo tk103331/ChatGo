@@ -9,6 +9,7 @@ import (
 
 	"chatgo/internal/capture"
 	"chatgo/internal/config"
+	"chatgo/pkg/models"
 
 	"chatgo/internal/ui/icons"
 	mcore "chatgo/internal/ui/uikit"
@@ -30,6 +31,14 @@ const (
 
 // quickBarLifetime hides the bar after the user ignores it.
 const quickBarLifetime = 8 * time.Second
+
+type quickOrigin int
+
+const (
+	quickOriginPanel quickOrigin = iota
+	quickOriginCLI
+	quickOriginURL
+)
 
 type quickPanelMode int
 
@@ -61,6 +70,7 @@ type quickPanel struct {
 	selection    capture.Selection
 	hasSelection bool
 	quoteOpen    bool
+	origin       quickOrigin
 
 	draft       string
 	agent       string
@@ -245,12 +255,16 @@ func (qp *quickPanel) open() {
 // request when the window does not exist yet, so a service that launched the
 // app still opens the panel.
 func (cw *ChatWindow) openQuickSelection(text string) {
+	cw.openQuickSelectionWithApp(text, "", "")
+}
+
+func (cw *ChatWindow) openQuickSelectionWithApp(text, app, bundle string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
 	if !cw.hasUI() {
-		cw.pendingQuick = &quickLaunch{Text: text}
+		cw.pendingQuick = &quickLaunch{Text: text, App: app, BundleID: bundle}
 		return
 	}
 	cw.postMain(func() {
@@ -261,7 +275,12 @@ func (cw *ChatWindow) openQuickSelection(text string) {
 		if cw.quick == nil {
 			return
 		}
-		cw.quick.openSelection(capture.Selection{Text: text, Source: capture.SourceService})
+		cw.quick.openSelection(capture.Selection{
+			Text:     text,
+			App:      strings.TrimSpace(app),
+			BundleID: strings.TrimSpace(bundle),
+			Source:   capture.SourceService,
+		})
 	})
 }
 
@@ -289,6 +308,10 @@ func (qp *quickPanel) showSelection(sel capture.Selection) {
 // openAt shows the panel with a directory and a prompt already filled, as a
 // command line or a chatgo:// URL asks.
 func (qp *quickPanel) openAt(dir, prompt string) {
+	qp.openAtWithOrigin(dir, prompt, quickOriginPanel)
+}
+
+func (qp *quickPanel) openAtWithOrigin(dir, prompt string, origin quickOrigin) {
 	if qp.win == nil {
 		qp.create()
 	}
@@ -296,6 +319,7 @@ func (qp *quickPanel) openAt(dir, prompt string) {
 		return
 	}
 	qp.reset()
+	qp.origin = origin
 	if dir != "" {
 		qp.workspace = dir
 	}
@@ -308,6 +332,7 @@ func (qp *quickPanel) openAt(dir, prompt string) {
 func (qp *quickPanel) reset() {
 	cfg := qp.cw.cfg.QuickPanel
 	qp.clearSelection()
+	qp.origin = quickOriginPanel
 	qp.draft = ""
 	qp.task = nil
 	qp.agent = cfg.DefaultAgent
@@ -775,6 +800,35 @@ func (qp *quickPanel) prompt() string {
 	return text
 }
 
+// messageSource describes how the quick panel turn was triggered.
+func (qp *quickPanel) messageSource() *models.MessageSource {
+	if qp.hasSelection {
+		if app := strings.TrimSpace(qp.selection.App); app != "" {
+			return &models.MessageSource{
+				Kind:   models.SourceSelection,
+				Label:  app,
+				Detail: strings.TrimSpace(qp.selection.BundleID),
+			}
+		}
+		switch qp.selection.Source {
+		case capture.SourceService:
+			return &models.MessageSource{Kind: models.SourceSelection, Label: "系统服务"}
+		case capture.SourceClipboard:
+			return &models.MessageSource{Kind: models.SourceSelection, Label: "剪贴板"}
+		default:
+			return &models.MessageSource{Kind: models.SourceSelection, Label: "选中文本"}
+		}
+	}
+	switch qp.origin {
+	case quickOriginCLI:
+		return &models.MessageSource{Kind: models.SourceQuick, Label: "命令行"}
+	case quickOriginURL:
+		return &models.MessageSource{Kind: models.SourceQuick, Label: "快捷链接"}
+	default:
+		return &models.MessageSource{Kind: models.SourceQuick, Label: "快捷面板"}
+	}
+}
+
 // submit turns the draft and the captured context into a task.
 func (qp *quickPanel) submit() {
 	if qp.task != nil {
@@ -789,7 +843,7 @@ func (qp *quickPanel) submit() {
 		qp.problem = "工作目录不存在，请清除或重新选择项目"
 		return
 	}
-	task, err := qp.cw.quickStartTask(prompt, qp.agent, qp.workspace, qp.model, false)
+	task, err := qp.cw.quickStartTaskWithSource(prompt, qp.agent, qp.workspace, qp.model, false, qp.messageSource())
 	if err != nil {
 		qp.problem = err.Error()
 		return
@@ -947,14 +1001,18 @@ func (cw *ChatWindow) handleLaunchArgs(args []string, wd string) {
 		}
 		return
 	}
-	cw.openQuickAt(dir, prompt)
+	cw.openQuickAtWithOrigin(dir, prompt, quickOriginCLI)
 }
 
 // openQuickAt shows the panel with pre-filled context, or queues the request
 // when the window does not exist yet.
 func (cw *ChatWindow) openQuickAt(dir, prompt string) {
+	cw.openQuickAtWithOrigin(dir, prompt, quickOriginPanel)
+}
+
+func (cw *ChatWindow) openQuickAtWithOrigin(dir, prompt string, origin quickOrigin) {
 	if !cw.hasUI() {
-		cw.pendingQuick = &quickLaunch{Dir: dir, Prompt: prompt}
+		cw.pendingQuick = &quickLaunch{Dir: dir, Prompt: prompt, Origin: origin}
 		return
 	}
 	if cw.quick == nil {
@@ -962,7 +1020,7 @@ func (cw *ChatWindow) openQuickAt(dir, prompt string) {
 		cw.quick.create()
 	}
 	if cw.quick != nil {
-		cw.quick.openAt(dir, prompt)
+		cw.quick.openAtWithOrigin(dir, prompt, origin)
 	}
 }
 
@@ -971,7 +1029,10 @@ type quickLaunch struct {
 	Dir    string
 	Prompt string
 	// Text is a selection captured by a service, quoted when the panel opens.
-	Text string
+	Text     string
+	App      string
+	BundleID string
+	Origin   quickOrigin
 }
 
 // HandleQuickURL opens the panel for chatgo://quick?dir=…&q=… links.
@@ -991,10 +1052,10 @@ func (cw *ChatWindow) HandleQuickURL(raw string) {
 	}
 	// A URL that started the app arrives before its window exists.
 	if !cw.hasUI() {
-		cw.pendingQuick = &quickLaunch{Dir: dir, Prompt: prompt}
+		cw.pendingQuick = &quickLaunch{Dir: dir, Prompt: prompt, Origin: quickOriginURL}
 		return
 	}
-	cw.postMain(func() { cw.openQuickAt(dir, prompt) })
+	cw.postMain(func() { cw.openQuickAtWithOrigin(dir, prompt, quickOriginURL) })
 }
 
 // existingDir resolves a command line path against the process's directory.

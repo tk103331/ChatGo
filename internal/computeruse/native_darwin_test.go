@@ -61,5 +61,29 @@ func TestDarwinNativeBindingsLoad(t *testing.T) {
 	}
 	u16 := []uint16{'中'}
 	cgEventKeyboardSetUnicodeString(kev, 1, &u16[0])
-	cfReleaseInput(kev)
+	safeCFRelease(kev)
+}
+
+func TestDarwinTISMainThreadSafetyAndTakeoverLifecycle(t *testing.T) {
+	// Background goroutine with nil onMain must skip TIS calls safely instead
+	// of invoking Carbon HIToolbox APIs off the main thread.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		called := false
+		withPlainKeyboard(nil, func() { called = true })
+		if !called {
+			t.Error("withPlainKeyboard did not run body")
+		}
+		_ = nativeCmdQ(nil, 12)
+	}()
+	<-done
+
+	// Repeated start/stop of the takeover monitor must never panic or race.
+	tr := &TakeoverTracker{}
+	for range 3 {
+		if startNativeTakeoverMonitor(tr) {
+			stopNativeTakeoverMonitor()
+		}
+	}
 }

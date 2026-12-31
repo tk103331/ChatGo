@@ -1,11 +1,14 @@
 package computeruse
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,6 +26,8 @@ type BatchAction struct {
 	Count     int      `json:"count,omitempty"`
 	Modifiers []string `json:"modifiers,omitempty"`
 	Direction string   `json:"direction,omitempty"`
+	DX        int      `json:"dx,omitempty"`
+	DY        int      `json:"dy,omitempty"`
 	Delta     int      `json:"delta,omitempty"`
 	Pages     *float64 `json:"pages,omitempty"`
 	Text      string   `json:"text,omitempty"`
@@ -30,6 +35,193 @@ type BatchAction struct {
 	Keys      string   `json:"keys,omitempty"`
 	Seconds   *float64 `json:"seconds,omitempty"`
 	App       string   `json:"app,omitempty"`
+}
+
+// UnmarshalJSON parses a BatchAction tolerantly so LLM tool calls that encode
+// numeric fields as JSON strings (e.g. "seconds": "1", "x": "740", "count": "2")
+// or use common aliases ("action" -> "do", "duration"/"delay" -> "seconds")
+// still succeed instead of aborting the tool stream.
+func (a *BatchAction) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var err error
+	a.Do = ParseFlexString(raw["do"])
+	if a.Do == "" {
+		a.Do = ParseFlexString(raw["action"])
+	}
+	if a.X, err = ParseFlexFloatPtr(raw["x"]); err != nil {
+		return fmt.Errorf("x: %w", err)
+	}
+	if a.Y, err = ParseFlexFloatPtr(raw["y"]); err != nil {
+		return fmt.Errorf("y: %w", err)
+	}
+	if a.X2, err = ParseFlexFloatPtr(raw["x2"]); err != nil {
+		return fmt.Errorf("x2: %w", err)
+	}
+	if a.Y2, err = ParseFlexFloatPtr(raw["y2"]); err != nil {
+		return fmt.Errorf("y2: %w", err)
+	}
+	if a.ToX, err = ParseFlexFloatPtr(raw["to_x"]); err != nil {
+		return fmt.Errorf("to_x: %w", err)
+	}
+	if a.ToY, err = ParseFlexFloatPtr(raw["to_y"]); err != nil {
+		return fmt.Errorf("to_y: %w", err)
+	}
+	a.Button = ParseFlexString(raw["button"])
+	if a.Count, err = ParseFlexInt(raw["count"]); err != nil {
+		return fmt.Errorf("count: %w", err)
+	}
+	if a.Modifiers, err = ParseFlexStringSlice(raw["modifiers"]); err != nil {
+		return fmt.Errorf("modifiers: %w", err)
+	}
+	a.Direction = ParseFlexString(raw["direction"])
+	if a.DX, err = ParseFlexInt(raw["dx"]); err != nil {
+		return fmt.Errorf("dx: %w", err)
+	}
+	if a.DY, err = ParseFlexInt(raw["dy"]); err != nil {
+		return fmt.Errorf("dy: %w", err)
+	}
+	if a.Delta, err = ParseFlexInt(raw["delta"]); err != nil {
+		return fmt.Errorf("delta: %w", err)
+	}
+	if a.Pages, err = ParseFlexFloatPtr(raw["pages"]); err != nil {
+		return fmt.Errorf("pages: %w", err)
+	}
+	a.Text = ParseFlexString(raw["text"])
+	a.Key = ParseFlexString(raw["key"])
+	a.Keys = ParseFlexString(raw["keys"])
+	secRaw := raw["seconds"]
+	if len(secRaw) == 0 {
+		secRaw = raw["duration"]
+	}
+	if len(secRaw) == 0 {
+		secRaw = raw["delay"]
+	}
+	if a.Seconds, err = ParseFlexFloatPtr(secRaw); err != nil {
+		return fmt.Errorf("seconds: %w", err)
+	}
+	a.App = ParseFlexString(raw["app"])
+	return nil
+}
+
+// ParseFlexFloatPtr parses a JSON number or numeric string (e.g. "1.5" or 1.5)
+// into *float64. Empty / null raw messages return (nil, nil).
+func ParseFlexFloatPtr(raw json.RawMessage) (*float64, error) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return nil, nil
+	}
+	var f float64
+	if err := json.Unmarshal(b, &f); err == nil {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("非法数值")
+		}
+		return &f, nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return nil, nil
+		}
+		// Tolerate trailing unit like "1.5s" or "500px".
+		trimmed := strings.TrimRight(s, "spxSPX ")
+		if trimmed != "" {
+			s = trimmed
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("无法解析数值 %q", s)
+		}
+		return &v, nil
+	}
+	return nil, fmt.Errorf("期望数字，收到 %s", string(b))
+}
+
+// ParseFlexInt parses a JSON integer, float, or numeric string into int.
+func ParseFlexInt(raw json.RawMessage) (int, error) {
+	fp, err := ParseFlexFloatPtr(raw)
+	if err != nil || fp == nil {
+		return 0, err
+	}
+	return int(math.Round(*fp)), nil
+}
+
+// ParseFlexBoolPtr parses a JSON bool, string ("true"/"false"/"1"/"0"), or
+// numeric 1/0 into *bool.
+func ParseFlexBoolPtr(raw json.RawMessage) (*bool, error) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return nil, nil
+	}
+	var v bool
+	if err := json.Unmarshal(b, &v); err == nil {
+		return &v, nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "":
+			return nil, nil
+		case "true", "1", "yes", "on":
+			t := true
+			return &t, nil
+		case "false", "0", "no", "off":
+			f := false
+			return &f, nil
+		default:
+			return nil, fmt.Errorf("无法解析布尔值 %q", s)
+		}
+	}
+	var n float64
+	if err := json.Unmarshal(b, &n); err == nil {
+		res := n != 0
+		return &res, nil
+	}
+	return nil, fmt.Errorf("期望布尔值，收到 %s", string(b))
+}
+
+// ParseFlexString extracts a string from a JSON string or scalar value.
+func ParseFlexString(raw json.RawMessage) string {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		return s
+	}
+	return string(b)
+}
+
+// ParseFlexStringSlice accepts either a JSON array of strings or a single
+// string (optionally "+" / "," separated, e.g. "cmd+shift").
+func ParseFlexStringSlice(raw json.RawMessage) ([]string, error) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return nil, nil
+	}
+	var list []string
+	if err := json.Unmarshal(b, &list); err == nil {
+		return list, nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return nil, nil
+		}
+		var out []string
+		for _, part := range strings.FieldsFunc(s, func(r rune) bool { return r == '+' || r == ',' }) {
+			if p := strings.TrimSpace(part); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("期望字符串数组，收到 %s", string(b))
 }
 
 // BatchStepResult summarizes the outcome of one action in a batch.
@@ -158,7 +350,10 @@ func (s *Service) ExecuteBatch(ctx context.Context, actions []BatchAction, frame
 					break
 				}
 			}
-			dx, dy := 0, a.Delta
+			dx, dy := a.DX, a.Delta
+			if a.DY != 0 {
+				dy = a.DY
+			}
 			if dir := strings.ToLower(strings.TrimSpace(a.Direction)); dir != "" {
 				pages := 0.5
 				if a.Pages != nil {

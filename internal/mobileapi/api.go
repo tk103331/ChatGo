@@ -70,7 +70,7 @@ func (c *Client) CreateSessionWithACP(ctx context.Context, title, agent, workspa
 
 func (c *Client) Send(ctx context.Context, id, text string, attachments []Attachment, provider, model string) (SendResult, error) {
 	var out SendResult
-	body := map[string]any{"text": text}
+	body := map[string]any{"text": text, "client": "mobile"}
 	if len(attachments) > 0 {
 		body["attachments"] = attachments
 	}
@@ -225,7 +225,7 @@ func (c *Client) CreateRoomSession(ctx context.Context, id string) (RoomSession,
 
 func (c *Client) RoomSend(ctx context.Context, roomID, convID, text string, attachments []Attachment) (SendResult, error) {
 	var out SendResult
-	body := map[string]any{"text": text}
+	body := map[string]any{"text": text, "client": "mobile"}
 	if len(attachments) > 0 {
 		body["attachments"] = attachments
 	}

@@ -185,6 +185,11 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), task.Prompt, now)
+	user.Source = &models.MessageSource{
+		Kind:   models.SourceAutoTask,
+		Label:  "定时任务",
+		Detail: strings.TrimSpace(task.Name),
+	}
 	reply := conv.NewAgentMessage(newID(), task.Agent, authorName(task.Agent), now)
 	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)

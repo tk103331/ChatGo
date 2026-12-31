@@ -67,6 +67,8 @@ type quickTask struct {
 	stoppedText string
 	// failed marks a run that ended with an error, including a partial reply.
 	failed bool
+	// Source identifies how the quick task was triggered (selection app, service, etc.).
+	Source *models.MessageSource
 }
 
 // running reports whether the reply is still being generated.
@@ -117,6 +119,10 @@ func (t *quickTask) stop(cw *ChatWindow) {
 // the main thread; the reply itself runs off it. With worktree set, an
 // isolated working tree is created first.
 func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, worktree bool) (*quickTask, error) {
+	return cw.quickStartTaskWithSource(prompt, agent, workspace, model, worktree, nil)
+}
+
+func (cw *ChatWindow) quickStartTaskWithSource(prompt, agent, workspace, model string, worktree bool, src *models.MessageSource) (*quickTask, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, fmt.Errorf("请输入任务内容")
@@ -130,7 +136,7 @@ func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, wor
 	if worktree && workspace == "" {
 		return nil, fmt.Errorf("创建工作树需要先选择项目")
 	}
-	task := &quickTask{Prompt: prompt, Agent: agent, Model: model, Workspace: workspace}
+	task := &quickTask{Prompt: prompt, Agent: agent, Model: model, Workspace: workspace, Source: src}
 
 	if worktree {
 		task.preparing = true
@@ -161,7 +167,7 @@ func (cw *ChatWindow) quickStartTask(prompt, agent, workspace, model string, wor
 
 // quickLaunchTask writes the conversation and starts the turn.
 func (cw *ChatWindow) quickLaunchTask(task *quickTask) {
-	conv, idx, replyID, err := cw.quickConversation(task.Agent, task.Model, task.Workspace, task.Prompt)
+	conv, idx, replyID, err := cw.quickConversationWithSource(task.Agent, task.Model, task.Workspace, task.Prompt, task.Source)
 	if err != nil {
 		cw.quickTaskFail(task, err)
 		return
@@ -224,6 +230,10 @@ func (cw *ChatWindow) quickWorktree(repo string) (string, error) {
 // quickConversation writes the user message and the empty reply, so the
 // panel has something to draw before the first chunk arrives.
 func (cw *ChatWindow) quickConversation(agent, modelRef, workspace, prompt string) (*models.Conversation, int, string, error) {
+	return cw.quickConversationWithSource(agent, modelRef, workspace, prompt, nil)
+}
+
+func (cw *ChatWindow) quickConversationWithSource(agent, modelRef, workspace, prompt string, src *models.MessageSource) (*models.Conversation, int, string, error) {
 	provider, model := "", ""
 	isACP := strings.HasPrefix(agent, "acp:")
 	if !isACP {
@@ -252,6 +262,7 @@ func (cw *ChatWindow) quickConversation(agent, modelRef, workspace, prompt strin
 
 	now := time.Now()
 	user := conv.NewHumanMessage(cw.newID(), prompt, now)
+	user.Source = src
 	reply := conv.NewAgentMessage(cw.newID(), agent, authorNameOf(agent), now)
 	conv.Messages = append(conv.Messages, user, reply)
 

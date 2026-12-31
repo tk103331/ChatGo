@@ -244,6 +244,7 @@ func (cw *ChatWindow) subagentEnv(parent *models.Conversation, parentEnv *builti
 func (cw *ChatWindow) appendSubagentTurn(child *models.Conversation, task, provName, model string) int {
 	now := time.Now()
 	user := child.NewHumanMessage(cw.newID(), task, now)
+	user.Source = &models.MessageSource{Kind: models.SourceSubagent, Label: "子代理"}
 	reply := child.NewAgentMessage(cw.newID(), child.Agent, authorNameOf(child.Agent), now)
 	reply.ParentID = user.ID
 	reply.Streaming = true

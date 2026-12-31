@@ -10,6 +10,7 @@ import (
 	mgo "github.com/egoist/mygo/ui"
 
 	"chatgo/internal/snapshot"
+	"chatgo/internal/ui/assets"
 	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
@@ -58,7 +59,7 @@ func (cw *ChatWindow) messageRow(c *mgo.Context, list *chatListState, i int, msg
 			col.Grow(1)
 		}
 		col.Children(func() {
-			messageHeader(c, cw.messageNameLabel(msg, role), msg.Timestamp, user, func(width float32) {
+			messageHeader(c, cw.messageNameLabel(msg, role), msg.Timestamp, user, msg.Source, func(width float32) {
 				if !streaming && (row.Hovered() || row.FocusWithin()) {
 					cw.messageActions(c, list, i, msg, width)
 				}
@@ -117,7 +118,7 @@ func (cw *ChatWindow) replyFooter(c *mgo.Context, list *chatListState, i int, ms
 
 // Keep the time next to the user's avatar when the actions appear. A long
 // name gives up space before any buttons do, including in split panes.
-func messageHeader(c *mgo.Context, name string, at time.Time, user bool, actions func(float32)) {
+func messageHeader(c *mgo.Context, name string, at time.Time, user bool, src *models.MessageSource, actions func(float32)) {
 	u, k := mcore.Unit(c), mcore.Tokens(c)
 	caption := mcore.FontSize(c, mtheme.CaptionSize)
 	header := mgo.Row(c).Gap(2 * u).AlignItems(mgo.Center).MinHeight(mtheme.MinHitSize).MinWidth(0)
@@ -127,6 +128,9 @@ func messageHeader(c *mgo.Context, name string, at time.Time, user bool, actions
 	header.Children(func() {
 		if user {
 			actions(header.Bounds().W)
+			if src != nil && strings.TrimSpace(src.Label) != "" {
+				messageSourceBadge(c, src)
+			}
 		}
 		mgo.Text(c, name).FontWeight(600).SingleLine().MinWidth(0).Shrink(1).
 			Ellipsis("…").Tooltip(name).FontSize(caption)
@@ -139,6 +143,101 @@ func messageHeader(c *mgo.Context, name string, at time.Time, user bool, actions
 			actions(header.Bounds().W)
 		}
 	})
+}
+
+// messageSourceBadge draws a compact pill identifying where a non-UI user
+// message came from (source app, IM channel, remote client, protocol, etc.).
+func messageSourceBadge(c *mgo.Context, src *models.MessageSource) {
+	if src == nil {
+		return
+	}
+	label := strings.TrimSpace(src.Label)
+	if label == "" {
+		return
+	}
+	k := mcore.Tokens(c)
+	caption := mcore.FontSize(c, mtheme.CaptionSize)
+	tip := messageSourceTooltip(src)
+	mgo.Row(c).Gap(4).AlignItems(mgo.Center).Shrink(0).
+		Padding(1.5, 7).Radius(999).
+		Background(k.Surface).Border(mtheme.BorderWidth, k.Border.Alpha(0.75)).
+		Tooltip(tip).Children(func() {
+		if src.Kind == models.SourceChannel {
+			if logo := assets.ChannelLogo(src.Detail); logo != nil {
+				mgo.Image(c, logo).Size(12, 12).Radius(3).Shrink(0)
+			} else {
+				icons.DrawKubai(c, "channels", 12, k.TextMuted, false, false).Shrink(0)
+			}
+		} else {
+			icons.DrawKubai(c, messageSourceIcon(src.Kind), 12, k.TextMuted, false, false).Shrink(0)
+		}
+		mgo.Text(c, label).FontSize(max(10, caption-1)).FontWeight(500).
+			TextColor(k.TextMuted).SingleLine().MaxWidth(140).Ellipsis("…")
+	})
+}
+
+func messageSourceIcon(kind string) string {
+	switch kind {
+	case models.SourceSelection:
+		return "monitor"
+	case models.SourceQuick:
+		return "command"
+	case models.SourceChannel:
+		return "channels"
+	case models.SourceWeb:
+		return "globe"
+	case models.SourceMobile:
+		return "remote"
+	case models.SourceMCP:
+		return "mcp"
+	case models.SourceA2A, models.SourceAGUI:
+		return "bot"
+	case models.SourceAutoTask:
+		return "clock"
+	case models.SourceBoard:
+		return "board"
+	case models.SourceSubagent:
+		return "git-fork"
+	default:
+		return "sparkles"
+	}
+}
+
+func messageSourceTooltip(src *models.MessageSource) string {
+	if src == nil {
+		return ""
+	}
+	label := strings.TrimSpace(src.Label)
+	detail := strings.TrimSpace(src.Detail)
+	switch src.Kind {
+	case models.SourceSelection:
+		if detail != "" {
+			return "来自 " + label + " (" + detail + ")"
+		}
+		return "来自 " + label
+	case models.SourceChannel:
+		return "来自渠道 · " + label
+	case models.SourceWeb:
+		return "来自 Web 端"
+	case models.SourceMobile:
+		return "来自移动端"
+	case models.SourceMCP, models.SourceA2A, models.SourceAGUI:
+		return "来自外部协议 · " + label
+	case models.SourceAutoTask:
+		if detail != "" {
+			return "来自定时任务 · " + detail
+		}
+		return "来自定时任务"
+	case models.SourceBoard:
+		if detail != "" {
+			return "来自看板卡片 · " + detail
+		}
+		return "来自看板"
+	case models.SourceSubagent:
+		return "来自父会话子代理派发"
+	default:
+		return "来自 " + label
+	}
 }
 
 // messageNameLabel names the speaker shown above a message's body.

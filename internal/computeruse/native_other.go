@@ -14,6 +14,8 @@ func nativeMouseMove(x, y float64, heldButton string, mods Mod) error         { 
 func nativeMouseButton(string, bool, float64, float64, int, Mod) error        { return errors.ErrUnsupported }
 func nativeScroll(dx, dy float64, mods Mod) error                             { return errors.ErrUnsupported }
 func nativeKey(k KeySpec, down bool, mods Mod) error                          { return errors.ErrUnsupported }
-func nativeTypeText(ctx context.Context, text string) error                   { return errors.ErrUnsupported }
-func nativeLetGo() error                                                      { return errors.ErrUnsupported }
-func nativeCmdQ(code uint16) bool                                             { return false }
+func nativeTypeText(ctx context.Context, onMain func(func()), text string) error {
+	return errors.ErrUnsupported
+}
+func nativeLetGo() error                          { return errors.ErrUnsupported }
+func nativeCmdQ(onMain func(func()), code uint16) bool { return false }

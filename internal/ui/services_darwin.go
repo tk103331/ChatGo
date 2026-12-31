@@ -8,6 +8,8 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+
+	"chatgo/internal/capture"
 )
 
 // The app's Services menu entry ("向 ChatGo 提问") is declared by NSServices
@@ -84,7 +86,8 @@ func askChatGo(self objc.ID, cmd objc.SEL, pboard objc.ID, userData objc.ID, err
 	if text == "" || serviceTarget == nil {
 		return
 	}
-	serviceTarget.openQuickSelection(text)
+	app, bundle := capture.FrontmostApp()
+	serviceTarget.openQuickSelectionWithApp(text, app, bundle)
 }
 
 // pasteboardText reads plain text from a service pasteboard.

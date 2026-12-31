@@ -107,7 +107,11 @@ func (cw *ChatWindow) startBoardCard(card board.Card) {
 	if cw.board.loaded {
 		cw.refreshBoard()
 	}
-	cw.sendDraft()
+	cw.sendDraftWithSource(&models.MessageSource{
+		Kind:   models.SourceBoard,
+		Label:  "看板",
+		Detail: strings.TrimSpace(card.Title),
+	})
 }
 
 func (cw *ChatWindow) openBoardCard(card board.Card) {

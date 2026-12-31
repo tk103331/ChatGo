@@ -49,6 +49,30 @@ const (
 // "acp:Name", "app:Name"), so the two namespaces never collide.
 const AuthorHuman = "human"
 
+// Message source kinds. Nil/empty means ordinary desktop UI input and renders
+// without a special indicator.
+const (
+	SourceSelection = "selection" // System text selection / service / clipboard capture
+	SourceQuick     = "quick"     // Quick panel / CLI / chatgo:// URL
+	SourceChannel   = "channel"   // IM channel (Feishu, DingTalk, WeCom, WeChat, Telegram, Discord, Slack)
+	SourceWeb       = "web"       // Local WebUI browser
+	SourceMobile    = "mobile"    // Mobile companion app
+	SourceMCP       = "mcp"       // External MCP server endpoint
+	SourceA2A       = "a2a"       // External A2A server endpoint
+	SourceAGUI      = "agui"      // External AG-UI server endpoint
+	SourceAutoTask  = "autotask"  // Scheduled / plugin-triggered / manual auto task
+	SourceBoard     = "board"     // Task board card start
+	SourceSubagent  = "subagent"  // Parent-dispatched subagent task
+)
+
+// MessageSource records where a user message originated when it did not come
+// from the desktop chat composer.
+type MessageSource struct {
+	Kind   string `json:"kind,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
 // Message represents a single message in a conversation
 type Message struct {
 	ID        string     `json:"id"`
@@ -112,6 +136,20 @@ type Message struct {
 	// OptimisticID is the client-side send identity; it survives the swap
 	// from the optimistic bubble to the persisted row.
 	OptimisticID string `json:"optimistic_id,omitempty"`
+
+	// Source identifies where a user message originated (system text selection
+	// app, IM channel, Web/Mobile client, protocol endpoint, etc.). Nil for
+	// ordinary desktop UI input, which renders without a badge.
+	Source *MessageSource `json:"source,omitempty"`
+}
+
+// SourceLabel returns the user-facing source label, or empty when no special
+// indicator should be shown.
+func (m Message) SourceLabel() string {
+	if m.Source == nil {
+		return ""
+	}
+	return strings.TrimSpace(m.Source.Label)
 }
 
 // SendKey is the stable UI identity of a message: the optimistic send ID

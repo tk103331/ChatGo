@@ -45,6 +45,7 @@ func (s *Server) mcpChat(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 		Workspace:      strings.TrimSpace(req.GetString("workspace", "")),
 		Provider:       strings.TrimSpace(req.GetString("provider", "")),
 		Model:          strings.TrimSpace(req.GetString("model", "")),
+		Source:         &models.MessageSource{Kind: models.SourceMCP, Label: "MCP"},
 	})
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil

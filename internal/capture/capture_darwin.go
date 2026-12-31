@@ -21,6 +21,36 @@ type darwinCapture struct{}
 
 func platformCapture() Capture { return darwinCapture{} }
 
+// FrontmostApp returns the localized name and bundle identifier of the current
+// frontmost application, or empty strings when it is this process or cannot be
+// read.
+func FrontmostApp() (name, bundle string) {
+	if err := loadNative(); err != nil {
+		return "", ""
+	}
+	var pid int32
+	withPool(func() {
+		pid, name, bundle = frontmostApp()
+	})
+	if pid == 0 || int(pid) == os.Getpid() {
+		return "", ""
+	}
+	return strings.TrimSpace(name), strings.TrimSpace(bundle)
+}
+
+// IsSelfFrontmost reports whether this process is currently the frontmost
+// macOS application.
+func IsSelfFrontmost() bool {
+	if err := loadNative(); err != nil {
+		return false
+	}
+	var pid int32
+	withPool(func() {
+		pid, _, _ = frontmostApp()
+	})
+	return pid != 0 && int(pid) == os.Getpid()
+}
+
 // Permission reports whether the app may read other applications' UI.
 func (darwinCapture) Permission() Permission {
 	if err := loadNative(); err != nil {

@@ -180,11 +180,19 @@ func (cw *ChatWindow) switchDraft(from, to string) {
 // sendDraft appends the draft as a user turn and streams the assistant reply.
 
 func (cw *ChatWindow) sendDraft() {
-	cw.sendTurn(cw.draft, true)
+	cw.sendTurnWithSource(cw.draft, true, nil)
+}
+
+func (cw *ChatWindow) sendDraftWithSource(src *models.MessageSource) {
+	cw.sendTurnWithSource(cw.draft, true, src)
 }
 
 // Renderer actions send their own text and leave the pending draft alone.
 func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
+	cw.sendTurnWithSource(text, fromComposer, nil)
+}
+
+func (cw *ChatWindow) sendTurnWithSource(text string, fromComposer bool, src *models.MessageSource) {
 	// One conversation answers one turn at a time: while a reply streams,
 	// the composer keeps editing but Enter starts nothing.
 	if cw.streamingCur() {
@@ -225,6 +233,7 @@ func (cw *ChatWindow) sendTurn(text string, fromComposer bool) {
 	cw.closeDonePlan(conv)
 	now := time.Now()
 	user := conv.NewHumanMessage(cw.newID(), text, now)
+	user.Source = src
 	conv.Messages = append(conv.Messages, user)
 	conv.UpdatedAt = now
 	idx := len(conv.Messages)

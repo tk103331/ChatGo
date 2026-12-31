@@ -123,6 +123,7 @@ func (s *Server) handleAGUIRun(w http.ResponseWriter, r *http.Request) {
 		Model:          options.Model,
 		Tools:          options.Tools,
 		Skills:         options.Skills,
+		Source:         &models.MessageSource{Kind: models.SourceAGUI, Label: "AG-UI"},
 		OnStart: func(conv *models.Conversation) {
 			s.bindThread(threadKey, conv.ID)
 		},

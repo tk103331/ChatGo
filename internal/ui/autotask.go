@@ -812,7 +812,13 @@ func (cw *ChatWindow) startAutoTask(i int) {
 		cw.failAutoTaskStart(t.ID, "会话正在运行")
 		return
 	}
-	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
+	user := conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now())
+	user.Source = &models.MessageSource{
+		Kind:   models.SourceAutoTask,
+		Label:  "定时任务",
+		Detail: strings.TrimSpace(t.Name),
+	}
+	conv.Messages = append(conv.Messages, user)
 	cw.syncLocalRun(conv)
 	msgs := buildMessages(conv, len(conv.Messages))
 	if sys := cw.taskSystemPrompt(t.Agent); sys != "" {
@@ -857,7 +863,13 @@ func (cw *ChatWindow) startAutoA2ATask(i int) {
 		cw.failAutoTaskStart(t.ID, "会话正在运行")
 		return
 	}
-	conv.Messages = append(conv.Messages, conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now()))
+	user := conv.NewHumanMessage(cw.newID(), t.Prompt, time.Now())
+	user.Source = &models.MessageSource{
+		Kind:   models.SourceAutoTask,
+		Label:  "定时任务",
+		Detail: strings.TrimSpace(t.Name),
+	}
+	conv.Messages = append(conv.Messages, user)
 	setA2AConversationAgent(conv, t.Agent)
 	cw.syncLocalRun(conv)
 	cw.markAutoRunning(t.ID, conv.ID)

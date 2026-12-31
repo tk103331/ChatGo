@@ -1605,6 +1605,11 @@ func (a *app) messageView(c *ui.Context, m *models.Message, showAuthor bool) {
 			})
 		}
 		if m.Role == "user" {
+			if m.SourceLabel() != "" {
+				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+					mobileSourceBadge(c, m.Source)
+				})
+			}
 			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
 				ui.Text(c, m.Content).FontSize(15).Padding(10, 14).Radius(mtheme.CardRadius * 2).
 					Background(t.Accent.Alpha(0.16))
@@ -1617,6 +1622,53 @@ func (a *app) messageView(c *ui.Context, m *models.Message, showAuthor bool) {
 		}
 		a.legacyView(c, m)
 	})
+}
+
+func mobileSourceBadge(c *ui.Context, src *models.MessageSource) {
+	if src == nil {
+		return
+	}
+	label := strings.TrimSpace(src.Label)
+	if label == "" {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).
+		Padding(2, 7).Radius(999).
+		Background(t.Surface).Border(mtheme.BorderWidth, t.Border).
+		Children(func() {
+			ui.Icon(c, icons.Must(mobileSourceIcon(src.Kind))).Size(11, 11).
+				TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, label).FontSize(11).FontWeight(500).
+				TextColor(t.TextMuted).SingleLine().MaxWidth(140).Ellipsis("…")
+		})
+}
+
+func mobileSourceIcon(kind string) string {
+	switch kind {
+	case models.SourceSelection:
+		return "file-text"
+	case models.SourceQuick:
+		return "terminal"
+	case models.SourceChannel:
+		return "message-square"
+	case models.SourceWeb:
+		return "globe"
+	case models.SourceMobile:
+		return "send"
+	case models.SourceMCP:
+		return "layout-grid"
+	case models.SourceA2A, models.SourceAGUI:
+		return "bot"
+	case models.SourceAutoTask:
+		return "clock"
+	case models.SourceBoard:
+		return "columns-2"
+	case models.SourceSubagent:
+		return "git-fork"
+	default:
+		return "info"
+	}
 }
 
 // segmentsView renders one assistant turn the way the desktop does: the whole

@@ -44,10 +44,14 @@ func (a *app) messageRow(c *ui.Context, _ int, m models.Message) {
 		}
 		col.Children(func() {
 			ui.Row(c).Gap(u * 2).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.messageName(m)).FontWeight(600).SingleLine().
-					FontSize(caption)
 				if human {
+					if m.SourceLabel() != "" {
+						webSourceBadge(c, m.Source)
+					}
 					ui.Text(c, "我").FontWeight(600).SingleLine().FontSize(caption)
+				} else {
+					ui.Text(c, a.messageName(m)).FontWeight(600).SingleLine().
+						FontSize(caption)
 				}
 				if !m.Timestamp.IsZero() {
 					ui.Text(c, m.Timestamp.Format("15:04")).FontFeatures("tnum").
@@ -75,6 +79,54 @@ func (a *app) messageName(m models.Message) string {
 		return "助手"
 	}
 	return m.Role
+}
+
+func webSourceBadge(c *ui.Context, src *models.MessageSource) {
+	if src == nil {
+		return
+	}
+	label := strings.TrimSpace(src.Label)
+	if label == "" {
+		return
+	}
+	t := c.Theme()
+	caption := uikit.FontSize(c, mtheme.CaptionSize)
+	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).
+		Padding(1.5, 7).Radius(999).
+		Background(t.Surface).Border(mtheme.BorderWidth, t.Border).
+		Children(func() {
+			ui.Icon(c, icons.Must(sourceSVGIcon(src.Kind))).Size(12, 12).
+				TextColor(t.TextMuted).Shrink(0)
+			ui.Text(c, label).FontSize(max(10, caption-1)).FontWeight(500).
+				TextColor(t.TextMuted).SingleLine().MaxWidth(140).Ellipsis("…")
+		})
+}
+
+func sourceSVGIcon(kind string) string {
+	switch kind {
+	case models.SourceSelection:
+		return "file-text"
+	case models.SourceQuick:
+		return "terminal"
+	case models.SourceChannel:
+		return "message-square"
+	case models.SourceWeb:
+		return "globe"
+	case models.SourceMobile:
+		return "send"
+	case models.SourceMCP:
+		return "layout-grid"
+	case models.SourceA2A, models.SourceAGUI:
+		return "bot"
+	case models.SourceAutoTask:
+		return "clock"
+	case models.SourceBoard:
+		return "columns-2"
+	case models.SourceSubagent:
+		return "git-fork"
+	default:
+		return "info"
+	}
 }
 
 func (a *app) assistantAvatar(c *ui.Context) {

@@ -106,6 +106,7 @@ func (s *Server) a2aExecute(ctx context.Context, ec *a2asrv.ExecutorContext) ite
 				Model:          options.Model,
 				Tools:          options.Tools,
 				Skills:         options.Skills,
+				Source:         &models.MessageSource{Kind: models.SourceA2A, Label: "A2A"},
 				OnStart: func(conv *models.Conversation) {
 					s.bindThread(threadKey, conv.ID)
 				},

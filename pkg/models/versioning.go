@@ -187,6 +187,10 @@ func (c *Conversation) BranchEdit(idx int, newContent string) bool {
 	// the active message can keep the original ID.
 	stash := make([]Message, 0, len(c.Messages)-idx)
 	cloneHead := old
+	if old.Source != nil {
+		cp := *old.Source
+		cloneHead.Source = &cp
+	}
 	cloneHead.ID = c.nextCloneID(old.ID)
 	cloneHead.VersionGroup = group
 	cloneHead.OptimisticID = ""

@@ -301,3 +301,34 @@ func TestWebViewRendersTaskEditor(t *testing.T) {
 	a.taskEditorOpen = true
 	renderApp(t, a, 1180, 820)
 }
+
+func TestWebViewRendersMessageSourceBadges(t *testing.T) {
+	a := testApp()
+	now := time.Now()
+	a.cur.Messages = append(a.cur.Messages,
+		models.Message{
+			ID: "u-sel", Role: "user", Content: "划词消息", Timestamp: now,
+			AuthorID: models.AuthorHuman, AuthorKind: models.AuthorKindHuman,
+			Source: &models.MessageSource{Kind: models.SourceSelection, Label: "Safari"},
+		},
+		models.Message{
+			ID: "u-ch", Role: "user", Content: "渠道消息", Timestamp: now,
+			AuthorID: models.AuthorHuman, AuthorKind: models.AuthorKindHuman,
+			Source: &models.MessageSource{Kind: models.SourceChannel, Label: "飞书助手", Detail: "feishu"},
+		},
+		models.Message{
+			ID: "u-mob", Role: "user", Content: "手机消息", Timestamp: now,
+			AuthorID: models.AuthorHuman, AuthorKind: models.AuthorKindHuman,
+			Source: &models.MessageSource{Kind: models.SourceMobile, Label: "移动端"},
+		},
+	)
+	tr := mgo.NewTester(a.view, 1180, 820)
+	for range 3 {
+		tr.Frame()
+	}
+	for _, want := range []string{"Safari", "飞书助手", "移动端"} {
+		if !tr.HasText(want) {
+			t.Fatalf("web view missing source badge %q; texts=%v", want, tr.Texts())
+		}
+	}
+}

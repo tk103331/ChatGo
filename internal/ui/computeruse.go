@@ -18,8 +18,17 @@ import (
 )
 
 func (cw *ChatWindow) computerUseService() *computeruse.Service {
+	cw.cuMu.Lock()
+	defer cw.cuMu.Unlock()
 	if cw.computerUse == nil {
-		svc := &computeruse.Service{}
+		svc := &computeruse.Service{
+			OnMain: func(fn func()) {
+				onMain(cw, func() struct{} {
+					fn()
+					return struct{}{}
+				})
+			},
+		}
 		svc.Takeover = &computeruse.TakeoverTracker{
 			OnEmergencyStop: func() {
 				cw.emergencyStopComputerUse()
@@ -47,6 +56,61 @@ type computerUseInput struct {
 	Observe *bool                     `json:"observe,omitempty"`
 }
 
+func (in *computerUseInput) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	var err error
+	in.Action = computeruse.ParseFlexString(raw["action"])
+	if acts := raw["actions"]; len(acts) > 0 && string(acts) != "null" {
+		if err := json.Unmarshal(acts, &in.Actions); err != nil {
+			return fmt.Errorf("actions: %w", err)
+		}
+	}
+	if in.X, err = computeruse.ParseFlexFloatPtr(raw["x"]); err != nil {
+		return fmt.Errorf("x: %w", err)
+	}
+	if in.Y, err = computeruse.ParseFlexFloatPtr(raw["y"]); err != nil {
+		return fmt.Errorf("y: %w", err)
+	}
+	if in.X2, err = computeruse.ParseFlexFloatPtr(raw["x2"]); err != nil {
+		return fmt.Errorf("x2: %w", err)
+	}
+	if in.Y2, err = computeruse.ParseFlexFloatPtr(raw["y2"]); err != nil {
+		return fmt.Errorf("y2: %w", err)
+	}
+	if in.DX, err = computeruse.ParseFlexInt(raw["dx"]); err != nil {
+		return fmt.Errorf("dx: %w", err)
+	}
+	if in.DY, err = computeruse.ParseFlexInt(raw["dy"]); err != nil {
+		return fmt.Errorf("dy: %w", err)
+	}
+	if in.Delta, err = computeruse.ParseFlexInt(raw["delta"]); err != nil {
+		return fmt.Errorf("delta: %w", err)
+	}
+	in.Text = computeruse.ParseFlexString(raw["text"])
+	in.Key = computeruse.ParseFlexString(raw["key"])
+	if in.Key == "" {
+		in.Key = computeruse.ParseFlexString(raw["keys"])
+	}
+	in.App = computeruse.ParseFlexString(raw["app"])
+	secRaw := raw["seconds"]
+	if len(secRaw) == 0 {
+		secRaw = raw["duration"]
+	}
+	if len(secRaw) == 0 {
+		secRaw = raw["delay"]
+	}
+	if in.Seconds, err = computeruse.ParseFlexFloatPtr(secRaw); err != nil {
+		return fmt.Errorf("seconds: %w", err)
+	}
+	if in.Observe, err = computeruse.ParseFlexBoolPtr(raw["observe"]); err != nil {
+		return fmt.Errorf("observe: %w", err)
+	}
+	return nil
+}
+
 func (cw *ChatWindow) computerUseModel(conv *models.Conversation) (provider, model string) {
 	provider, model = cw.provider, cw.model
 	if conv != nil {
@@ -69,13 +133,19 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 	if len(conv) > 0 {
 		convPtr = conv[0]
 	}
-	return func(ctx context.Context, args string) (*schema.ToolResult, error) {
+	return func(ctx context.Context, args string) (res *schema.ToolResult, retErr error) {
+		defer func() {
+			if r := recover(); r != nil {
+				res = textToolResult(fmt.Sprintf("桌面自动化内部异常（已捕获并避免退出）：%v", r))
+				retErr = nil
+			}
+		}()
 		if env != nil && (env.unattended || env.channel != nil) {
 			return nil, fmt.Errorf("无人值守任务不允许使用桌面自动化（computeruse）")
 		}
 		var in computerUseInput
 		if err := json.Unmarshal([]byte(args), &in); err != nil {
-			return nil, fmt.Errorf("参数解析失败: %w", err)
+			return textToolResult(fmt.Sprintf("参数解析失败：%v。请使用合法 JSON，数值字段（x/y/seconds/count/delta/pages）请传数字类型。", err)), nil
 		}
 		svc := cw.computerUseService()
 		action := strings.ToLower(strings.TrimSpace(in.Action))
@@ -213,7 +283,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "click":
 			x, y, err := mapPoint(in.X, in.Y)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			hud.show(fmt.Sprintf("桌面自动化 · 点击 (%d, %d)", x, y), false, false)
 			if err := svc.Click(ctx, x, y); err != nil {
@@ -223,7 +293,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "rightclick":
 			x, y, err := mapPoint(in.X, in.Y)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			hud.show(fmt.Sprintf("桌面自动化 · 右键 (%d, %d)", x, y), false, false)
 			if err := svc.RightClick(ctx, x, y); err != nil {
@@ -233,7 +303,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "doubleclick":
 			x, y, err := mapPoint(in.X, in.Y)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			hud.show(fmt.Sprintf("桌面自动化 · 双击 (%d, %d)", x, y), false, false)
 			if err := svc.DoubleClick(ctx, x, y); err != nil {
@@ -243,7 +313,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "move":
 			x, y, err := mapPoint(in.X, in.Y)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			hud.show(fmt.Sprintf("桌面自动化 · 移动光标 (%d, %d)", x, y), false, false)
 			if err := svc.Move(ctx, x, y); err != nil {
@@ -253,11 +323,11 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		case "drag":
 			x1, y1, err := mapPoint(in.X, in.Y)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			x2, y2, err := mapPoint(in.X2, in.Y2)
 			if err != nil {
-				return nil, err
+				return textToolResult("参数错误：" + err.Error()), nil
 			}
 			hud.show(fmt.Sprintf("桌面自动化 · 拖拽 (%d,%d)->(%d,%d)", x1, y1, x2, y2), false, false)
 			if err := svc.Drag(ctx, x1, y1, x2, y2); err != nil {
@@ -326,7 +396,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			}
 			return done(fmt.Sprintf("已等待 %.2fs", sec), observeRequested, false)
 		default:
-			return nil, fmt.Errorf("未知 action %q（应为 status/request_permissions/stop/resume/letgo/screenshot/batch/active_window/activate/windows/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait）", in.Action)
+			return textToolResult(fmt.Sprintf("未知 action %q（应为 status/request_permissions/stop/resume/letgo/screenshot/batch/active_window/activate/windows/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait）", in.Action)), nil
 		}
 	}
 }

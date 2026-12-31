@@ -177,6 +177,7 @@ func (a *app) sendRoom() {
 			ID:   fmt.Sprintf("local-%d", time.Now().UnixNano()),
 			Role: "user", Content: content,
 			AuthorID: models.AuthorHuman, AuthorKind: models.AuthorKindHuman,
+			Source:    &models.MessageSource{Kind: models.SourceWeb, Label: "Web"},
 			Timestamp: time.Now(),
 		})
 	}

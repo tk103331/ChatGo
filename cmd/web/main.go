@@ -314,6 +314,7 @@ func (a *app) send() {
 		a.cur.Messages = append(a.cur.Messages, models.Message{
 			ID: localID, Role: "user", Content: content,
 			AuthorID: models.AuthorHuman, AuthorKind: models.AuthorKindHuman,
+			Source:    &models.MessageSource{Kind: models.SourceWeb, Label: "Web"},
 			Timestamp: time.Now(),
 		})
 	}

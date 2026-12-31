@@ -25,6 +25,7 @@ type externalRequest struct {
 	Model          string
 	Tools          []string
 	Skills         []string
+	Source         *models.MessageSource
 	OnStart        func(*models.Conversation)
 	OnUpdate       func(turnUpdate)
 }
@@ -96,6 +97,7 @@ func (s *Server) runExternal(ctx context.Context, req externalRequest) (*models.
 
 	now := time.Now()
 	user := conv.NewHumanMessage(newID(), text, now)
+	user.Source = req.Source
 	reply := conv.NewAgentMessage(newID(), conv.Agent, authorName(conv.Agent), now)
 	reply.Streaming = true
 	conv.Messages = append(conv.Messages, user, reply)

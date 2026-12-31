@@ -25,27 +25,35 @@ const (
 // the top-center of the primary display while desktop automation is active.
 // It lets the user see what action is running and hit Emergency Stop without
 // switching windows, and automatically hides during screenshots.
+//
+// Threading: mu guards only the lightweight state fields below and is NEVER
+// held across mygo.Window calls (which may synchronously invoke view on the
+// main thread). win is created, mutated and destroyed exclusively on the main
+// thread.
 type computerUseHUD struct {
 	cw *ChatWindow
 
-	mu        sync.Mutex
-	win       *mygo.Window
-	status    string
-	warning   bool
-	visible   bool
+	mu         sync.Mutex
+	status     string
+	warning    bool
+	visible    bool
 	suppressed bool
-	hideTimer *time.Timer
+	destroyed  bool
+	hideTimer  *time.Timer
+
+	// Main-thread-only native window handle.
+	win *mygo.Window
 }
 
 func newComputerUseHUD(cw *ChatWindow) *computerUseHUD {
 	return &computerUseHUD{cw: cw}
 }
 
-func (h *computerUseHUD) createLocked() {
+func (h *computerUseHUD) ensureWindowOnMain() *mygo.Window {
 	if h.win != nil || h.cw == nil || !h.cw.hasUI() {
-		return
+		return h.win
 	}
-	h.win = mygo.NewWindow(mygo.WindowOptions{
+	w := mygo.NewWindow(mygo.WindowOptions{
 		Title:         "ChatGo 桌面自动化",
 		Panel:         true,
 		Hidden:        true,
@@ -58,21 +66,23 @@ func (h *computerUseHUD) createLocked() {
 		Height:        cuHUDHeight,
 		Content:       mgo.View(h.view),
 	})
-	h.win.OnClose(func(e *mygo.CloseEvent) {
+	w.OnClose(func(e *mygo.CloseEvent) {
 		e.PreventDefault()
 		h.hide()
 	})
+	h.win = w
+	return w
 }
 
-func (h *computerUseHUD) placeLocked() {
-	if h.win == nil {
+func (h *computerUseHUD) placeOnMain(w *mygo.Window) {
+	if w == nil {
 		return
 	}
-	h.win.SetContentSize(cuHUDWidth, cuHUDHeight)
+	w.SetContentSize(cuHUDWidth, cuHUDHeight)
 	work := mygo.Screen.PrimaryDisplay().WorkArea
 	x := work.X + (work.Width-cuHUDWidth)/2
 	y := work.Y + cuHUDTopMargin
-	h.win.SetPosition(x, y)
+	w.SetPosition(x, y)
 }
 
 // show displays or updates the HUD capsule without stealing focus.
@@ -82,27 +92,33 @@ func (h *computerUseHUD) show(status string, warning bool, autoHide bool) {
 	}
 	h.cw.postMain(func() {
 		h.mu.Lock()
+		if h.destroyed {
+			h.mu.Unlock()
+			return
+		}
 		h.status = status
 		h.warning = warning
 		if h.hideTimer != nil {
 			h.hideTimer.Stop()
 			h.hideTimer = nil
 		}
-		h.createLocked()
 		h.visible = true
-		if h.win != nil && !h.suppressed {
-			h.placeLocked()
-			h.win.SetOpacity(1)
-			h.win.SetIgnoreMouseEvents(false)
-			h.win.ShowInactive()
-			h.win.Invalidate()
-		}
+		suppressed := h.suppressed
 		if autoHide {
 			h.hideTimer = time.AfterFunc(cuHUDAutoHide, func() {
 				h.hide()
 			})
 		}
 		h.mu.Unlock()
+
+		w := h.ensureWindowOnMain()
+		if w != nil && !suppressed {
+			h.placeOnMain(w)
+			w.SetOpacity(1)
+			w.SetIgnoreMouseEvents(false)
+			w.ShowInactive()
+			w.Invalidate()
+		}
 	})
 }
 
@@ -118,12 +134,14 @@ func (h *computerUseHUD) hide() {
 			h.hideTimer = nil
 		}
 		h.visible = false
-		if h.win != nil {
+		destroyed := h.destroyed
+		h.mu.Unlock()
+
+		if !destroyed && h.win != nil {
 			h.win.SetIgnoreMouseEvents(true)
 			h.win.SetOpacity(0)
 			h.win.Hide()
 		}
-		h.mu.Unlock()
 	})
 }
 
@@ -137,21 +155,27 @@ func (h *computerUseHUD) setScreenshotHidden(hidden bool) {
 	h.cw.postMain(func() {
 		defer close(done)
 		h.mu.Lock()
+		if h.destroyed {
+			h.mu.Unlock()
+			return
+		}
 		h.suppressed = hidden
+		visible := h.visible
+		h.mu.Unlock()
+
 		if h.win != nil {
 			if hidden {
 				h.win.SetIgnoreMouseEvents(true)
 				h.win.SetOpacity(0)
 				h.win.Hide()
-			} else if h.visible {
-				h.placeLocked()
+			} else if visible {
+				h.placeOnMain(h.win)
 				h.win.SetOpacity(1)
 				h.win.SetIgnoreMouseEvents(false)
 				h.win.ShowInactive()
 				h.win.Invalidate()
 			}
 		}
-		h.mu.Unlock()
 	})
 	select {
 	case <-done:
@@ -159,20 +183,24 @@ func (h *computerUseHUD) setScreenshotHidden(hidden bool) {
 	}
 }
 
+// destroy tears down the HUD window. Must be called on the main thread (e.g.
+// from OnBeforeQuit).
 func (h *computerUseHUD) destroy() {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
+	h.destroyed = true
+	h.visible = false
 	if h.hideTimer != nil {
 		h.hideTimer.Stop()
 		h.hideTimer = nil
 	}
-	w := h.win
-	h.win = nil
-	h.visible = false
 	h.mu.Unlock()
-	if w != nil {
+
+	if h.win != nil {
+		w := h.win
+		h.win = nil
 		w.Destroy()
 	}
 }
@@ -226,6 +254,8 @@ func (h *computerUseHUD) view(c *mgo.Context) {
 }
 
 func (cw *ChatWindow) computerUseHUD() *computerUseHUD {
+	cw.cuMu.Lock()
+	defer cw.cuMu.Unlock()
 	if cw.cuHUD == nil {
 		cw.cuHUD = newComputerUseHUD(cw)
 	}

@@ -158,6 +158,7 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text        string          `json:"text"`
 		QuoteID     string          `json:"quote_id,omitempty"`
+		Client      string          `json:"client,omitempty"`
 		Attachments []attachmentRef `json:"attachments,omitempty"`
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -191,6 +192,7 @@ func (s *Server) handleRoomSend(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	human := conv.NewHumanMessage(newID(), text, now)
 	human.QuoteID = body.QuoteID
+	human.Source = clientMessageSource(body.Client, r)
 	conv.Messages = append(conv.Messages, human)
 	conv.UpdatedAt = now
 	s.beginRoomRun(w, rr, conv, roomID, text)
