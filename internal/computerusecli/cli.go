@@ -69,14 +69,27 @@ func Run(args []string) error {
 		return svc.Activate(ctx, strings.Join(args[1:], " "))
 	case "screenshot":
 		dir := ""
-		if len(args) > 1 {
-			dir = args[1]
+		display := ""
+		for i := 1; i < len(args); i++ {
+			switch args[i] {
+			case "--display", "-d":
+				if i+1 < len(args) {
+					display = args[i+1]
+					i++
+				}
+			default:
+				if strings.HasPrefix(args[i], "--display=") {
+					display = strings.TrimPrefix(args[i], "--display=")
+				} else if dir == "" {
+					dir = args[i]
+				}
+			}
 		}
-		path, err := svc.Screenshot(ctx, dir)
+		res, err := svc.ScreenshotForDisplay(ctx, dir, display)
 		if err != nil {
 			return err
 		}
-		fmt.Println(path)
+		fmt.Println(res.Path)
 		return nil
 	case "move", "click":
 		if len(args) < 3 {
@@ -97,7 +110,11 @@ func Run(args []string) error {
 			return err
 		}
 		for _, w := range list {
-			fmt.Printf("%s — %s\n", w.App, w.Title)
+			if w.Display > 0 {
+				fmt.Printf("%s — %s [屏幕 #%d]\n", w.App, w.Title, w.Display)
+			} else {
+				fmt.Printf("%s — %s\n", w.App, w.Title)
+			}
 		}
 		return nil
 	case "active-window":
@@ -105,7 +122,11 @@ func Run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s — %s\n", info.App, info.Title)
+		if info.Display > 0 {
+			fmt.Printf("%s — %s [屏幕 #%d]\n", info.App, info.Title, info.Display)
+		} else {
+			fmt.Printf("%s — %s\n", info.App, info.Title)
+		}
 		return nil
 	case "rightclick", "doubleclick":
 		if len(args) < 3 {
@@ -158,5 +179,5 @@ func Run(args []string) error {
 }
 
 func usage() error {
-	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | stop | resume | letgo | displays | screenshot [目录] | windows | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
+	return fmt.Errorf("用法: chatgo computeruse <status | permissions [--request] | stop | resume | letgo | displays | screenshot [--display <序号|ID|名称|all|cursor|active|left|right>] [目录] | windows | active-window | activate <应用> | move <x> <y> | click <x> <y> | rightclick <x> <y> | doubleclick <x> <y> | drag <x1> <y1> <x2> <y2> | scroll <delta> | type <文本> | key <组合>>")
 }

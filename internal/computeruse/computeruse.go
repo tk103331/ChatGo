@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -30,6 +32,8 @@ type Service struct {
 	// Run runs an external command (injectable in tests). When non-nil,
 	// actions dispatch through Run instead of native OS event injection.
 	Run func(ctx context.Context, name string, args ...string) (string, error)
+	// MaxBatchSteps caps the number of actions in a single batch call (default 32).
+	MaxBatchSteps int
 	// MaxPerMinute caps automation actions per rolling minute (default 60).
 	MaxPerMinute int
 	// AuditPath is the JSONL audit log path (default
@@ -41,6 +45,12 @@ type Service struct {
 	// OnMain runs a closure synchronously on the OS main thread when available
 	// (required on macOS for Carbon HIToolbox input-source APIs).
 	OnMain func(func())
+	// DisplaysFn optionally supplies the active display list (used in tests or
+	// host integrations).
+	DisplaysFn func() []Display
+	// DisplayLabels optionally maps OS display IDs to human-readable monitor
+	// names (e.g. NSScreen.localizedName on macOS).
+	DisplayLabels func() map[uint32]string
 
 	mu        sync.Mutex
 	actions   []time.Time
@@ -50,10 +60,38 @@ type Service struct {
 	heldNames map[KeySpec]string
 }
 
-// WindowInfo describes the foreground window.
+// WindowInfo describes a desktop window and optionally its bounds and monitor.
 type WindowInfo struct {
-	App   string `json:"app"`
-	Title string `json:"title"`
+	App     string `json:"app"`
+	Title   string `json:"title"`
+	Display int    `json:"display,omitempty"`
+	Bounds  *Rect  `json:"bounds,omitempty"`
+}
+
+// ScreenshotResult describes a captured screenshot and the desktop coordinate
+// region it covers.
+type ScreenshotResult struct {
+	Path        string    `json:"path"`
+	Display     Rect      `json:"display"`
+	DisplayInfo *Display  `json:"display_info,omitempty"`
+	AllDisplays bool      `json:"all_displays,omitempty"`
+	Displays    []Display `json:"displays,omitempty"`
+}
+
+// EffectiveMaxBatchSteps returns the configured batch step cap (default 32).
+func (s *Service) EffectiveMaxBatchSteps() int {
+	if s == nil || s.MaxBatchSteps <= 0 {
+		return 32
+	}
+	return s.MaxBatchSteps
+}
+
+// EffectiveMaxPerMinute returns the configured per-minute action cap (default 60).
+func (s *Service) EffectiveMaxPerMinute() int {
+	if s == nil || s.MaxPerMinute <= 0 {
+		return 60
+	}
+	return s.MaxPerMinute
 }
 
 // StopSentinelPath is the cross-process emergency stop flag.
@@ -138,10 +176,173 @@ func (s *Service) LastFrame() Frame {
 
 // Displays returns the active displays on the machine (best effort).
 func (s *Service) Displays() []Display {
+	if s.DisplaysFn != nil {
+		return NormalizeDisplays(s.DisplaysFn())
+	}
 	if s.Run != nil {
 		return nil
 	}
-	return nativeDisplays()
+	var ds []Display
+	switch runtime.GOOS {
+	case "darwin":
+		ds = nativeDisplays()
+		if len(ds) > 0 && s.DisplayLabels != nil {
+			if labels := s.DisplayLabels(); len(labels) > 0 {
+				for i := range ds {
+					if name := strings.TrimSpace(labels[ds[i].ID]); name != "" {
+						ds[i].Name = name
+					}
+				}
+			}
+		}
+	case "linux":
+		if s.hasBinary("xrandr") {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			out, err := s.run(ctx, "xrandr", "--query")
+			cancel()
+			if err == nil {
+				ds = parseXrandrDisplays(out)
+			}
+		}
+	case "windows":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		script := `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.Primary)` + "`t" + `$($_.DeviceName)` + "`t" + `$($_.Bounds.X)` + "`t" + `$($_.Bounds.Y)` + "`t" + `$($_.Bounds.Width)` + "`t" + `$($_.Bounds.Height)" }`
+		out, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
+		cancel()
+		if err == nil {
+			ds = parseWindowsDisplays(out)
+		}
+	}
+	return NormalizeDisplays(ds)
+}
+
+var xrandrLineRe = regexp.MustCompile(`^(\S+)\s+connected\s+(primary\s+)?(\d+)x(\d+)\+(-?\d+)\+(-?\d+)`)
+
+func parseXrandrDisplays(out string) []Display {
+	var ds []Display
+	for _, line := range strings.Split(out, "\n") {
+		m := xrandrLineRe.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		w, _ := strconv.Atoi(m[3])
+		h, _ := strconv.Atoi(m[4])
+		x, _ := strconv.Atoi(m[5])
+		y, _ := strconv.Atoi(m[6])
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		ds = append(ds, Display{
+			Name: m[1],
+			Main: strings.TrimSpace(m[2]) == "primary",
+			Rect: Rect{X: float64(x), Y: float64(y), W: float64(w), H: float64(h)},
+		})
+	}
+	return NormalizeDisplays(ds)
+}
+
+func parseWindowsDisplays(out string) []Display {
+	var ds []Display
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 6 {
+			continue
+		}
+		x, err1 := strconv.Atoi(strings.TrimSpace(parts[2]))
+		y, err2 := strconv.Atoi(strings.TrimSpace(parts[3]))
+		w, err3 := strconv.Atoi(strings.TrimSpace(parts[4]))
+		h, err4 := strconv.Atoi(strings.TrimSpace(parts[5]))
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || w <= 0 || h <= 0 {
+			continue
+		}
+		ds = append(ds, Display{
+			Name: strings.TrimSpace(parts[1]),
+			Main: strings.EqualFold(strings.TrimSpace(parts[0]), "true"),
+			Rect: Rect{X: float64(x), Y: float64(y), W: float64(w), H: float64(h)},
+		})
+	}
+	return NormalizeDisplays(ds)
+}
+
+// CursorDisplay returns the display currently containing the mouse cursor.
+func (s *Service) CursorDisplay() (Display, bool) {
+	ds := s.Displays()
+	if len(ds) == 0 {
+		return Display{}, false
+	}
+	if s.useNativeDarwin() {
+		if x, y, err := nativeCursor(); err == nil {
+			return DisplayAtPoint(ds, x, y)
+		}
+	}
+	return ds[0], true
+}
+
+func (s *Service) resolveDisplayTarget(ctx context.Context, ds []Display, selector string) (Display, bool, error) {
+	sel := strings.ToLower(strings.TrimSpace(selector))
+	var cursorPt *[2]float64
+	var activeRect *Rect
+	if (sel == "cursor" || sel == "mouse" || sel == "active" || sel == "front" || sel == "window") && s.useNativeDarwin() {
+		if x, y, err := nativeCursor(); err == nil {
+			pt := [2]float64{x, y}
+			cursorPt = &pt
+		}
+	}
+	if sel == "active" || sel == "front" || sel == "window" {
+		if info, err := s.activeWindowNoBegin(ctx); err == nil && info.Bounds != nil {
+			r := *info.Bounds
+			activeRect = &r
+		}
+	}
+	return ResolveDisplay(ds, selector, cursorPt, activeRect)
+}
+
+// FrameForDisplay resolves selector into a coordinate Frame. When selector is
+// empty it returns fallback unchanged. When selector matches fallback's display
+// it preserves fallback's screenshot pixel dimensions.
+func (s *Service) FrameForDisplay(ctx context.Context, selector string, fallback Frame) (Frame, error) {
+	if strings.TrimSpace(selector) == "" {
+		return fallback, nil
+	}
+	ds := s.Displays()
+	target, all, err := s.resolveDisplayTarget(ctx, ds, selector)
+	if err != nil {
+		return Frame{}, err
+	}
+	if all {
+		if fallback.Valid() && fallback.AllDisplays {
+			return fallback, nil
+		}
+		if u, ok := UnionRect(ds); ok {
+			return Frame{
+				Width:       max(1, int(math.Round(u.W))),
+				Height:      max(1, int(math.Round(u.H))),
+				Display:     u,
+				AllDisplays: true,
+			}, nil
+		}
+		return fallback, nil
+	}
+	if target.W <= 0 || target.H <= 0 {
+		return fallback, nil
+	}
+	if fallback.Valid() && !fallback.AllDisplays &&
+		((fallback.DisplayIndex > 0 && fallback.DisplayIndex == target.Index) ||
+			(target.ID != 0 && fallback.DisplayID == target.ID)) {
+		return fallback, nil
+	}
+	return Frame{
+		Width:        max(1, int(math.Round(target.W))),
+		Height:       max(1, int(math.Round(target.H))),
+		Display:      target.Rect,
+		DisplayIndex: target.Index,
+		DisplayID:    target.ID,
+		DisplayName:  target.Name,
+	}, nil
 }
 
 // MainDisplay returns the primary display bounds when available.
@@ -290,10 +491,7 @@ func (s *Service) begin(ctx context.Context, action string, input bool, detail m
 		}
 	}
 	s.actions = kept
-	max := s.MaxPerMinute
-	if max <= 0 {
-		max = 60
-	}
+	max := s.EffectiveMaxPerMinute()
 	if len(s.actions) >= max {
 		s.mu.Unlock()
 		return fmt.Errorf("Computer Use 操作过于频繁（每分钟上限 %d 次）", max)
@@ -369,6 +567,8 @@ func (s *Service) Info() map[string]any {
 		"user_active":      userActive,
 		"held_keys":        s.HeldKeys(),
 		"displays":         s.Displays(),
+		"max_batch_steps":  s.EffectiveMaxBatchSteps(),
+		"max_per_minute":   s.EffectiveMaxPerMinute(),
 	}
 }
 
@@ -382,82 +582,236 @@ func (s *Service) RequestPermissions() map[string]any {
 
 // Screenshot captures the main display to a PNG file and returns its path.
 func (s *Service) Screenshot(ctx context.Context, dir string) (string, error) {
-	if err := s.begin(ctx, "screenshot", false, nil); err != nil {
+	res, err := s.ScreenshotForDisplay(ctx, dir, "")
+	if err != nil {
 		return "", err
 	}
-	if s.Run == nil && runtime.GOOS == "darwin" && ScreenRecordingPermission() == "denied" {
-		return "", errors.New("缺少屏幕录制权限：请在系统设置 → 隐私与安全性 → 屏幕录制中授权 ChatGo（可调用 chatgo computeruse permissions --request）")
+	return res.Path, nil
+}
+
+// ScreenshotForDisplay captures the selected display (or all displays stitched
+// together when displaySelector is "all") to a PNG file and returns both the
+// file path and the logical desktop rectangle it covers.
+func (s *Service) ScreenshotForDisplay(ctx context.Context, dir string, displaySelector string) (ScreenshotResult, error) {
+	detail := map[string]any{}
+	if sel := strings.TrimSpace(displaySelector); sel != "" {
+		detail["display"] = sel
 	}
+	if err := s.begin(ctx, "screenshot", false, detail); err != nil {
+		return ScreenshotResult{}, err
+	}
+	if s.Run == nil && runtime.GOOS == "darwin" && ScreenRecordingPermission() == "denied" {
+		return ScreenshotResult{}, errors.New("缺少屏幕录制权限：请在系统设置 → 隐私与安全性 → 屏幕录制中授权 ChatGo（可调用 chatgo computeruse permissions --request）")
+	}
+	ds := s.Displays()
+	target, all, err := s.resolveDisplayTarget(ctx, ds, displaySelector)
+	if err != nil {
+		return ScreenshotResult{}, err
+	}
+	var targetPtr *Display
+	var bounds Rect
+	if all {
+		if u, ok := UnionRect(ds); ok {
+			bounds = u
+		}
+	} else if target.W > 0 && target.H > 0 {
+		cp := target
+		targetPtr = &cp
+		bounds = target.Rect
+	}
+
 	if strings.TrimSpace(dir) == "" {
 		dir = os.TempDir()
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+		return ScreenshotResult{}, err
 	}
 	path := filepath.Join(dir, "chatgo-screen-"+time.Now().Format("20060102-150405.000")+".png")
 	switch runtime.GOOS {
 	case "darwin":
-		if _, err := s.run(ctx, "screencapture", "-x", "-t", "png", path); err != nil {
-			return "", err
+		if all && len(ds) > 1 {
+			if err := s.captureDarwinAllDisplays(ctx, dir, ds, bounds, path); err != nil {
+				return ScreenshotResult{}, err
+			}
+		} else if targetPtr != nil && targetPtr.Index > 0 && (len(ds) > 1 || strings.TrimSpace(displaySelector) != "") {
+			if _, err := s.run(ctx, "screencapture", "-x", "-t", "png", "-D", strconv.Itoa(targetPtr.Index), path); err != nil {
+				return ScreenshotResult{}, err
+			}
+		} else {
+			if _, err := s.run(ctx, "screencapture", "-x", "-t", "png", path); err != nil {
+				return ScreenshotResult{}, err
+			}
 		}
 	case "linux":
-		switch {
-		case s.hasBinary("gnome-screenshot"):
-			_, err := s.run(ctx, "gnome-screenshot", "-f", path)
-			if err != nil {
-				return "", err
+		capturePath := path
+		needCrop := !all && targetPtr != nil && len(ds) > 1
+		if needCrop {
+			capturePath = filepath.Join(dir, "chatgo-screen-root-"+time.Now().Format("20060102-150405.000")+".png")
+			defer os.Remove(capturePath)
+		}
+		if err := s.captureLinuxRoot(ctx, capturePath); err != nil {
+			return ScreenshotResult{}, err
+		}
+		if needCrop {
+			union, ok := UnionRect(ds)
+			if !ok {
+				union = targetPtr.Rect
 			}
-		case s.hasBinary("scrot"):
-			_, err := s.run(ctx, "scrot", "-o", path)
-			if err != nil {
-				return "", err
+			if err := cropPNGFile(capturePath, path, union, targetPtr.Rect); err != nil {
+				// Fallback to uncropped root capture if decoding fails (e.g. mock test).
+				if data, rErr := os.ReadFile(capturePath); rErr == nil {
+					_ = os.WriteFile(path, data, 0o644)
+				} else {
+					return ScreenshotResult{}, err
+				}
 			}
-		case s.hasBinary("import"):
-			_, err := s.run(ctx, "import", "-window", "root", path)
-			if err != nil {
-				return "", err
-			}
-		default:
-			return "", errors.New("未找到截图工具（gnome-screenshot/scrot/import）")
 		}
 	case "windows":
-		script := `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('` + path + `')`
+		var script string
+		if all {
+			script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('` + path + `')`
+		} else if targetPtr != nil && targetPtr.W > 0 && targetPtr.H > 0 {
+			script = fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=New-Object System.Drawing.Rectangle(%d,%d,%d,%d); $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('%s')`,
+				int(math.Round(targetPtr.X)), int(math.Round(targetPtr.Y)), int(math.Round(targetPtr.W)), int(math.Round(targetPtr.H)), path)
+		} else {
+			script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('` + path + `')`
+		}
 		if _, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script); err != nil {
-			return "", err
+			return ScreenshotResult{}, err
 		}
 	default:
-		return "", fmt.Errorf("当前平台不支持截图: %s", runtime.GOOS)
+		return ScreenshotResult{}, fmt.Errorf("当前平台不支持截图: %s", runtime.GOOS)
 	}
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("截图文件未生成: %w", err)
+		return ScreenshotResult{}, fmt.Errorf("截图文件未生成: %w", err)
 	}
-	return path, nil
+	return ScreenshotResult{
+		Path:        path,
+		Display:     bounds,
+		DisplayInfo: targetPtr,
+		AllDisplays: all && len(ds) > 1,
+		Displays:    ds,
+	}, nil
+}
+
+func (s *Service) captureDarwinAllDisplays(ctx context.Context, dir string, ds []Display, union Rect, outPath string) error {
+	var temps []string
+	defer func() {
+		for _, p := range temps {
+			_ = os.Remove(p)
+		}
+	}()
+	captures := make([]DisplayCapture, 0, len(ds))
+	stamp := time.Now().Format("20060102-150405.000")
+	for _, d := range ds {
+		tmp := filepath.Join(dir, fmt.Sprintf("chatgo-screen-%s-d%d.png", stamp, d.Index))
+		temps = append(temps, tmp)
+		if _, err := s.run(ctx, "screencapture", "-x", "-t", "png", "-D", strconv.Itoa(d.Index), tmp); err != nil {
+			return err
+		}
+		f, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		img, _, decErr := image.Decode(f)
+		_ = f.Close()
+		if decErr != nil {
+			return fmt.Errorf("解码屏幕 #%d 截图失败: %w", d.Index, decErr)
+		}
+		captures = append(captures, DisplayCapture{Display: d, Image: img})
+	}
+	stitched, err := StitchDisplays(captures, union, 1920)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(outPath)
+	if err != nil {
+		return err
+	}
+	encErr := png.Encode(out, stitched)
+	closeErr := out.Close()
+	if encErr != nil {
+		return encErr
+	}
+	return closeErr
+}
+
+func (s *Service) captureLinuxRoot(ctx context.Context, path string) error {
+	switch {
+	case s.hasBinary("gnome-screenshot"):
+		_, err := s.run(ctx, "gnome-screenshot", "-f", path)
+		return err
+	case s.hasBinary("scrot"):
+		_, err := s.run(ctx, "scrot", "-o", path)
+		return err
+	case s.hasBinary("import"):
+		_, err := s.run(ctx, "import", "-window", "root", path)
+		return err
+	default:
+		return errors.New("未找到截图工具（gnome-screenshot/scrot/import）")
+	}
+}
+
+func cropPNGFile(srcPath, dstPath string, full, target Rect) error {
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	img, _, decErr := image.Decode(f)
+	_ = f.Close()
+	if decErr != nil {
+		return decErr
+	}
+	cropped, err := CropRect(img, full, target)
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(dstPath)
+	if err != nil {
+		return err
+	}
+	encErr := png.Encode(out, cropped)
+	closeErr := out.Close()
+	if encErr != nil {
+		return encErr
+	}
+	return closeErr
 }
 
 // ScreenshotSettled waits until the screen stops changing for quiet (up to
 // maxWait) before returning the final screenshot path. When quiet <= 0 or the
 // test Run hook is set, it captures once immediately.
 func (s *Service) ScreenshotSettled(ctx context.Context, dir string, quiet, maxWait time.Duration) (string, error) {
-	if quiet <= 0 || maxWait <= 0 || s.Run != nil {
-		return s.Screenshot(ctx, dir)
+	res, err := s.ScreenshotSettledForDisplay(ctx, dir, "", quiet, maxWait)
+	if err != nil {
+		return "", err
 	}
-	var lastPath string
+	return res.Path, nil
+}
+
+// ScreenshotSettledForDisplay is like ScreenshotSettled but captures the
+// specified display selector.
+func (s *Service) ScreenshotSettledForDisplay(ctx context.Context, dir string, displaySelector string, quiet, maxWait time.Duration) (ScreenshotResult, error) {
+	if quiet <= 0 || maxWait <= 0 || s.Run != nil {
+		return s.ScreenshotForDisplay(ctx, dir, displaySelector)
+	}
+	var lastRes ScreenshotResult
 	var cleanup []string
 	defer func() {
 		for _, p := range cleanup {
-			if p != lastPath {
+			if p != lastRes.Path {
 				_ = os.Remove(p)
 			}
 		}
 	}()
 	_, err := WaitSettled(ctx, quiet, maxWait, 120*time.Millisecond, func(c context.Context) (image.Image, error) {
-		p, err := s.Screenshot(c, dir)
+		r, err := s.ScreenshotForDisplay(c, dir, displaySelector)
 		if err != nil {
 			return nil, err
 		}
-		cleanup = append(cleanup, p)
-		lastPath = p
-		f, err := os.Open(p)
+		cleanup = append(cleanup, r.Path)
+		lastRes = r
+		f, err := os.Open(r.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -468,10 +822,31 @@ func (s *Service) ScreenshotSettled(ctx context.Context, dir string, quiet, maxW
 		}
 		return img, nil
 	})
-	if err != nil && lastPath == "" {
-		return "", err
+	if err != nil && lastRes.Path == "" {
+		return ScreenshotResult{}, err
 	}
-	return lastPath, nil
+	return lastRes, nil
+}
+
+func cliclickPoint(x, y int) string {
+	xs := strconv.Itoa(x)
+	if x < 0 {
+		xs = "=" + xs
+	}
+	ys := strconv.Itoa(y)
+	if y < 0 {
+		ys = "=" + ys
+	}
+	return xs + "," + ys
+}
+
+func xdotoolMouseMoveArgs(x, y int, rest ...string) []string {
+	args := []string{"mousemove"}
+	if x < 0 || y < 0 {
+		args = append(args, "--")
+	}
+	args = append(args, strconv.Itoa(x), strconv.Itoa(y))
+	return append(args, rest...)
 }
 
 // Move moves the pointer to (x, y).
@@ -488,12 +863,12 @@ func (s *Service) Move(ctx context.Context, x, y int) error {
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
-			_, err := s.run(ctx, "cliclick", fmt.Sprintf("m:%d,%d", x, y))
+			_, err := s.run(ctx, "cliclick", "m:"+cliclickPoint(x, y))
 			return err
 		}
 		return errors.New("macOS 鼠标移动需要原生 CGEvent 或 cliclick")
 	case "linux":
-		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y))
+		_, err := s.run(ctx, "xdotool", xdotoolMouseMoveArgs(x, y)...)
 		return err
 	case "windows":
 		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d)`, x, y)
@@ -535,14 +910,14 @@ func (s *Service) Click(ctx context.Context, x, y int) error {
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
-			_, err := s.run(ctx, "cliclick", fmt.Sprintf("c:%d,%d", x, y))
+			_, err := s.run(ctx, "cliclick", "c:"+cliclickPoint(x, y))
 			return err
 		}
 		script := fmt.Sprintf(`tell application "System Events" to click at {%d, %d}`, x, y)
 		_, err := s.run(ctx, "osascript", "-e", script)
 		return err
 	case "linux":
-		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "1")
+		_, err := s.run(ctx, "xdotool", xdotoolMouseMoveArgs(x, y, "click", "1")...)
 		return err
 	case "windows":
 		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`, x, y)
@@ -841,31 +1216,54 @@ func (s *Service) Key(ctx context.Context, combo string) error {
 	}
 }
 
-// ActiveWindow returns the frontmost application and window title.
+// ActiveWindow returns the frontmost application, window title, and (best
+// effort) window bounds and display index.
 func (s *Service) ActiveWindow(ctx context.Context) (WindowInfo, error) {
 	if err := s.begin(ctx, "active_window", false, nil); err != nil {
 		return WindowInfo{}, err
+	}
+	return s.activeWindowNoBegin(ctx)
+}
+
+func (s *Service) activeWindowNoBegin(ctx context.Context) (WindowInfo, error) {
+	ds := s.Displays()
+	attachDisplay := func(info *WindowInfo) {
+		if info.Bounds != nil && len(ds) > 0 {
+			if d, ok := DisplayForRect(ds, *info.Bounds); ok {
+				info.Display = d.Index
+			}
+		}
 	}
 	switch runtime.GOOS {
 	case "darwin":
 		script := `tell application "System Events" to set frontApp to first application process whose frontmost is true
 set appName to name of frontApp
+set winTitle to ""
+set winBounds to ""
 try
-  set winTitle to name of front window of frontApp
-on error
-  set winTitle to ""
+  set w to front window of frontApp
+  set winTitle to name of w
+  set p to position of w
+  set sz to size of w
+  set winBounds to (item 1 of p as text) & "," & (item 2 of p as text) & "," & (item 1 of sz as text) & "," & (item 2 of sz as text)
 end try
-return appName & "
-" & winTitle`
+return appName & linefeed & winTitle & linefeed & winBounds`
 		out, err := s.run(ctx, "osascript", "-e", script)
 		if err != nil {
 			return WindowInfo{}, err
 		}
-		parts := strings.SplitN(strings.TrimSpace(out), "\n", 2)
-		info := WindowInfo{App: parts[0]}
-		if len(parts) > 1 {
-			info.Title = parts[1]
+		parts := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
+		info := WindowInfo{}
+		if len(parts) > 0 {
+			info.App = strings.TrimSpace(parts[0])
 		}
+		if len(parts) > 1 {
+			info.Title = strings.TrimSpace(parts[1])
+		}
+		if len(parts) > 2 {
+			info.Bounds = parseBoundsCSV(parts[2])
+		}
+		attachDisplay(&info)
 		return info, nil
 	case "linux":
 		app, _ := s.run(ctx, "xdotool", "getactivewindow", "getwindowclassname")
@@ -873,32 +1271,78 @@ return appName & "
 		if err != nil {
 			return WindowInfo{}, err
 		}
-		return WindowInfo{App: strings.TrimSpace(app), Title: strings.TrimSpace(title)}, nil
+		info := WindowInfo{App: strings.TrimSpace(app), Title: strings.TrimSpace(title)}
+		if geo, gErr := s.run(ctx, "xdotool", "getactivewindow", "getwindowgeometry", "--shell"); gErr == nil {
+			info.Bounds = parseXdotoolGeometry(geo)
+			attachDisplay(&info)
+		}
+		return info, nil
 	case "windows":
 		script := `Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public class W {
+ [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+ [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
 }
 '@
-$h=[W]::GetForegroundWindow(); $sb=New-Object System.Text.StringBuilder 512; [W]::GetWindowText($h,$sb,512) | Out-Null; $pid=0; [W]::GetWindowThreadProcessId($h,[ref]$pid) | Out-Null; $p=Get-Process -Id $pid -ErrorAction SilentlyContinue; Write-Output $p.ProcessName; Write-Output $sb.ToString()`
+$h=[W]::GetForegroundWindow(); $sb=New-Object System.Text.StringBuilder 512; [W]::GetWindowText($h,$sb,512) | Out-Null; $pid=0; [W]::GetWindowThreadProcessId($h,[ref]$pid) | Out-Null; $p=Get-Process -Id $pid -ErrorAction SilentlyContinue; $r=New-Object W+RECT; $ok=[W]::GetWindowRect($h,[ref]$r); Write-Output $p.ProcessName; Write-Output $sb.ToString(); if ($ok) { Write-Output "$($r.Left),$($r.Top),$($r.Right-$r.Left),$($r.Bottom-$r.Top)" }`
 		out, err := s.run(ctx, "powershell", "-NoProfile", "-Command", script)
 		if err != nil {
 			return WindowInfo{}, err
 		}
-		parts := strings.SplitN(strings.TrimSpace(out), "\n", 2)
-		info := WindowInfo{App: strings.TrimSpace(parts[0])}
+		parts := strings.Split(strings.TrimRight(out, "\r\n"), "\n")
+		info := WindowInfo{}
+		if len(parts) > 0 {
+			info.App = strings.TrimSpace(parts[0])
+		}
 		if len(parts) > 1 {
 			info.Title = strings.TrimSpace(parts[1])
 		}
+		if len(parts) > 2 {
+			info.Bounds = parseBoundsCSV(parts[2])
+		}
+		attachDisplay(&info)
 		return info, nil
 	default:
 		return WindowInfo{}, fmt.Errorf("当前平台不支持获取前台窗口: %s", runtime.GOOS)
 	}
+}
+
+func parseBoundsCSV(s string) *Rect {
+	parts := strings.Split(strings.TrimSpace(s), ",")
+	if len(parts) != 4 {
+		return nil
+	}
+	x, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	y, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	w, err3 := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
+	h, err4 := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || w <= 0 || h <= 0 {
+		return nil
+	}
+	return &Rect{X: x, Y: y, W: w, H: h}
+}
+
+func parseXdotoolGeometry(out string) *Rect {
+	vals := map[string]float64{}
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		if n, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+			vals[strings.TrimSpace(k)] = n
+		}
+	}
+	if vals["WIDTH"] <= 0 || vals["HEIGHT"] <= 0 {
+		return nil
+	}
+	return &Rect{X: vals["X"], Y: vals["Y"], W: vals["WIDTH"], H: vals["HEIGHT"]}
 }
 
 // nativePressChord presses a key with temporary modifiers on macOS CGEvent.
@@ -967,12 +1411,12 @@ func (s *Service) RightClick(ctx context.Context, x, y int) error {
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
-			_, err := s.run(ctx, "cliclick", fmt.Sprintf("rc:%d,%d", x, y))
+			_, err := s.run(ctx, "cliclick", "rc:"+cliclickPoint(x, y))
 			return err
 		}
 		return errors.New("macOS 右键点击需要原生 CGEvent 或 cliclick")
 	case "linux":
-		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "3")
+		_, err := s.run(ctx, "xdotool", xdotoolMouseMoveArgs(x, y, "click", "3")...)
 		return err
 	case "windows":
 		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [M]::mouse_event(8,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(16,0,0,0,[UIntPtr]::Zero)`, x, y)
@@ -1018,12 +1462,12 @@ func (s *Service) DoubleClick(ctx context.Context, x, y int) error {
 	switch runtime.GOOS {
 	case "darwin":
 		if s.hasBinary("cliclick") {
-			_, err := s.run(ctx, "cliclick", fmt.Sprintf("dc:%d,%d", x, y))
+			_, err := s.run(ctx, "cliclick", "dc:"+cliclickPoint(x, y))
 			return err
 		}
 		return errors.New("macOS 双击需要原生 CGEvent 或 cliclick")
 	case "linux":
-		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "--repeat", "2", "--delay", "80", "1")
+		_, err := s.run(ctx, "xdotool", xdotoolMouseMoveArgs(x, y, "click", "--repeat", "2", "--delay", "80", "1")...)
 		return err
 	case "windows":
 		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`, x, y)
@@ -1068,13 +1512,14 @@ func (s *Service) Drag(ctx context.Context, x1, y1, x2, y2 int) error {
 	case "darwin":
 		if s.hasBinary("cliclick") {
 			_, err := s.run(ctx, "cliclick",
-				fmt.Sprintf("dd:%d,%d", x1, y1), "w:80", fmt.Sprintf("dm:%d,%d", x2, y2), "w:80", fmt.Sprintf("du:%d,%d", x2, y2))
+				"dd:"+cliclickPoint(x1, y1), "w:80", "dm:"+cliclickPoint(x2, y2), "w:80", "du:"+cliclickPoint(x2, y2))
 			return err
 		}
 		return errors.New("macOS 拖拽需要原生 CGEvent 或 cliclick")
 	case "linux":
-		_, err := s.run(ctx, "xdotool", "mousemove", strconv.Itoa(x1), strconv.Itoa(y1),
-			"mousedown", "1", "mousemove", "--sync", strconv.Itoa(x2), strconv.Itoa(y2), "mouseup", "1")
+		args := xdotoolMouseMoveArgs(x1, y1, "mousedown", "1")
+		args = append(args, xdotoolMouseMoveArgs(x2, y2, "mouseup", "1")...)
+		_, err := s.run(ctx, "xdotool", args...)
 		return err
 	case "windows":
 		script := fmt.Sprintf(`Add-Type -AssemblyName System.Windows.Forms; Add-Type '[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint dx,uint dy,uint d,UIntPtr e);' -Name M; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); [M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(%d,%d); Start-Sleep -Milliseconds 80; [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero)`, x1, y1, x2, y2)
@@ -1245,11 +1690,13 @@ end tell`
 	}
 }
 
-// Windows lists visible top-level windows (best effort per platform).
+// Windows lists visible top-level windows (best effort per platform), annotated
+// with display index when window bounds and displays are available.
 func (s *Service) Windows(ctx context.Context) ([]WindowInfo, error) {
 	if err := s.begin(ctx, "windows", false, nil); err != nil {
 		return nil, err
 	}
+	ds := s.Displays()
 	var out []WindowInfo
 	switch runtime.GOOS {
 	case "darwin":
@@ -1261,7 +1708,15 @@ func (s *Service) Windows(ctx context.Context) ([]WindowInfo, error) {
       repeat with w in windows of p
         try
           set wt to name of w
-          if wt is not "" then set out to out & pn & "\t" & wt & linefeed
+          if wt is not "" then
+            set wb to ""
+            try
+              set pos to position of w
+              set sz to size of w
+              set wb to (item 1 of pos as text) & "," & (item 2 of pos as text) & "," & (item 1 of sz as text) & "," & (item 2 of sz as text)
+            end try
+            set out to out & pn & "\t" & wt & "\t" & wb & linefeed
+          end if
         end try
       end repeat
     end try
@@ -1273,20 +1728,41 @@ end tell`
 			return nil, err
 		}
 		for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
-			parts := strings.SplitN(line, "\t", 2)
-			if len(parts) == 2 {
-				out = append(out, WindowInfo{App: strings.TrimSpace(parts[0]), Title: strings.TrimSpace(parts[1])})
+			parts := strings.SplitN(line, "\t", 3)
+			if len(parts) >= 2 {
+				wi := WindowInfo{App: strings.TrimSpace(parts[0]), Title: strings.TrimSpace(parts[1])}
+				if len(parts) == 3 {
+					wi.Bounds = parseBoundsCSV(parts[2])
+					if wi.Bounds != nil && len(ds) > 0 {
+						if d, ok := DisplayForRect(ds, *wi.Bounds); ok {
+							wi.Display = d.Index
+						}
+					}
+				}
+				out = append(out, wi)
 			}
 		}
 	case "linux":
 		if s.hasBinary("wmctrl") {
-			raw, err := s.run(ctx, "wmctrl", "-l")
+			raw, err := s.run(ctx, "wmctrl", "-lG")
 			if err == nil {
 				for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
 					fields := strings.Fields(line)
-					if len(fields) >= 4 {
-						title := strings.Join(fields[3:], " ")
-						out = append(out, WindowInfo{App: fields[2], Title: title})
+					if len(fields) >= 8 {
+						x, _ := strconv.ParseFloat(fields[2], 64)
+						y, _ := strconv.ParseFloat(fields[3], 64)
+						w, _ := strconv.ParseFloat(fields[4], 64)
+						h, _ := strconv.ParseFloat(fields[5], 64)
+						wi := WindowInfo{App: fields[6], Title: strings.Join(fields[7:], " ")}
+						if w > 0 && h > 0 {
+							wi.Bounds = &Rect{X: x, Y: y, W: w, H: h}
+							if len(ds) > 0 {
+								if d, ok := DisplayForRect(ds, *wi.Bounds); ok {
+									wi.Display = d.Index
+								}
+							}
+						}
+						out = append(out, wi)
 					}
 				}
 			}

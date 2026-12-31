@@ -147,9 +147,41 @@ type Config struct {
 }
 
 // ComputerUseConfig configures desktop automation safety options.
+const (
+	// DefaultComputerUseMaxBatchSteps is the default cap on actions in a single
+	// computeruse batch call.
+	DefaultComputerUseMaxBatchSteps = 32
+	// DefaultComputerUseMaxPerMinute is the default cap on computeruse actions
+	// per rolling minute.
+	DefaultComputerUseMaxPerMinute = 60
+)
+
 type ComputerUseConfig struct {
 	// StopShortcut is the global hotkey that engages the emergency stop.
 	StopShortcut string `yaml:"stop_shortcut,omitempty"`
+	// MaxBatchSteps caps the number of actions in a single computeruse batch
+	// call (default 32).
+	MaxBatchSteps int `yaml:"max_batch_steps,omitempty"`
+	// MaxPerMinute caps computeruse actions per rolling minute (default 60).
+	MaxPerMinute int `yaml:"max_per_minute,omitempty"`
+}
+
+// EffectiveMaxBatchSteps returns the configured batch step limit, falling back
+// to DefaultComputerUseMaxBatchSteps when unset or non-positive.
+func (c ComputerUseConfig) EffectiveMaxBatchSteps() int {
+	if c.MaxBatchSteps <= 0 {
+		return DefaultComputerUseMaxBatchSteps
+	}
+	return c.MaxBatchSteps
+}
+
+// EffectiveMaxPerMinute returns the configured per-minute rate limit, falling
+// back to DefaultComputerUseMaxPerMinute when unset or non-positive.
+func (c ComputerUseConfig) EffectiveMaxPerMinute() int {
+	if c.MaxPerMinute <= 0 {
+		return DefaultComputerUseMaxPerMinute
+	}
+	return c.MaxPerMinute
 }
 
 // AutoBackupConfig configures periodic backup exports.

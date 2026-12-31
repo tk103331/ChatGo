@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	mgo "github.com/egoist/mygo/ui"
 
+	"chatgo/internal/computeruse"
 	"chatgo/internal/ui/icons"
 	"chatgo/internal/ui/kit"
 	mtheme "chatgo/internal/ui/theme"
@@ -40,9 +41,22 @@ type computerUseHUD struct {
 	suppressed bool
 	destroyed  bool
 	hideTimer  *time.Timer
+	targetRect *computeruse.Rect
 
 	// Main-thread-only native window handle.
 	win *mygo.Window
+}
+
+// setTargetRect records the logical display bounds the automation is currently
+// targeting so the HUD floats on that monitor instead of always the primary one.
+func (h *computerUseHUD) setTargetRect(r computeruse.Rect) {
+	if h == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	cp := r
+	h.mu.Lock()
+	h.targetRect = &cp
+	h.mu.Unlock()
 }
 
 func newComputerUseHUD(cw *ChatWindow) *computerUseHUD {
@@ -79,7 +93,18 @@ func (h *computerUseHUD) placeOnMain(w *mygo.Window) {
 		return
 	}
 	w.SetContentSize(cuHUDWidth, cuHUDHeight)
+	h.mu.Lock()
+	target := h.targetRect
+	h.mu.Unlock()
+
 	work := mygo.Screen.PrimaryDisplay().WorkArea
+	if target != nil {
+		cx := int(target.X + target.W/2)
+		cy := int(target.Y + target.H/2)
+		if d := mygo.Screen.DisplayNearestPoint(mygo.Point{X: cx, Y: cy}); d.WorkArea.Width > 0 && d.WorkArea.Height > 0 {
+			work = d.WorkArea
+		}
+	}
 	x := work.X + (work.Width-cuHUDWidth)/2
 	y := work.Y + cuHUDTopMargin
 	w.SetPosition(x, y)

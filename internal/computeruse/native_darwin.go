@@ -301,12 +301,13 @@ func nativeDisplays() []Display {
 			continue
 		}
 		out = append(out, Display{
-			ID:   ids[i],
-			Main: cgDisplayIsMain(ids[i]),
-			Rect: Rect{X: b.Origin.X, Y: b.Origin.Y, W: b.Size.W, H: b.Size.H},
+			Index: int(i) + 1,
+			ID:    ids[i],
+			Main:  cgDisplayIsMain(ids[i]),
+			Rect:  Rect{X: b.Origin.X, Y: b.Origin.Y, W: b.Size.W, H: b.Size.H},
 		})
 	}
-	return out
+	return NormalizeDisplays(out)
 }
 
 func nativeCursor() (float64, float64, error) {

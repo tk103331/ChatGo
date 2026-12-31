@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/egoist/mygo"
 
 	"chatgo/internal/computeruse"
 	"chatgo/pkg/models"
@@ -28,6 +29,24 @@ func (cw *ChatWindow) computerUseService() *computeruse.Service {
 					return struct{}{}
 				})
 			},
+			DisplayLabels: func() map[uint32]string {
+				if !cw.hasUI() {
+					return nil
+				}
+				return onMain(cw, func() map[uint32]string {
+					ds := mygo.Screen.Displays()
+					if len(ds) == 0 {
+						return nil
+					}
+					labels := make(map[uint32]string, len(ds))
+					for _, d := range ds {
+						if d.ID > 0 && strings.TrimSpace(d.Label) != "" {
+							labels[uint32(d.ID)] = strings.TrimSpace(d.Label)
+						}
+					}
+					return labels
+				})
+			},
 		}
 		svc.Takeover = &computeruse.TakeoverTracker{
 			OnEmergencyStop: func() {
@@ -36,12 +55,17 @@ func (cw *ChatWindow) computerUseService() *computeruse.Service {
 		}
 		cw.computerUse = svc
 	}
+	if cw.cfg != nil {
+		cw.computerUse.MaxBatchSteps = cw.cfg.ComputerUse.EffectiveMaxBatchSteps()
+		cw.computerUse.MaxPerMinute = cw.cfg.ComputerUse.EffectiveMaxPerMinute()
+	}
 	return cw.computerUse
 }
 
 type computerUseInput struct {
 	Action  string                    `json:"action"`
 	Actions []computeruse.BatchAction `json:"actions,omitempty"`
+	Display string                    `json:"display,omitempty"`
 	X       *float64                  `json:"x,omitempty"`
 	Y       *float64                  `json:"y,omitempty"`
 	X2      *float64                  `json:"x2,omitempty"`
@@ -63,6 +87,13 @@ func (in *computerUseInput) UnmarshalJSON(data []byte) error {
 	}
 	var err error
 	in.Action = computeruse.ParseFlexString(raw["action"])
+	in.Display = computeruse.ParseFlexString(raw["display"])
+	if in.Display == "" {
+		in.Display = computeruse.ParseFlexString(raw["screen"])
+	}
+	if in.Display == "" {
+		in.Display = computeruse.ParseFlexString(raw["monitor"])
+	}
 	if acts := raw["actions"]; len(acts) > 0 && string(acts) != "null" {
 		if err := json.Unmarshal(acts, &in.Actions); err != nil {
 			return fmt.Errorf("actions: %w", err)
@@ -162,6 +193,13 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		_, model := cw.computerUseModel(convPtr)
 		grid := computeruse.GridOf(model)
 		frame := svc.LastFrame()
+		if strings.TrimSpace(in.Display) != "" && action != "screenshot" && action != "displays" && action != "status" {
+			resolved, err := svc.FrameForDisplay(ctx, in.Display, frame)
+			if err != nil {
+				return textToolResult("参数错误：" + err.Error()), nil
+			}
+			frame = resolved
+		}
 
 		mapPoint := func(x, y *float64) (int, int, error) {
 			if x == nil || y == nil {
@@ -175,12 +213,19 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		}
 
 		hud := cw.computerUseHUD()
+		if frame.Valid() {
+			hud.setTargetRect(frame.Display)
+		}
 		observeRequested := in.Observe != nil && *in.Observe
+		observeDisplay := strings.TrimSpace(in.Display)
+		if observeDisplay == "" {
+			observeDisplay = frame.TargetSelector()
+		}
 
 		done := func(text string, wantObserve bool, settle bool) (*schema.ToolResult, error) {
 			parts := []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: text}}
-			if wantObserve && action != "screenshot" && action != "status" && action != "windows" && action != "active_window" {
-				obs, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "操作后屏幕", settle)
+			if wantObserve && action != "screenshot" && action != "status" && action != "displays" && action != "windows" && action != "active_window" {
+				obs, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "操作后屏幕", observeDisplay, settle)
 				if err == nil {
 					parts = append(parts, obs...)
 				}
@@ -201,6 +246,28 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 		switch action {
 		case "status":
 			out, _ := json.MarshalIndent(svc.Info(), "", "  ")
+			return textToolResult(string(out)), nil
+		case "displays":
+			ds := svc.Displays()
+			payload := map[string]any{
+				"count":    len(ds),
+				"displays": ds,
+				"summary":  computeruse.FormatDisplaysSummary(ds),
+			}
+			if u, ok := computeruse.UnionRect(ds); ok {
+				payload["union_rect"] = u
+			}
+			if cd, ok := svc.CursorDisplay(); ok {
+				payload["cursor_display"] = cd.Index
+			}
+			if lf := svc.LastFrame(); lf.Valid() {
+				if lf.AllDisplays {
+					payload["current_frame_display"] = "all"
+				} else if lf.DisplayIndex > 0 {
+					payload["current_frame_display"] = lf.DisplayIndex
+				}
+			}
+			out, _ := json.MarshalIndent(payload, "", "  ")
 			return textToolResult(string(out)), nil
 		case "request_permissions":
 			out, _ := json.MarshalIndent(svc.RequestPermissions(), "", "  ")
@@ -261,6 +328,9 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 				if w.Title != "" {
 					b.WriteString(" — " + w.Title)
 				}
+				if w.Display > 0 {
+					fmt.Fprintf(&b, " [屏幕 #%d]", w.Display)
+				}
 				b.WriteString("\n")
 			}
 			if b.Len() == 0 {
@@ -275,9 +345,9 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			out, _ := json.Marshal(info)
 			return textToolResult(string(out)), nil
 		case "screenshot":
-			parts, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "截图已捕获", false)
+			parts, err := cw.computerUseScreenshotParts(ctx, svc, convPtr, "截图已捕获", in.Display, false)
 			if err != nil {
-				return nil, err
+				return textToolResult("截图失败：" + err.Error()), nil
 			}
 			return &schema.ToolResult{Parts: parts}, nil
 		case "click":
@@ -396,7 +466,7 @@ func (cw *ChatWindow) computerUseEnhancedTool(env *builtinToolEnv, conv ...*mode
 			}
 			return done(fmt.Sprintf("已等待 %.2fs", sec), observeRequested, false)
 		default:
-			return textToolResult(fmt.Sprintf("未知 action %q（应为 status/request_permissions/stop/resume/letgo/screenshot/batch/active_window/activate/windows/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait）", in.Action)), nil
+			return textToolResult(fmt.Sprintf("未知 action %q（应为 status/displays/request_permissions/stop/resume/letgo/screenshot/batch/active_window/activate/windows/ax_snapshot/click/rightclick/doubleclick/move/drag/scroll/type/key/hold/release/wait）", in.Action)), nil
 		}
 	}
 }
@@ -418,19 +488,19 @@ func (cw *ChatWindow) computerUseTool(env *builtinToolEnv, conv ...*models.Conve
 // parts. When settle is true it waits until screen updates stabilize (up to
 // 1.2s) before capturing, hides the HUD during capture, and records the
 // resulting coordinate Frame for accurate subsequent clicks.
-func (cw *ChatWindow) computerUseScreenshotParts(ctx context.Context, svc *computeruse.Service, conv *models.Conversation, prefix string, settle bool) ([]schema.ToolOutputPart, error) {
+func (cw *ChatWindow) computerUseScreenshotParts(ctx context.Context, svc *computeruse.Service, conv *models.Conversation, prefix string, displaySelector string, settle bool) ([]schema.ToolOutputPart, error) {
 	dir := ""
 	if conv != nil && conv.Workspace != "" {
 		dir = filepath.Join(conv.Workspace, ".chatgo-screenshots")
 	}
 	hud := cw.computerUseHUD()
 	hud.setScreenshotHidden(true)
-	var path string
+	var shot computeruse.ScreenshotResult
 	var err error
 	if settle {
-		path, err = svc.ScreenshotSettled(ctx, dir, 150*time.Millisecond, 1200*time.Millisecond)
+		shot, err = svc.ScreenshotSettledForDisplay(ctx, dir, displaySelector, 150*time.Millisecond, 1200*time.Millisecond)
 	} else {
-		path, err = svc.Screenshot(ctx, dir)
+		shot, err = svc.ScreenshotForDisplay(ctx, dir, displaySelector)
 	}
 	hud.setScreenshotHidden(false)
 	if err != nil {
@@ -438,27 +508,55 @@ func (cw *ChatWindow) computerUseScreenshotParts(ctx context.Context, svc *compu
 	}
 	provider, model := cw.computerUseModel(conv)
 	if !cw.modelCapability(provider, model).SupportsVision() {
-		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（当前模型不支持图片输入，仅返回路径）", prefix, path)}}, nil
+		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（当前模型不支持图片输入，仅返回路径）", prefix, shot.Path)}}, nil
 	}
-	data, mime, w, h, err := computeruse.PrepareScreenshotWithSize(path, 1280, 3<<20)
+	maxDim := 1280
+	if shot.AllDisplays {
+		maxDim = 1600
+	}
+	data, mime, w, h, err := computeruse.PrepareScreenshotWithSize(shot.Path, maxDim, 3<<20)
 	if err != nil {
-		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（%v，未回传为图片）", prefix, path, err)}}, nil
+		return []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: fmt.Sprintf("%s：%s（%v，未回传为图片）", prefix, shot.Path, err)}}, nil
 	}
 
-	// Build coordinate mapping Frame using main display logical bounds.
+	// Build coordinate mapping Frame using the captured display's logical bounds.
 	var frame computeruse.Frame
 	if w > 0 && h > 0 {
-		if d, ok := svc.MainDisplay(); ok && d.W > 0 && d.H > 0 {
-			frame = computeruse.Frame{Width: w, Height: h, Display: d.Rect}
+		rect := shot.Display
+		if rect.W <= 0 || rect.H <= 0 {
+			if d, ok := svc.MainDisplay(); ok && d.W > 0 && d.H > 0 {
+				rect = d.Rect
+				if shot.DisplayInfo == nil {
+					cp := d
+					shot.DisplayInfo = &cp
+				}
+			}
+		}
+		if rect.W > 0 && rect.H > 0 {
+			frame = computeruse.Frame{
+				Width:       w,
+				Height:      h,
+				Display:     rect,
+				AllDisplays: shot.AllDisplays,
+			}
+			if shot.DisplayInfo != nil && !shot.AllDisplays {
+				frame.DisplayIndex = shot.DisplayInfo.Index
+				frame.DisplayID = shot.DisplayInfo.ID
+				frame.DisplayName = shot.DisplayInfo.Name
+			}
 			svc.SetLastFrame(frame)
+			hud.setTargetRect(frame.Display)
 		}
 	}
 
 	grid := computeruse.GridOf(model)
 	var note strings.Builder
-	fmt.Fprintf(&note, "%s（%s）", prefix, path)
+	fmt.Fprintf(&note, "%s（%s）", prefix, shot.Path)
 	if desc := frame.Describe(grid); desc != "" {
 		note.WriteString("；" + desc)
+	}
+	if len(shot.Displays) > 1 {
+		note.WriteString("；可用屏幕：" + computeruse.FormatDisplaysSummary(shot.Displays) + "（可用 display 参数切换目标屏幕或传 all 截全景）")
 	}
 	if held := svc.HeldKeys(); len(held) > 0 {
 		note.WriteString("；当前按住按键：" + strings.Join(held, ", "))

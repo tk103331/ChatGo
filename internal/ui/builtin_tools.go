@@ -90,7 +90,8 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 		}
 	case "computeruse":
 		return map[string]*schema.ParameterInfo{
-			"action": {Type: schema.String, Desc: "操作：status / request_permissions / stop / resume / letgo / screenshot / batch / windows / active_window / activate / ax_snapshot / click / rightclick / doubleclick / move / drag / scroll / type / key / hold / release / wait。推荐使用 batch 一次提交多步连续动作（自动按截图坐标系换算并在画面静止后回传新截图）", Required: true},
+			"action": {Type: schema.String, Desc: "操作：status / displays / request_permissions / stop / resume / letgo / screenshot / batch / windows / active_window / activate / ax_snapshot / click / rightclick / doubleclick / move / drag / scroll / type / key / hold / release / wait。支持多屏幕：先用 displays 或 screenshot 查看所有屏幕，再用 display 指定目标屏幕；推荐使用 batch 一次提交多步连续动作（自动按目标屏幕坐标系换算并在画面静止后回传该屏新截图）", Required: true},
+			"display": {Type: schema.String, Desc: "目标屏幕（可选）：序号（\"1\"=主屏，\"2\"=副屏…）、屏幕 ID、名称关键词、方位（left/right/top/bottom）、cursor（光标所在屏）、active（当前前台窗口所在屏）或 all（全部屏幕拼接全景）；留空时 screenshot 默认主屏，操作及 observe 截图自动沿用上次截图屏幕"},
 			"actions": {
 				Type: schema.Array,
 				Desc: "action=batch 时的顺序动作数组",
@@ -98,6 +99,7 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 					Type: schema.Object,
 					SubParams: map[string]*schema.ParameterInfo{
 						"do":        {Type: schema.String, Desc: "动作类型：click / rightclick / doubleclick / move / drag / scroll / type / key / hold / release / wait / activate", Required: true},
+						"display":   {Type: schema.String, Desc: "可选：仅覆盖本步目标屏幕（如 \"1\"、\"2\"、\"right\"、\"all\"）"},
 						"x":         {Type: schema.Number, Desc: "起点/目标 X 坐标（数字）"},
 						"y":         {Type: schema.Number, Desc: "起点/目标 Y 坐标（数字）"},
 						"to_x":      {Type: schema.Number, Desc: "drag 终点 X（数字）"},
@@ -115,8 +117,8 @@ func builtinToolParams(toolType string) map[string]*schema.ParameterInfo {
 					},
 				},
 			},
-			"x":       {Type: schema.Number, Desc: "目标坐标 X（数字，截图后自动按像素或 0~1000 网格换算为屏幕点位）"},
-			"y":       {Type: schema.Number, Desc: "目标坐标 Y（数字，截图后自动按像素或 0~1000 网格换算为屏幕点位）"},
+			"x":       {Type: schema.Number, Desc: "目标坐标 X（数字，截图后自动按像素或 0~1000 网格换算为全局屏幕点位）"},
+			"y":       {Type: schema.Number, Desc: "目标坐标 Y（数字，截图后自动按像素或 0~1000 网格换算为全局屏幕点位）"},
 			"x2":      {Type: schema.Number, Desc: "drag 终点 X（数字）"},
 			"y2":      {Type: schema.Number, Desc: "drag 终点 Y（数字）"},
 			"dx":      {Type: schema.Integer, Desc: "scroll 水平滚动量（整数），正数向右"},

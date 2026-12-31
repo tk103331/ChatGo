@@ -36,6 +36,7 @@ func (cw *ChatWindow) builtinTab(c *mgo.Context) {
 				{Value: 120, Label: "120 步（约 59 轮工具调用，默认）"},
 				{Value: 200, Label: "200 步（约 99 轮工具调用）"},
 				{Value: 400, Label: "400 步（约 199 轮工具调用）"},
+				{Value: 600, Label: "600 步（约 299 轮工具调用）"},
 			}
 			if !hasIntOption(stepOpts, maxStep) {
 				stepOpts = append(stepOpts, kit.SelectOption[int]{

@@ -57,7 +57,25 @@ func (cw *ChatWindow) computerUseTab(c *mgo.Context) {
 				cuTag(c, "屏幕录制", str("screen_recording"))
 				cuTag(c, "安全输入", str("secure_input"))
 				cuTag(c, "已停止", str("stopped"))
+				if ds, ok := info["displays"].([]computeruse.Display); ok && len(ds) > 0 {
+					cuTag(c, "显示器", fmt.Sprintf("%d 块", len(ds)))
+				}
 			})
+			if ds, ok := info["displays"].([]computeruse.Display); ok && len(ds) > 0 {
+				mgo.Row(c).FillWidth().Gap(u).Wrap().Children(func() {
+					for _, d := range ds {
+						label := fmt.Sprintf("#%d", d.Index)
+						if d.Main {
+							label += " 主屏"
+						}
+						if d.Name != "" {
+							label += " " + d.Name
+						}
+						val := fmt.Sprintf("%.0f×%.0f (%.0f, %.0f)", d.W, d.H, d.X, d.Y)
+						cuTag(c, label, val)
+					}
+				})
+			}
 			mgo.Row(c).FillWidth().Gap(u).Wrap().Children(func() {
 				if kit.Button(c, "请求权限", kit.ButtonOptions{Variant: kit.Primary, Icon: icons.Must("lock-open")}).Clicked() {
 					out := svc.RequestPermissions()
@@ -90,6 +108,77 @@ func (cw *ChatWindow) computerUseTab(c *mgo.Context) {
 			})
 			if cw.cuPageStatus != "" {
 				mgo.Text(c, cw.cuPageStatus).FontSize(caption).TextColor(k.TextMuted)
+			}
+		})
+		cardShell(c, "cu:limits", func() {
+			mgo.Text(c, "步骤与频率限制").FontWeight(600).FontSize(caption)
+			mgo.Text(c, "控制桌面自动化的单次批量步数、每分钟操作上限，以及单轮 Agent 工具调用最大步数。").FontSize(caption).TextColor(k.TextMuted)
+
+			batchSteps := cw.cfg.ComputerUse.EffectiveMaxBatchSteps()
+			batchOpts := []kit.SelectOption[int]{
+				{Value: 16, Label: "16 步"},
+				{Value: 32, Label: "32 步（默认）"},
+				{Value: 64, Label: "64 步"},
+				{Value: 128, Label: "128 步"},
+				{Value: 256, Label: "256 步"},
+			}
+			if !hasIntOption(batchOpts, batchSteps) {
+				batchOpts = append(batchOpts, kit.SelectOption[int]{
+					Value: batchSteps,
+					Label: fmt.Sprintf("%d 步（当前配置）", batchSteps),
+				})
+			}
+			if r := kit.Select(c, &batchSteps, batchOpts, kit.SelectOptions{Label: "单次批量动作上限（batch）", Placeholder: "选择步数上限"}); r.Changed() {
+				cw.cfg.ComputerUse.MaxBatchSteps = batchSteps
+				svc.MaxBatchSteps = batchSteps
+				_ = config.SaveConfig(cw.cfg)
+				cw.cuPageStatus = fmt.Sprintf("已将单次批量动作上限调整为 %d 步", batchSteps)
+				cw.invalidate()
+			}
+
+			perMin := cw.cfg.ComputerUse.EffectiveMaxPerMinute()
+			rateOpts := []kit.SelectOption[int]{
+				{Value: 30, Label: "30 次 / 分钟"},
+				{Value: 60, Label: "60 次 / 分钟（默认）"},
+				{Value: 120, Label: "120 次 / 分钟"},
+				{Value: 240, Label: "240 次 / 分钟"},
+				{Value: 600, Label: "600 次 / 分钟"},
+			}
+			if !hasIntOption(rateOpts, perMin) {
+				rateOpts = append(rateOpts, kit.SelectOption[int]{
+					Value: perMin,
+					Label: fmt.Sprintf("%d 次 / 分钟（当前配置）", perMin),
+				})
+			}
+			if r := kit.Select(c, &perMin, rateOpts, kit.SelectOptions{Label: "每分钟操作频次上限", Placeholder: "选择频次上限"}); r.Changed() {
+				cw.cfg.ComputerUse.MaxPerMinute = perMin
+				svc.MaxPerMinute = perMin
+				_ = config.SaveConfig(cw.cfg)
+				cw.cuPageStatus = fmt.Sprintf("已将每分钟操作上限调整为 %d 次", perMin)
+				cw.invalidate()
+			}
+
+			maxStep := cw.cfg.EffectiveReactAgentMaxStep()
+			stepOpts := []kit.SelectOption[int]{
+				{Value: 40, Label: "40 步（约 19 轮工具调用）"},
+				{Value: 80, Label: "80 步（约 39 轮工具调用）"},
+				{Value: 120, Label: "120 步（约 59 轮工具调用，默认）"},
+				{Value: 200, Label: "200 步（约 99 轮工具调用）"},
+				{Value: 400, Label: "400 步（约 199 轮工具调用）"},
+				{Value: 600, Label: "600 步（约 299 轮工具调用）"},
+			}
+			if !hasIntOption(stepOpts, maxStep) {
+				stepOpts = append(stepOpts, kit.SelectOption[int]{
+					Value: maxStep,
+					Label: fmt.Sprintf("%d 步（当前配置）", maxStep),
+				})
+			}
+			if r := kit.Select(c, &maxStep, stepOpts, kit.SelectOptions{Label: "单轮对话最大执行步数（与工具设置同步）", Placeholder: "选择步数上限"}); r.Changed() {
+				cw.cfg.ReactAgentMaxStep = maxStep
+				_ = config.SaveConfig(cw.cfg)
+				cw.clientDirty.Store(true)
+				cw.cuPageStatus = fmt.Sprintf("已将单轮对话最大执行步数调整为 %d 步", maxStep)
+				cw.invalidate()
 			}
 		})
 		cardShell(c, "cu:shortcut", func() {

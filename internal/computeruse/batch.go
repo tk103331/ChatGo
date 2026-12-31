@@ -35,6 +35,7 @@ type BatchAction struct {
 	Keys      string   `json:"keys,omitempty"`
 	Seconds   *float64 `json:"seconds,omitempty"`
 	App       string   `json:"app,omitempty"`
+	Display   string   `json:"display,omitempty"`
 }
 
 // UnmarshalJSON parses a BatchAction tolerantly so LLM tool calls that encode
@@ -103,6 +104,13 @@ func (a *BatchAction) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("seconds: %w", err)
 	}
 	a.App = ParseFlexString(raw["app"])
+	a.Display = ParseFlexString(raw["display"])
+	if a.Display == "" {
+		a.Display = ParseFlexString(raw["screen"])
+	}
+	if a.Display == "" {
+		a.Display = ParseFlexString(raw["monitor"])
+	}
 	return nil
 }
 
@@ -249,14 +257,15 @@ func (s *Service) ExecuteBatch(ctx context.Context, actions []BatchAction, frame
 	if len(actions) == 0 {
 		return res, errors.New("actions 列表为空")
 	}
-	if len(actions) > 32 {
-		return res, errors.New("单次批量动作最多 32 步")
+	maxSteps := s.EffectiveMaxBatchSteps()
+	if len(actions) > maxSteps {
+		return res, fmt.Errorf("单次批量动作最多 %d 步（可在「设置 → 桌面自动化」中调高）", maxSteps)
 	}
-	mapPt := func(x, y *float64) (int, int, error) {
+	mapPtWith := func(f Frame, x, y *float64) (int, int, error) {
 		if x == nil || y == nil {
 			return 0, 0, errors.New("缺少 x 或 y 坐标")
 		}
-		gx, gy, err := frame.MapModelPoint(*x, *y, grid)
+		gx, gy, err := f.MapModelPoint(*x, *y, grid)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -268,8 +277,20 @@ func (s *Service) ExecuteBatch(ctx context.Context, actions []BatchAction, frame
 		step := BatchStepResult{Index: i + 1, Action: do}
 		var detail string
 		var err error
+		stepFrame := frame
+		if strings.TrimSpace(a.Display) != "" {
+			if resolved, rErr := s.FrameForDisplay(ctx, a.Display, frame); rErr != nil {
+				err = rErr
+			} else {
+				stepFrame = resolved
+			}
+		}
+		mapPt := func(x, y *float64) (int, int, error) {
+			return mapPtWith(stepFrame, x, y)
+		}
 
-		switch do {
+		if err == nil {
+			switch do {
 		case "click", "rightclick", "doubleclick":
 			x, y, mErr := mapPt(a.X, a.Y)
 			if mErr != nil {
@@ -360,8 +381,8 @@ func (s *Service) ExecuteBatch(ctx context.Context, actions []BatchAction, frame
 					pages = min(max(*a.Pages, 0.05), 10)
 				}
 				h := 600.0
-				if frame.Valid() {
-					h = frame.Display.H
+				if stepFrame.Valid() {
+					h = stepFrame.Display.H
 				}
 				px := int(math.Round(pages * h))
 				switch dir {
@@ -441,6 +462,7 @@ func (s *Service) ExecuteBatch(ctx context.Context, actions []BatchAction, frame
 
 		default:
 			err = fmt.Errorf("不支持的批量动作 %q", a.Do)
+		}
 		}
 
 		if err != nil {
